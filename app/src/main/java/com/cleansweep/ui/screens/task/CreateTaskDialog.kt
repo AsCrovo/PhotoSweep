@@ -17,12 +17,14 @@
 
 package com.cleansweep.ui.screens.task
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,6 +94,7 @@ fun CreateTaskDialog(
                         showNameError = false
                     },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     isError = showNameError,
                     label = { Text(stringResource(R.string.create_task_name_label)) },
                     placeholder = { Text(stringResource(R.string.create_task_name_placeholder)) },
@@ -111,16 +115,24 @@ fun CreateTaskDialog(
                     style = MaterialTheme.typography.labelLarge
                 )
                 Column {
-                    TextButton(
+                    Surface(
                         onClick = { sortMenuExpanded = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = stringResource(sortOrderLabelRes(sortOrder)))
+                            Text(
+                                text = stringResource(sortOrderLabelRes(sortOrder)),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
                         }
                     }

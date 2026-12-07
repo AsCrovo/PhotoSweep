@@ -18,6 +18,7 @@
 package com.cleansweep.ui.screens.swiper
 
 import android.annotation.SuppressLint
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.List
@@ -33,10 +35,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cleansweep.R
@@ -260,11 +264,16 @@ private fun SummarySheetContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = stringResource(R.string.summary_title_format, pendingChanges.size), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            IconButton(onClick = onToggleViewMode) {
+            Text(
+                text = stringResource(R.string.summary_title_format, pendingChanges.size),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalIconButton(onClick = onToggleViewMode) {
                 Icon(
                     imageVector = when (viewMode) {
                         SummaryViewMode.LIST -> Icons.AutoMirrored.Filled.List
@@ -445,16 +454,31 @@ private fun SummarySheetContent(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(top = 16.dp, bottom = if (isGestureMode) 4.dp else 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(top = 12.dp, bottom = if (isGestureMode) 8.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedButton(onClick = { onResetChanges(); onDismiss() }, modifier = Modifier.weight(1f)) { Text(cancelChangesButtonLabel) }
-            Button(onClick = onConfirm, modifier = Modifier.weight(1f), enabled = !isApplyingChanges && pendingChanges.isNotEmpty()) {
+            OutlinedButton(
+                onClick = { onResetChanges(); onDismiss() },
+                shape = CircleShape,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+            ) {
+                Text(cancelChangesButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+                onClick = onConfirm,
+                shape = CircleShape,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                enabled = !isApplyingChanges && pendingChanges.isNotEmpty()
+            ) {
                 if (isApplyingChanges) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text(applyChangesButtonLabel)
+                Text(applyChangesButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -463,13 +487,24 @@ private fun SummarySheetContent(
 @Composable
 private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
     Column {
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -477,36 +512,61 @@ private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
 @Composable
 private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onRevert: () -> Unit) {
     val isNewExternal = change.item.id in LocalNewExternalPaths.current
-    Row(modifier = Modifier
-        .fillMaxWidth()
-        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            SheetItemCard(
-                item = change.item,
-                viewMode = SummaryViewMode.LIST,
-                isNewExternal = isNewExternal
-            )
-            IconButton(
-                onClick = onRevert,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                    .size(24.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Restore,
-                    contentDescription = stringResource(R.string.undo_last_action),
-                    tint = Color.White,
-                    modifier = Modifier.padding(4.dp)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                SheetItemCard(
+                    item = change.item,
+                    viewMode = SummaryViewMode.LIST,
+                    isNewExternal = isNewExternal
                 )
+                IconButton(
+                    onClick = onRevert,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .size(22.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Restore,
+                        contentDescription = stringResource(R.string.undo_last_action),
+                        tint = Color.White,
+                        modifier = Modifier.padding(3.dp)
+                    )
+                }
             }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = change.item.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) {
-                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = change.item.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

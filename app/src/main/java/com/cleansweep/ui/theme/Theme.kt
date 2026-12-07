@@ -44,8 +44,8 @@ enum class AppTheme {
 private val LightColorScheme = lightColorScheme(
     primary = Color(0xFF0066CC),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1E4FF),
-    onPrimaryContainer = Color(0xFF001D36),
+    primaryContainer = Color(0xFFD6E6FF),
+    onPrimaryContainer = Color(0xFF001C3B),
     secondary = Color(0xFF535F70),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFD7E3F7),
@@ -58,13 +58,19 @@ private val LightColorScheme = lightColorScheme(
     onError = Color.White,
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFFDFCFF),
-    onBackground = Color(0xFF1A1C1E),
-    surface = Color(0xFFFDFCFF),
-    onSurface = Color(0xFF1A1C1E),
+    background = Color(0xFFF8FAFD),
+    onBackground = Color(0xFF181C20),
+    surface = Color(0xFFF8FAFD),
+    onSurface = Color(0xFF181C20),
     surfaceVariant = Color(0xFFDFE2EB),
     onSurfaceVariant = Color(0xFF43474E),
-    outline = Color(0xFF73777F)
+    outline = Color(0xFF73777F),
+    outlineVariant = Color(0xFFC3C7CF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF2F5FA),
+    surfaceContainer = Color(0xFFECF0F6),
+    surfaceContainerHigh = Color(0xFFE6EBF2),
+    surfaceContainerHighest = Color(0xFFE0E5EE)
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -84,13 +90,19 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF1A1C1E),
+    background = Color(0xFF111318),
     onBackground = Color(0xFFE2E2E6),
-    surface = Color(0xFF1A1C1E),
+    surface = Color(0xFF111318),
     onSurface = Color(0xFFE2E2E6),
     surfaceVariant = Color(0xFF43474E),
     onSurfaceVariant = Color(0xFFC3C7CF),
-    outline = Color(0xFF8D9199)
+    outline = Color(0xFF8D9199),
+    outlineVariant = Color(0xFF43474E),
+    surfaceContainerLowest = Color(0xFF0C0E12),
+    surfaceContainerLow = Color(0xFF191C22),
+    surfaceContainer = Color(0xFF1E2128),
+    surfaceContainerHigh = Color(0xFF282C34),
+    surfaceContainerHighest = Color(0xFF333740)
 )
 
 private val DarkerColorScheme = darkColorScheme(
@@ -116,7 +128,13 @@ private val DarkerColorScheme = darkColorScheme(
     onSurface = Color(0xFFE2E2E6),
     surfaceVariant = Color(0xFF191A1D),
     onSurfaceVariant = Color(0xFFC3C7CF),
-    outline = Color(0xFF8D9199)
+    outline = Color(0xFF8D9199),
+    outlineVariant = Color(0xFF2F333D),
+    surfaceContainerLowest = Color(0xFF06070A),
+    surfaceContainerLow = Color(0xFF101218),
+    surfaceContainer = Color(0xFF151820),
+    surfaceContainerHigh = Color(0xFF1D202A),
+    surfaceContainerHighest = Color(0xFF262A35)
 )
 
 private val AmoledColorScheme = darkColorScheme(
@@ -141,6 +159,7 @@ private val AmoledColorScheme = darkColorScheme(
     surfaceVariant = Color(0xFF1A1A1A),
     onSurfaceVariant = Color(0xFFC3C7CF),
     outline = Color(0xFF8D9199),
+    outlineVariant = Color(0xFF2C2F36),
     secondaryContainer = Color(0xFF1A1A1A),
 
     // Explicitly set surface containers to pure black for the AMOLED theme.
@@ -155,10 +174,10 @@ private val AmoledColorScheme = darkColorScheme(
 val LocalAppTheme = staticCompositionLocalOf { AppTheme.SYSTEM }
 
 val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp) // For dialogs
 )
 

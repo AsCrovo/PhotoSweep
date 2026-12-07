@@ -18,9 +18,18 @@
 package com.cleansweep.ui.screens.task
 
 import android.text.format.DateUtils
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,22 +40,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,8 +73,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -72,7 +84,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -83,6 +101,7 @@ import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.sortOrderLabelRes
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /**
  * Main entry surface after onboarding and permissions: the list of every organize task.
@@ -107,7 +126,13 @@ fun TaskListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.task_list_title)) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.task_list_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 actions = {
                     IconButton(onClick = onNavigateToTrash) {
                         BadgedBox(
@@ -124,20 +149,28 @@ fun TaskListScreen(
                         }
                     }
                     IconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = stringResource(R.string.settings)
+                        )
                     }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onCreateTask,
+                shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.task_new_task))
+                Text(
+                    text = stringResource(R.string.task_new_task),
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     ) { padding ->
@@ -146,28 +179,15 @@ fun TaskListScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            TabRow(selectedTabIndex = if (uiState.selectedTab == TaskListTab.ACTIVE) 0 else 1) {
-                Tab(
-                    selected = uiState.selectedTab == TaskListTab.ACTIVE,
-                    onClick = { viewModel.selectTab(TaskListTab.ACTIVE) },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.task_tab_active) +
-                                if (uiState.activeTasks.isNotEmpty()) " (${uiState.activeTasks.size})" else ""
-                        )
-                    }
-                )
-                Tab(
-                    selected = uiState.selectedTab == TaskListTab.FINISHED,
-                    onClick = { viewModel.selectTab(TaskListTab.FINISHED) },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.task_tab_finished) +
-                                if (uiState.finishedTasks.isNotEmpty()) " (${uiState.finishedTasks.size})" else ""
-                        )
-                    }
-                )
-            }
+            SegmentedPillTabs(
+                selectedTab = uiState.selectedTab,
+                activeCount = uiState.activeTasks.size,
+                finishedCount = uiState.finishedTasks.size,
+                onSelectTab = viewModel::selectTab,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
 
             val tasks = uiState.visibleTasks
             when {
@@ -182,8 +202,8 @@ fun TaskListScreen(
 
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -275,6 +295,115 @@ fun TaskListScreen(
 }
 
 @Composable
+private fun SegmentedPillTabs(
+    selectedTab: TaskListTab,
+    activeCount: Int,
+    finishedCount: Int,
+    onSelectTab: (TaskListTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SegmentedPillTabItem(
+                label = stringResource(R.string.task_tab_active),
+                count = activeCount,
+                selected = selectedTab == TaskListTab.ACTIVE,
+                onClick = { onSelectTab(TaskListTab.ACTIVE) },
+                modifier = Modifier.weight(1f)
+            )
+            SegmentedPillTabItem(
+                label = stringResource(R.string.task_tab_finished),
+                count = finishedCount,
+                selected = selectedTab == TaskListTab.FINISHED,
+                onClick = { onSelectTab(TaskListTab.FINISHED) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedPillTabItem(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(220),
+        label = "tabContainer"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(220),
+        label = "tabContent"
+    )
+    val countContainerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f)
+        },
+        animationSpec = tween(220),
+        label = "tabCountContainer"
+    )
+
+    Surface(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = containerColor,
+        shadowElevation = if (selected) 1.dp else 0.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (count > 0) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(countContainerColor)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyTaskList(isActiveTab: Boolean, onCreateTask: () -> Unit) {
     Box(
         modifier = Modifier
@@ -283,16 +412,33 @@ private fun EmptyTaskList(isActiveTab: Boolean, onCreateTask: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Default.Sort,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(34.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
             Text(
                 text = if (isActiveTab) stringResource(R.string.task_list_empty_title) else stringResource(R.string.task_no_finished),
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center
             )
             if (isActiveTab) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -300,10 +446,16 @@ private fun EmptyTaskList(isActiveTab: Boolean, onCreateTask: () -> Unit) {
                     text = stringResource(R.string.task_list_empty_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(24.dp))
-                Button(onClick = onCreateTask) {
+                Button(
+                    onClick = onCreateTask,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.task_list_create_first))
                 }
             }
@@ -311,6 +463,7 @@ private fun EmptyTaskList(isActiveTab: Boolean, onCreateTask: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskCard(
     card: TaskCardUi,
@@ -325,43 +478,70 @@ private fun TaskCard(
     onToggleArchive: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val animatedProgress by animateFloatAsState(
+        targetValue = card.progressFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 450),
+        label = "taskCardProgress"
+    )
+    val percentInt = (card.progressFraction.coerceIn(0f, 1f) * 100).roundToInt()
+
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+        shape = cardShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = card.title,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = buildString {
                             append(stringResource(R.string.task_album_count, card.albumCount))
                             append(" · ")
                             append(stringResource(sortOrderLabelRes(card.sortOrder)))
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (card.isArchived) {
-                    StatusPill(text = stringResource(R.string.task_status_archived))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = stringResource(R.string.task_status_archived),
+                        icon = Icons.Default.Archive,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
                 } else if (card.isCompleted) {
-                    StatusPill(text = stringResource(R.string.task_status_completed))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = stringResource(R.string.task_status_completed),
+                        icon = Icons.Default.CheckCircle,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 }
                 Box {
-                    IconButton(onClick = onOpenMenu) {
+                    IconButton(
+                        onClick = onOpenMenu,
+                        modifier = Modifier.size(36.dp)
+                    ) {
                         Icon(
                             Icons.Default.MoreVert,
-                            contentDescription = stringResource(R.string.task_more_actions)
+                            contentDescription = stringResource(R.string.task_more_actions),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     AppDropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
@@ -372,6 +552,7 @@ private fun TaskCard(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.task_action_rename)) },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                             onClick = onRename
                         )
                         DropdownMenuItem(
@@ -401,36 +582,72 @@ private fun TaskCard(
                             onClick = onToggleArchive
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.task_action_delete)) },
-                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                            text = { Text(stringResource(R.string.task_action_delete), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                             onClick = onDelete
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
             val albumTags = card.albumNames.take(3)
             if (albumTags.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     albumTags.forEach { name ->
-                        AlbumTag(text = name)
+                        AlbumTag(text = name, showIcon = true)
                     }
                     if (card.albumNames.size > albumTags.size) {
-                        AlbumTag(text = "+${card.albumNames.size - albumTags.size}")
+                        AlbumTag(text = "+${card.albumNames.size - albumTags.size}", showIcon = false)
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            LinearProgressIndicator(
-                progress = { card.progressFraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(8.dp)
+                        .clip(CircleShape),
+                    color = if (card.isCompleted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (card.isCompleted) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                    },
+                    contentColor = if (card.isCompleted) {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.task_progress_percent, percentInt),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -455,7 +672,7 @@ private fun TaskCard(
                         stringResource(R.string.task_never_opened)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                 )
             }
         }
@@ -463,37 +680,59 @@ private fun TaskCard(
 }
 
 @Composable
-private fun StatusPill(text: String) {
+private fun StatusPill(
+    text: String,
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color
+) {
     Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         ) {
-            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(12.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text(text = text, style = MaterialTheme.typography.labelSmall)
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
-private fun AlbumTag(text: String) {
+private fun AlbumTag(text: String, showIcon: Boolean) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        ) {
+            if (showIcon) {
+                Icon(
+                    imageVector = Icons.Outlined.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -22,8 +22,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -143,6 +142,7 @@ private data class SettingContent(
     val titleRes: Int,
     val summaryAnnotated: AnnotatedString? = null,
     val keywords: List<String> = emptyList(),
+    val isVisible: () -> Boolean = { true },
     val content: @Composable () -> Unit
 )
 
@@ -265,7 +265,11 @@ fun SettingsScreen(
                             )
                         )
                     } else {
-                        Text(stringResource(R.string.settings))
+                        Text(
+                            text = stringResource(R.string.settings),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 },
                 navigationIcon = {
@@ -321,13 +325,15 @@ fun SettingsScreen(
                                 enabled = supportsDynamicColors
                             )
                         },
-                        SettingContent(titleRes = R.string.accent_color_title, keywords = listOf("customize colors")) {
-                            AnimatedVisibility(visible = !useDynamicColors || !supportsDynamicColors) {
-                                AccentColorSetting(
-                                    currentAccentKey = accentColorKey,
-                                    onClick = viewModel::showAccentColorDialog
-                                )
-                            }
+                        SettingContent(
+                            titleRes = R.string.accent_color_title,
+                            keywords = listOf("customize colors"),
+                            isVisible = { !useDynamicColors || !supportsDynamicColors }
+                        ) {
+                            AccentColorSetting(
+                                currentAccentKey = accentColorKey,
+                                onClick = viewModel::showAccentColorDialog
+                            )
                         },
                         SettingContent(titleRes = R.string.compact_folder_view_title, keywords = listOf("list style")) {
                             SettingSwitch(
@@ -550,6 +556,7 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 OutlinedButton(
                                     onClick = { viewModel.resetOnboarding() },
+                                    shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(stringResource(R.string.replay_tutorial_button))
@@ -644,23 +651,44 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (isGestureMode) 16.dp else 48.dp)
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = if (isGestureMode) 20.dp else 48.dp)
         ) {
-            filteredSections.forEach { section ->
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    if (filteredSections.first() != section) {
-                        Spacer(modifier = Modifier.height(16.dp))
+            filteredSections.forEachIndexed { sectionIndex, section ->
+                val visibleItems = section.items.filter { it.isVisible() }
+                if (visibleItems.isNotEmpty()) {
+                    if (sectionIndex > 0) {
+                        Spacer(modifier = Modifier.height(20.dp))
                     }
                     Text(
                         text = stringResource(section.titleRes),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
                     )
-                    section.items.forEach { item ->
-                        item.content()
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            visibleItems.forEachIndexed { itemIndex, item ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                                ) {
+                                    item.content()
+                                }
+                                if (itemIndex < visibleItems.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -889,6 +917,7 @@ private fun MediaIndexingStatusItem(
     } else null
 
     ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         headlineContent = { Text(stringResource(R.string.media_indexing_status_title)) },
         supportingContent = {
             Column {
@@ -926,8 +955,7 @@ private fun MediaIndexingStatusItem(
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh_scan_icon_desc))
             }
-        },
-        modifier = Modifier.padding(vertical = 8.dp)
+        }
     )
 }
 
@@ -1083,6 +1111,7 @@ private fun <T> ExposedDropdownMenu(
                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true)
                     .fillMaxWidth(),
                 readOnly = true,
+                shape = RoundedCornerShape(14.dp),
                 value = getDisplayName(selectedOption),
                 onValueChange = {},
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
@@ -1134,6 +1163,7 @@ private fun <T> ExposedDropdownMenu(
                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true)
                     .fillMaxWidth(),
                 readOnly = true,
+                shape = RoundedCornerShape(14.dp),
                 value = getDisplayName(selectedOption),
                 onValueChange = {},
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
@@ -1229,10 +1259,13 @@ private fun DefaultAlbumLocationSetting(
                 FilterChip(
                     selected = defaultPath == path,
                     onClick = { viewModel.onDefaultAlbumPathChanged(path) },
+                    shape = CircleShape,
                     label = {
                         Text(
                             text = name,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
                         )
                     },
@@ -1243,6 +1276,7 @@ private fun DefaultAlbumLocationSetting(
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(
             onClick = { viewModel.showDefaultPathSearchDialog() },
+            shape = CircleShape,
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1276,6 +1310,7 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
         AnimatedVisibility(visible = rememberProcessedMedia) {
             OutlinedButton(
                 onClick = { viewModel.resetProcessedMediaIds() },
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)

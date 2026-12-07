@@ -17,12 +17,15 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,7 +52,6 @@ import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.search.QueueDateBucket
 import com.cleansweep.domain.search.QueueItemMatch
 import com.cleansweep.domain.search.QueueSearchHelper
-import androidx.compose.ui.platform.LocalContext
 
 /**
  * Phase 4 sheet that lets the user leave swiping for a moment and go straight to a photo.
@@ -105,19 +108,22 @@ fun QueueJumpSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .navigationBarsPadding()
             .padding(bottom = 12.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.queue_jump_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = stringResource(
                         R.string.queue_jump_summary,
@@ -125,11 +131,11 @@ fun QueueJumpSheet(
                         total,
                         matches.size
                     ),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = onDismiss) {
+            FilledTonalIconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
             }
         }
@@ -139,9 +145,16 @@ fun QueueJumpSheet(
             onValueChange = onQueryChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp),
-            label = { Text(stringResource(R.string.queue_search_label)) },
+                .padding(horizontal = 16.dp)
+                .padding(top = 10.dp),
+            placeholder = { Text(stringResource(R.string.queue_search_label)) },
             singleLine = true,
+            shape = CircleShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            ),
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (uiState.queueJumpQuery.isNotEmpty()) {
@@ -156,64 +169,79 @@ fun QueueJumpSheet(
         // ----- Slider scrubber -----
         if (total > 1) {
             Spacer(modifier = Modifier.height(12.dp))
-            Slider(
-                value = sliderPosition,
-                onValueChange = { sliderPosition = it },
-                valueRange = 0f..(total - 1).toFloat(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
+                    .padding(horizontal = 16.dp)
             ) {
-                if (sliderItem != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(sliderItem.uri)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Slider(
+                        value = sliderPosition,
+                        onValueChange = { sliderPosition = it },
+                        valueRange = 0f..(total - 1).toFloat(),
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 12.dp)
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.queue_jump_preview_position,
-                                sliderIndex + 1,
-                                total
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = sliderItem.displayName,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.queue_jump_preview_meta,
-                                QueueSearchHelper.dateLabel(sliderItem.dateTaken, sliderItem.dateModified),
-                                sliderItem.bucketName
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    FilledTonalButton(onClick = { onJumpToIndex(sliderIndex) }) {
-                        Text(stringResource(R.string.queue_jump_go))
+                    if (sliderItem != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(sliderItem.uri)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.queue_jump_preview_position,
+                                        sliderIndex + 1,
+                                        total
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = sliderItem.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.queue_jump_preview_meta,
+                                        QueueSearchHelper.dateLabel(sliderItem.dateTaken, sliderItem.dateModified),
+                                        sliderItem.bucketName
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onJumpToIndex(sliderIndex) },
+                                shape = CircleShape
+                            ) {
+                                Text(stringResource(R.string.queue_jump_go))
+                            }
+                        }
                     }
                 }
             }
@@ -222,9 +250,11 @@ fun QueueJumpSheet(
         // ----- 1-based page input -----
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp)
+                .padding(horizontal = 16.dp)
+                .padding(top = 10.dp)
         ) {
             OutlinedTextField(
                 value = pageInput,
@@ -235,17 +265,20 @@ fun QueueJumpSheet(
                 modifier = Modifier.weight(1f),
                 label = { Text(stringResource(R.string.queue_jump_page_label)) },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Done
                 )
             )
-            TextButton(
+            FilledTonalButton(
                 onClick = {
-                    val typed = pageInput.toIntOrNull() ?: return@TextButton
+                    val typed = pageInput.toIntOrNull() ?: return@FilledTonalButton
                     onJumpToIndex(QueueSearchHelper.clampTargetIndex(typed, total))
                 },
-                enabled = pageInput.isNotEmpty()
+                enabled = pageInput.isNotEmpty(),
+                shape = CircleShape,
+                modifier = Modifier.height(48.dp)
             ) {
                 Text(stringResource(R.string.queue_jump_page_action))
             }
@@ -254,15 +287,17 @@ fun QueueJumpSheet(
         // ----- Filter chips: new-only first, then the date buckets -----
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp)
+                .padding(top = 10.dp)
         ) {
             if (newExternalCount > 0) {
                 item(key = "new-only") {
                     FilterChip(
                         selected = uiState.queueJumpOnlyExternalNew,
                         onClick = onToggleOnlyExternalNew,
+                        shape = CircleShape,
                         label = {
                             Text(
                                 stringResource(
@@ -278,6 +313,7 @@ fun QueueJumpSheet(
                 FilterChip(
                     selected = uiState.queueJumpSelectedDate == bucket.dateLabel,
                     onClick = { onToggleDate(bucket.dateLabel) },
+                    shape = CircleShape,
                     label = {
                         Text(
                             stringResource(
@@ -291,14 +327,17 @@ fun QueueJumpSheet(
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
 
         // ----- Result list -----
         if (matches.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 24.dp),
+                    .padding(horizontal = 16.dp, vertical = 24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -311,8 +350,9 @@ fun QueueJumpSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .heightIn(max = 340.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(matches.size, key = { matches[it].index }) { position ->
                     val match: QueueItemMatch<MediaItem> = matches[position]
@@ -338,20 +378,30 @@ private fun QueueJumpResultRow(
     onClick: () -> Unit
 ) {
     val item = match.item
+    val rowShape = RoundedCornerShape(14.dp)
     val background = if (isCurrent) {
         MaterialTheme.colorScheme.secondaryContainer
     } else {
-        MaterialTheme.colorScheme.surface
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clip(rowShape)
             .background(background)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .border(
+                width = 1.dp,
+                color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                },
+                shape = rowShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Box {
             AsyncImage(
@@ -363,12 +413,12 @@ private fun QueueJumpResultRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
             )
             if (isNewExternal) {
                 Surface(
                     color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(2.dp)
@@ -377,7 +427,7 @@ private fun QueueJumpResultRow(
                         text = stringResource(R.string.external_new_media_badge),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = 3.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
             }
@@ -385,14 +435,16 @@ private fun QueueJumpResultRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 10.dp)
+                .padding(horizontal = 12.dp)
         ) {
             Text(
                 text = item.displayName,
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = stringResource(
                     R.string.queue_result_meta,
@@ -408,14 +460,22 @@ private fun QueueJumpResultRow(
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = stringResource(R.string.queue_result_index, match.index + 1, total),
-                style = MaterialTheme.typography.labelMedium
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
             )
             if (isCurrent) {
-                Text(
-                    text = stringResource(R.string.queue_results_current),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_results_current),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
     }

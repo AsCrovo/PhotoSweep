@@ -20,6 +20,9 @@ package com.cleansweep.ui.screens.onboarding
 import android.Manifest
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -219,22 +222,32 @@ fun OnboardingScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 32.dp),
-            horizontalArrangement = Arrangement.Center
+                .padding(vertical = 28.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             repeat(pages.size) { index ->
                 val isSelected = pagerState.currentPage == index
+                val width by animateDpAsState(
+                    targetValue = if (isSelected) 24.dp else 8.dp,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    label = "indicatorWidth"
+                )
+                val color by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                    label = "indicatorColor"
+                )
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
-                        .size(if (isSelected) 12.dp else 8.dp)
+                        .height(8.dp)
+                        .width(width)
                         .clip(CircleShape)
-                        .background(
-                            if (isSelected)
-                                MaterialTheme.colorScheme.primary
-                            else
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                        )
+                        .background(color)
                 )
             }
         }
@@ -246,7 +259,7 @@ fun OnboardingScreen(
                 .padding(bottom = 8.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 8.dp),
-            horizontalArrangement = if (isLastPage) Arrangement.Center else Arrangement.SpaceBetween
+            horizontalArrangement = if (isLastPage) Arrangement.Center else Arrangement.spacedBy(12.dp)
         ) {
             if (!isLastPage) {
                 if (pagerState.currentPage > 0) {
@@ -256,11 +269,11 @@ fun OnboardingScreen(
                                 pagerState.animateScrollToPage(pagerState.currentPage - 1)
                             }
                         },
+                        shape = CircleShape,
                         modifier = Modifier
-                            .height(56.dp)
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
+                            .height(54.dp)
+                            .weight(1f),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
                     ) {
                         Text(
                             stringResource(R.string.onboarding_previous),
@@ -276,17 +289,17 @@ fun OnboardingScreen(
                             pagerState.animateScrollToPage(pagerState.currentPage + 1)
                         }
                     },
+                    shape = CircleShape,
                     modifier = if (pagerState.currentPage > 0) {
                         Modifier
-                            .height(56.dp)
+                            .height(54.dp)
                             .weight(1f)
-                            .padding(start = 8.dp)
                     } else {
                         Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(54.dp)
                     },
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
                 ) {
                     Text(
                         stringResource(R.string.onboarding_next),
@@ -306,9 +319,11 @@ fun OnboardingScreen(
                                 showPermissionScreen = true
                             }
                         },
+                        shape = CircleShape,
                         modifier = Modifier
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
                     ) {
                         Text(
                             stringResource(R.string.onboarding_grant_permission),
@@ -322,10 +337,11 @@ fun OnboardingScreen(
                             viewModel.completeOnboarding()
                             onComplete()
                         },
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
+                            .height(54.dp),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
                     ) {
                         Text(
                             stringResource(R.string.onboarding_get_started),
@@ -376,27 +392,39 @@ private fun OnboardingPageContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Icon
-        Card(
-            modifier = Modifier.size(120.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer
-            )
+        // Icon inside multi-layer soft circular halo
+        Box(
+            modifier = Modifier
+                .size(144.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)),
+            contentAlignment = Alignment.Center
         ) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .size(114.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = page.icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = page.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(40.dp))
+        Spacer(modifier = Modifier.height(36.dp))
 
         // Title
         Text(
@@ -407,40 +435,51 @@ private fun OnboardingPageContent(
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Description
         Text(
             text = stringResource(page.descriptionRes),
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-            lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.2
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.15f
         )
 
         if (isLastPage) {
             Spacer(modifier = Modifier.height(24.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            Surface(
+                shape = CircleShape,
+                color = if (hasAllFilesAccess) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                },
+                contentColor = if (hasAllFilesAccess) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onErrorContainer
+                }
             ) {
-                Icon(
-                    imageVector = if (hasAllFilesAccess) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = if (hasAllFilesAccess) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(
-                        if (hasAllFilesAccess) R.string.onboarding_permission_granted
-                        else R.string.onboarding_permission_missing
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (hasAllFilesAccess) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (hasAllFilesAccess) Icons.Default.CheckCircle else Icons.Default.Warning,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            if (hasAllFilesAccess) R.string.onboarding_permission_granted
+                            else R.string.onboarding_permission_missing
+                        ),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
     }
@@ -464,12 +503,28 @@ private fun PermissionRequiredScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.Storage,
-                contentDescription = null,
-                modifier = Modifier.size(72.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Storage,
+                        contentDescription = null,
+                        modifier = Modifier.size(38.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -479,37 +534,44 @@ private fun PermissionRequiredScreen(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
                 text = stringResource(R.string.permission_screen_desc),
                 style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Text(
                 text = stringResource(R.string.permission_screen_instruction),
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Button(
                 onClick = onGrant,
-                modifier = Modifier.fillMaxWidth()
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
             ) {
                 Text(stringResource(R.string.open_settings))
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedButton(
                 onClick = onClose,
-                modifier = Modifier.fillMaxWidth()
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
             ) {
                 Text(stringResource(R.string.close_app))
             }

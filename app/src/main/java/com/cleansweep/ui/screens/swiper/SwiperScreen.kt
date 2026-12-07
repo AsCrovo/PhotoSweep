@@ -33,8 +33,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -71,6 +73,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -301,6 +304,7 @@ fun SwiperScreen(
                         Text(
                             text = uiState.taskTitle.ifBlank { stringResource(R.string.app_name) },
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -783,43 +787,70 @@ private fun QueueTopProgressBar(
     if (total <= 0 || uiState.currentItem == null) return
     val position = uiState.currentPositionOneBased
     val counterLabel = stringResource(R.string.queue_progress_counter, position, total)
+    val animatedProgress by animateFloatAsState(
+        targetValue = QueueSearchHelper.progressFraction(position, total).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 300),
+        label = "queueProgress"
+    )
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription = counterLabel
-            }
+            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+                .semantics {
+                    contentDescription = counterLabel
+                }
         ) {
-            Text(
-                text = counterLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            LinearProgressIndicator(
-                progress = { QueueSearchHelper.progressFraction(position, total) },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .weight(1f)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Icon(
-                Icons.Default.Search,
-                contentDescription = stringResource(R.string.queue_jump_open),
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = counterLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(7.dp)
+                        .clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = stringResource(R.string.queue_jump_open),
+                        modifier = Modifier
+                            .padding(5.dp)
+                            .size(14.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -1196,7 +1227,7 @@ private fun BottomFolderBar(
         }
 
         val isAmoled = currentTheme == AppTheme.AMOLED
-        val barColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+        val barColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
         val barElevation = if (isAmoled) 0.dp else 2.dp
 
         Surface(
@@ -1209,6 +1240,7 @@ private fun BottomFolderBar(
                     .animateContentSize()
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 if (folderName != null) {
                     FolderNameHeader(folderName)
                 }
@@ -1433,18 +1465,18 @@ private fun FolderChip(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .offset(x = (4).dp, y = (4).dp)
-                        .size(iconSize / 2.2f),
+                        .offset(x = 4.dp, y = 4.dp)
+                        .size(iconSize / 2.1f)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(color = Color.Black.copy(alpha = 0.4f))
-                    }
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = stringResource(R.string.favorite),
-                        tint = Color.White,
-                        modifier = Modifier.size(iconSize / 3.5f)
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(iconSize / 3.4f)
                     )
                 }
             }
@@ -1520,17 +1552,28 @@ private fun NewExternalBadge(modifier: Modifier = Modifier) {
     val badgeDescription = stringResource(R.string.external_new_media_badge_desc)
     Surface(
         modifier = modifier.semantics { contentDescription = badgeDescription },
-        shape = RoundedCornerShape(percent = 50),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
-        shadowElevation = 2.dp
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f)),
+        shadowElevation = 4.dp
     ) {
-        Text(
-            text = stringResource(R.string.external_new_media_badge),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+        ) {
+            Icon(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.external_new_media_badge),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 
@@ -1729,13 +1772,19 @@ private fun MediaItemCard(
                         clip = false
                     },
             ) {
-                Card(modifier = Modifier
-                    .fillMaxSize()
-                    .align(Alignment.Center), shape = MaterialTheme.shapes.medium, colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.2f))) {
-                    Box(modifier = Modifier
+                Card(
+                    modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Transparent)
-                        .clip(MaterialTheme.shapes.medium)) {
+                        .align(Alignment.Center),
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(MaterialTheme.shapes.large)
+                    ) {
                         if (item.isVideo) {
                             VideoPlayer(
                                 exoPlayer = exoPlayer,
@@ -1854,13 +1903,14 @@ private fun MediaItemCard(
                                 if (!hideFilename) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
                                     ) {
                                         Text(
                                             text = item.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             modifier = Modifier
-                                                .padding(8.dp)
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
                                                 .fillMaxWidth(),
                                             textAlign = TextAlign.Center,
                                             maxLines = 2,
@@ -1947,12 +1997,28 @@ private fun TaskCompletedPanel(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = Icons.Default.Check,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(56.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(24.dp))
         Text(
             stringResource(R.string.task_completed_title),
@@ -1985,9 +2051,11 @@ private fun TaskCompletedPanel(
         if (skippedCount > 0) {
             Button(
                 onClick = onReviewSkipped,
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp)
+                    .padding(vertical = 6.dp)
+                    .height(50.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Redo,
@@ -2000,9 +2068,11 @@ private fun TaskCompletedPanel(
         }
         Button(
             onClick = onBackToTaskList,
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 6.dp)
+                .height(50.dp)
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -2014,9 +2084,11 @@ private fun TaskCompletedPanel(
         }
         OutlinedButton(
             onClick = onClose,
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 6.dp)
+                .height(50.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Close,
