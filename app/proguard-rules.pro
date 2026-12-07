@@ -76,3 +76,20 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# --- WorkManager / HiltWorker (R8) ---
+# WorkManager instantiates workers reflectively through HiltWorkerFactory, so the
+# @AssistedInject constructors of every @HiltWorker must survive shrinking.
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keep @androidx.hilt.work.HiltWorker class * { *; }
+-keep class * implements androidx.work.ListenableWorker { *; }
+-keep class androidx.hilt.work.** { *; }
+-keep class * extends androidx.work.WorkerFactory { *; }
+-keepclassmembers class * extends androidx.work.ListenableWorker {
+    <init>(...);
+}
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+
+# WorkerParameters is serialised through BaseBundle; keep its field names.
+-keep class androidx.work.WorkerParameters { *; }
+-keep class androidx.work.Data { *; }

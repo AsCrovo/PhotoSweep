@@ -19,6 +19,8 @@ package com.cleansweep
 
 import android.app.Application
 import android.util.Log
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
@@ -32,8 +34,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+// WorkManager is initialised on demand (see the manifest), which is required so
+// that HiltWorkerFactory can build @HiltWorker workers such as
+// ProactiveIndexingWorker. Without this provider WorkManager falls back to its
+// reflective factory and every worker fails with NoSuchMethodException.
 @HiltAndroidApp
-class CleanSweepApp : Application(), ImageLoaderFactory {
+class CleanSweepApp : Application(), ImageLoaderFactory, Configuration.Provider {
+
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
 
     /** Reads and prunes the app trash; safe to touch off the main thread. */
     @Inject

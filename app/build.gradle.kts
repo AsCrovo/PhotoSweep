@@ -1,5 +1,7 @@
 // build.gradle.kts (app)
 
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -22,14 +24,37 @@ android {
         jvmToolchain(17)
     }
     signingConfigs {
-        // Release signing is optional: it is only configured when the keystore
-        // properties are present, so debug builds never depend on them.
-        val releaseStoreFile = project.properties["CLEANSWEEP_RELEASE_STORE_FILE"] as String?
-        val releaseKeyAlias = project.properties["CLEANSWEEP_RELEASE_KEY_ALIAS"] as String?
-        if (releaseStoreFile != null && releaseKeyAlias != null) {
+        // Release signing is optional and local-only.
+        // Values are read from the untracked `local.properties` (preferred) or
+        // from Gradle properties / environment variables. When any of the four
+        // fields is missing the `release` signing config is simply not created,
+        // so debug builds (and CI without secrets) keep working as before.
+        val localProps = Properties().apply {
+            val file = rootProject.file("local.properties")
+            if (file.exists()) {
+                file.inputStream().use { stream -> load(stream) }
+            }
+        }
+
+        fun signingValue(key: String): String? =
+            (project.findProperty(key) as String?)
+                ?: localProps.getProperty(key)
+                ?: System.getenv(key)
+
+        val releaseStoreFile = signingValue("PHOTOSWEEP_RELEASE_STORE_FILE")
+        val releaseStorePassword = signingValue("PHOTOSWEEP_RELEASE_STORE_PASSWORD")
+        val releaseKeyAlias = signingValue("PHOTOSWEEP_RELEASE_KEY_ALIAS")
+        val releaseKeyPassword = signingValue("PHOTOSWEEP_RELEASE_KEY_PASSWORD")
+
+        if (releaseStoreFile != null && releaseStorePassword != null &&
+            releaseKeyAlias != null && releaseKeyPassword != null
+        ) {
             create("release") {
-                storeFile = file(releaseStoreFile)
+                // Paths in local.properties are relative to the project root.
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -155,6 +180,10 @@ dependencies {
     implementation("com.google.dagger:hilt-android:2.57.1")
     ksp("com.google.dagger:hilt-compiler:2.57.1")
     implementation("androidx.hilt:hilt-navigation-compose:1.3.0")
+    // Required so @HiltWorker (ProactiveIndexingWorker) gets its assisted factory
+    // generated and registered in the HiltWorkerFactory map. Without it
+    // WorkManager falls back to reflection and fails with NoSuchMethodException.
+    ksp("androidx.hilt:hilt-compiler:1.3.0")
 
     // Room
     implementation("androidx.room:room-runtime:2.8.4")

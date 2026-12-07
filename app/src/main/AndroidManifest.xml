@@ -104,21 +104,26 @@
         </activity>
 
         <!--
-        Foreground service for the Duplicate Media Scanner.
-        -   `exported="false"` ensures the service can only be started by the app itself.
-        -   `foregroundServiceType="dataSync"` is required for Android 10+ and correctly
-            classifies this service as performing long-running file processing.
-        -->
-        <service
-            android:name=".service.DuplicateScanService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!--
         Provides a secure way to share file content URIs with other applications.
         This is essential for features like "Share" or "Open with...", preventing direct
         file path exposure and working correctly with Scoped Storage principles.
         -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <!--
+            WorkManager is initialised on demand instead of at app start so that
+            CleanSweepApp can supply a HiltWorkerFactory. Removing the default
+            initializer is mandatory for @HiltWorker workers to be constructed.
+            -->
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.provider"
