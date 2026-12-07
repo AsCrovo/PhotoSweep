@@ -26,6 +26,8 @@ import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -171,6 +173,27 @@ fun SwiperScreen(
         viewModel.navigationEvent.collectLatest { event ->
             when (event) {
                 is NavigationEvent.NavigateUp -> onNavigateUp()
+            }
+        }
+    }
+
+    // The Android recycle bin asks once per batch; this is that one platform dialog.
+    val systemTrashLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.onSystemTrashConfirmed()
+        } else {
+            viewModel.onSystemTrashCancelled()
+        }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.systemTrashRequest.collect { request ->
+            try {
+                systemTrashLauncher.launch(request)
+            } catch (e: Exception) {
+                android.util.Log.e("SwiperScreen", "Could not launch the system trash request", e)
+                viewModel.onSystemTrashCancelled()
             }
         }
     }

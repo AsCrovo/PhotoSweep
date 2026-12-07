@@ -19,7 +19,9 @@ package com.cleansweep.ui.screens.swiper
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Parcelable
+import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.ui.unit.DpOffset
@@ -37,6 +39,7 @@ import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.data.media.MediaStoreChangeObserver
 import com.cleansweep.data.repository.AddFolderFocusTarget
+import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
@@ -45,6 +48,7 @@ import com.cleansweep.data.repository.SummaryViewMode
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.TaskBucketPathsCodec
+import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.di.AppModule
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FileModificationEvent
@@ -220,6 +224,7 @@ class SwiperViewModel @Inject constructor(
     private val folderUpdateEventBus: FolderUpdateEventBus,
     private val taskRepository: TaskRepository,
     private val mediaStoreChangeObserver: MediaStoreChangeObserver,
+    private val trashRepository: TrashRepository,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
 
@@ -276,6 +281,11 @@ class SwiperViewModel @Inject constructor(
         preferencesRepository.screenshotJpegQualityFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "90")
 
+    /** What a swiped-away photo should happen to; the batch apply branches on this. */
+    val deleteMode: StateFlow<DeleteMode> =
+        preferencesRepository.deleteModeFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeleteMode.APP_TRASH)
+
 
     private var bucketIds: List<String> = emptyList()
     private var _invertSwipe = false
@@ -303,6 +313,15 @@ class SwiperViewModel @Inject constructor(
     private var restoredNewExternalPaths: Set<String> = emptySet()
     /** Anchor persisted with the task, used when a sync has to rebuild the queue from scratch. */
     private var restoredAnchorPath: String? = null
+
+    // ----- Phase 5: deletion modes -----
+    /** Batch frozen while the system recycle-bin dialog is open; null when nothing is pending. */
+    private var pendingSystemTrashBatch: PendingSystemTrashBatch? = null
+
+    private val _systemTrashRequest = MutableSharedFlow<androidx.activity.result.IntentSenderRequest>()
+    /** Emits the `MediaStore.createTrashRequest` sender the screen hands to its launcher. */
+    val systemTrashRequest: SharedFlow<androidx.activity.result.IntentSenderRequest> =
+        _systemTrashRequest.asSharedFlow()
 
     companion object {
         private const val logTag ="SwiperViewModel_DEBUG"
@@ -1593,6 +1612,45 @@ class SwiperViewModel @Inject constructor(
             var success = true
             var moveResults: Map<String, MediaItem> = emptyMap()
 
+            // API 29 has no system recycle bin, so the requested mode degrades to the app bin.
+            // Read the DataStore value directly: a WhileSubscribed StateFlow has no collector here
+            // and would silently report its initial value instead of the user's choice.
+            val requestedMode = preferencesRepository.deleteModeFlow.first()
+            val effectiveMode = if (
+                requestedMode == DeleteMode.SYSTEM_TRASH && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+            ) {
+                Log.d(logTag, "applyChanges: API ${Build.VERSION.SDK_INT} has no system trash, using the app bin.")
+                DeleteMode.APP_TRASH
+            } else {
+                requestedMode
+            }
+
+            if (effectiveMode == DeleteMode.SYSTEM_TRASH && itemsToDelete.isNotEmpty()) {
+                // The system bin needs one batch confirmation for the whole set. Nothing has been
+                // applied yet: moves wait for the user's answer too, so cancelling really cancels.
+                val uris = trashRepository.resolveMediaStoreUris(itemsToDelete)
+                if (uris.isNotEmpty()) {
+                    try {
+                        val request = MediaStore.createTrashRequest(context.contentResolver, uris, true)
+                        pendingSystemTrashBatch = PendingSystemTrashBatch(
+                            validatedChanges = validatedChanges,
+                            moveMap = finalMoveMap,
+                            itemsToDelete = itemsToDelete,
+                            uriCount = uris.size
+                        )
+                        Log.d(logTag, "applyChanges: requesting system trash for ${uris.size} items.")
+                        _systemTrashRequest.emit(
+                            androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build()
+                        )
+                        return@launch
+                    } catch (e: Exception) {
+                        Log.e(logTag, "applyChanges: system trash request failed, falling back to the app bin.", e)
+                    }
+                } else {
+                    Log.w(logTag, "applyChanges: no MediaStore URIs resolvable, falling back to the app bin.")
+                }
+            }
+
             if (finalMoveMap.isNotEmpty()) {
                 Log.d(logTag, "Executing move for ${finalMoveMap.size} files.")
                 moveResults = mediaRepository.moveMedia(finalMoveMap.keys.toList(), finalMoveMap.values.toList())
@@ -1600,12 +1658,76 @@ class SwiperViewModel @Inject constructor(
             }
 
             if (itemsToDelete.isNotEmpty()) {
-                Log.d(logTag, "Executing delete for ${itemsToDelete.size} files.")
-                val deleteSuccess = mediaRepository.deleteMedia(itemsToDelete)
+                Log.d(logTag, "Executing delete for ${itemsToDelete.size} files in mode $effectiveMode.")
+                val deleteSuccess = when (effectiveMode) {
+                    DeleteMode.APP_TRASH -> {
+                        // Zero dialogs: the file goes to the hidden bin and the gallery forgets it.
+                        val result = trashRepository.moveToAppTrash(itemsToDelete)
+                        if (!result.allSucceeded) {
+                            Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
+                        }
+                        result.allSucceeded
+                    }
+                    DeleteMode.PERMANENT -> mediaRepository.deleteMedia(itemsToDelete)
+                    // Only reachable when the batch above already bailed out to the app bin.
+                    DeleteMode.SYSTEM_TRASH -> trashRepository.moveToAppTrash(itemsToDelete).allSucceeded
+                }
                 if (!deleteSuccess) success = false
             }
 
             completeChanges(success, validatedChanges, moveResults)
+        }
+    }
+
+    /**
+     * Batch held back while the system recycle bin confirmation is on screen.
+     *
+     * It carries the already validated changes and the moves that were computed alongside them,
+     * because none of it may be applied before the user answers the platform dialog.
+     */
+    private data class PendingSystemTrashBatch(
+        val validatedChanges: List<PendingChange>,
+        val moveMap: Map<String, String>,
+        val itemsToDelete: List<MediaItem>,
+        val uriCount: Int
+    )
+
+    /** Set when the user confirms the Android system recycle-bin dialog. */
+    fun onSystemTrashConfirmed() {
+        val batch = pendingSystemTrashBatch ?: return
+        pendingSystemTrashBatch = null
+        viewModelScope.launch {
+            Log.d(logTag, "onSystemTrashConfirmed: applying ${batch.validatedChanges.size} changes.")
+            var success = true
+            var moveResults: Map<String, MediaItem> = emptyMap()
+
+            if (batch.moveMap.isNotEmpty()) {
+                moveResults = mediaRepository.moveMedia(batch.moveMap.keys.toList(), batch.moveMap.values.toList())
+                if (moveResults.size != batch.moveMap.size) success = false
+            }
+
+            // Items without a MediaStore URI never reached the system bin; they still need a home.
+            val unresolvableCount = batch.itemsToDelete.size - batch.uriCount
+            if (unresolvableCount > 0) {
+                Log.w(logTag, "onSystemTrashConfirmed: routing $unresolvableCount unindexed items to the app bin.")
+                val fallback = trashRepository.moveToAppTrash(batch.itemsToDelete)
+                if (!fallback.allSucceeded) success = false
+            }
+
+            completeChanges(success, batch.validatedChanges, moveResults)
+        }
+    }
+
+    /** Set when the user dismisses the Android system recycle-bin dialog. Nothing is lost. */
+    fun onSystemTrashCancelled() {
+        if (pendingSystemTrashBatch == null) return
+        pendingSystemTrashBatch = null
+        Log.d(logTag, "onSystemTrashCancelled: keeping the pending changes.")
+        _uiState.update {
+            it.copy(
+                isApplyingChanges = false,
+                toastMessage = context.getString(R.string.system_trash_cancelled_toast)
+            )
         }
     }
 

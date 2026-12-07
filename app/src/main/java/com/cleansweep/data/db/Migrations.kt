@@ -67,3 +67,38 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         )
     }
 }
+
+/**
+ * Version 2 -> 3.
+ *
+ * Adds `trash_items`, the table behind the in-app recycle bin. The column set, defaults
+ * and both indices mirror [com.cleansweep.data.db.entity.TrashItemEntity] exactly so
+ * Room's schema validation passes; existing rows in the other three tables are untouched.
+ */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `trash_items` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`originalPath` TEXT NOT NULL, " +
+                "`trashPath` TEXT NOT NULL, " +
+                "`displayName` TEXT NOT NULL, " +
+                "`mimeType` TEXT NOT NULL, " +
+                "`size` INTEGER NOT NULL, " +
+                "`isVideo` INTEGER NOT NULL, " +
+                "`deletedAt` INTEGER NOT NULL, " +
+                "`expiresAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_trash_items_originalPath` " +
+                "ON `trash_items` (`originalPath`)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_trash_items_expiresAt` " +
+                "ON `trash_items` (`expiresAt`)"
+        )
+    }
+}
+
+/** Every migration the app ships, in the order Room should be able to run them. */
+val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)

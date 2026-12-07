@@ -604,6 +604,56 @@
     <!-- Licenses -->
     <string name="open_source_licenses">Open-source licenses</string>
     <string name="license_content_not_found">License content not found. Please check the library\'s website for more information.</string>
+
+    <!-- Delete mode -->
+    <string name="delete_mode_title">Delete method</string>
+    <string name="delete_mode_desc">Choose what happens to the photos you swipe away.</string>
+    <string name="delete_mode_app_trash">App trash (recommended)</string>
+    <string name="delete_mode_system_trash">Android system trash</string>
+    <string name="delete_mode_permanent">Delete permanently</string>
+
+    <!-- Trash -->
+    <string name="trash_title">Trash</string>
+    <string name="trash_entry_summary_empty">Nothing waiting to be restored</string>
+    <string name="trash_summary_meta">%1$s · cleaned up automatically after 30 days</string>
+    <string name="trash_expires_today">Expires today</string>
+    <string name="trash_restore_action">Restore</string>
+    <string name="trash_delete_forever">Delete forever</string>
+    <string name="trash_clear_selection">Deselect</string>
+    <string name="trash_deselect_all">Deselect all</string>
+    <string name="trash_empty_action">Empty trash</string>
+    <string name="trash_empty_title">Trash is empty</string>
+    <string name="trash_empty_body">Photos you delete stay here for 30 days before they are cleaned up.</string>
+    <string name="trash_empty_confirm_title">Empty the trash?</string>
+    <string name="trash_empty_confirm_body">Every photo in the trash will be permanently deleted. This cannot be undone.</string>
+    <string name="trash_delete_confirm_title">Delete forever?</string>
+    <string name="trash_restored_toast">Photos restored</string>
+    <string name="trash_restore_failed_toast">These photos could not be restored</string>
+    <string name="trash_deleted_toast">Photos deleted permanently</string>
+    <string name="trash_emptied_toast">Trash emptied</string>
+    <string name="trash_partial_toast">%1$d done, %2$d failed</string>
+    <string name="system_trash_cancelled_toast">Nothing was deleted, your selection is still pending</string>
+
+    <plurals name="trash_summary_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="trash_entry_summary_count">
+        <item quantity="one">%1$d photo in the trash</item>
+        <item quantity="other">%1$d photos in the trash</item>
+    </plurals>
+    <plurals name="trash_expires_in_days">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <plurals name="trash_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <plurals name="trash_delete_confirm_body">
+        <item quantity="one">Permanently delete %1$d photo? This cannot be undone.</item>
+        <item quantity="other">Permanently delete %1$d photos? This cannot be undone.</item>
+    </plurals>
 </resources>
 
 

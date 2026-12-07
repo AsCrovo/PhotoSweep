@@ -99,6 +99,26 @@ enum class ExternalNewMediaStrategy {
     PROMPT_MANUAL
 }
 
+/**
+ * What actually happens to a photo the user swipes away.
+ *
+ * [APP_TRASH] is the default: the file is moved into a hidden `.PhotoSweepTrash` folder that
+ * carries a `.nomedia` marker, so no system or vendor gallery can see it, and PhotoSweep can
+ * restore it to its original path for 30 days. [SYSTEM_TRASH] hands the batch to the Android
+ * 11+ system recycle bin through a single `MediaStore.createTrashRequest`, which shows one
+ * platform confirmation dialog. [PERMANENT] deletes the file outright.
+ */
+enum class DeleteMode {
+    /** Move into the in-app hidden recycle bin. No system dialog at all. */
+    APP_TRASH,
+
+    /** Hand the batch to the Android system recycle bin (API 30+; falls back to [APP_TRASH]). */
+    SYSTEM_TRASH,
+
+    /** Delete the original file immediately. Not recoverable. */
+    PERMANENT
+}
+
 enum class AppLocale(val tag: String?) {
     SYSTEM(null),
     ENGLISH("en"),
@@ -153,6 +173,7 @@ class PreferencesRepository @Inject constructor(
         val HIDE_SWIPER_SKIP_BUTTON = booleanPreferencesKey("hide_swiper_skip_button")
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
         val EXTERNAL_NEW_MEDIA_STRATEGY = stringPreferencesKey("external_new_media_strategy")
+        val DELETE_MODE = stringPreferencesKey("delete_mode")
 
         val DEFAULT_VIDEO_SPEED = floatPreferencesKey("default_video_speed")
 
@@ -399,6 +420,16 @@ class PreferencesRepository @Inject constructor(
                 ExternalNewMediaStrategy.valueOf(strategyName)
             } catch (e: IllegalArgumentException) {
                 ExternalNewMediaStrategy.PROMPT_MANUAL
+            }
+        }
+
+    val deleteModeFlow: Flow<DeleteMode> = context.dataStore.data
+        .map { preferences ->
+            val modeName = preferences[PreferencesKeys.DELETE_MODE] ?: DeleteMode.APP_TRASH.name
+            try {
+                DeleteMode.valueOf(modeName)
+            } catch (e: IllegalArgumentException) {
+                DeleteMode.APP_TRASH
             }
         }
 
@@ -723,6 +754,12 @@ class PreferencesRepository @Inject constructor(
     suspend fun setExternalNewMediaStrategy(strategy: ExternalNewMediaStrategy) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.EXTERNAL_NEW_MEDIA_STRATEGY] = strategy.name
+        }
+    }
+
+    suspend fun setDeleteMode(mode: DeleteMode) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.DELETE_MODE] = mode.name
         }
     }
 

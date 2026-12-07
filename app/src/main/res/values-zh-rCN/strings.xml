@@ -571,4 +571,49 @@
     <!-- 开源许可 -->
     <string name="open_source_licenses">开源许可</string>
     <string name="license_content_not_found">未找到许可正文，请前往该开源项目的网站查看详细说明。</string>
+
+    <!-- 删除方式 -->
+    <string name="delete_mode_title">删除方式</string>
+    <string name="delete_mode_desc">选择划掉的照片最终去向。</string>
+    <string name="delete_mode_app_trash">应用内回收站（推荐）</string>
+    <string name="delete_mode_system_trash">Android 系统回收站</string>
+    <string name="delete_mode_permanent">直接彻底删除</string>
+
+    <!-- 回收站 -->
+    <string name="trash_title">回收站</string>
+    <string name="trash_entry_summary_empty">暂无待还原的照片</string>
+    <string name="trash_summary_meta">%1$s · 30 天后自动清理</string>
+    <string name="trash_expires_today">今天过期</string>
+    <string name="trash_restore_action">还原</string>
+    <string name="trash_delete_forever">彻底删除</string>
+    <string name="trash_clear_selection">取消选择</string>
+    <string name="trash_deselect_all">取消全选</string>
+    <string name="trash_empty_action">清空回收站</string>
+    <string name="trash_empty_title">回收站是空的</string>
+    <string name="trash_empty_body">删除的照片会在这里保留 30 天，之后自动清理。</string>
+    <string name="trash_empty_confirm_title">要清空回收站吗？</string>
+    <string name="trash_empty_confirm_body">回收站内的所有照片都会被彻底删除，此操作无法撤销。</string>
+    <string name="trash_delete_confirm_title">要彻底删除吗？</string>
+    <string name="trash_restored_toast">已还原照片</string>
+    <string name="trash_restore_failed_toast">这些照片无法还原</string>
+    <string name="trash_deleted_toast">已彻底删除照片</string>
+    <string name="trash_emptied_toast">回收站已清空</string>
+    <string name="trash_partial_toast">成功 %1$d 项，失败 %2$d 项</string>
+    <string name="system_trash_cancelled_toast">未删除任何照片，本次选择仍然保留</string>
+
+    <plurals name="trash_summary_count">
+        <item quantity="other">%1$d 项</item>
+    </plurals>
+    <plurals name="trash_entry_summary_count">
+        <item quantity="other">回收站中有 %1$d 张照片</item>
+    </plurals>
+    <plurals name="trash_expires_in_days">
+        <item quantity="other">剩余 %1$d 天</item>
+    </plurals>
+    <plurals name="trash_selected_count">
+        <item quantity="other">已选 %1$d 项</item>
+    </plurals>
+    <plurals name="trash_delete_confirm_body">
+        <item quantity="other">确定要彻底删除这 %1$d 张照片吗？此操作无法撤销。</item>
+    </plurals>
 </resources>

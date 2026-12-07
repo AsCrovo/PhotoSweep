@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.Button
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,9 +97,11 @@ fun TaskListScreen(
     onOpenTask: (Long) -> Unit,
     onCreateTask: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToTrash: () -> Unit = {},
     viewModel: TaskListViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val trashCount by viewModel.trashCount.collectAsStateWithLifecycle()
     var cardMenuForId by remember { mutableStateOf<Long?>(null) }
 
     Scaffold(
@@ -104,6 +109,20 @@ fun TaskListScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.task_list_title)) },
                 actions = {
+                    IconButton(onClick = onNavigateToTrash) {
+                        BadgedBox(
+                            badge = {
+                                if (trashCount > 0) {
+                                    Badge { Text(trashCount.toString()) }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteSweep,
+                                contentDescription = stringResource(R.string.trash_title)
+                            )
+                        }
+                    }
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
                     }

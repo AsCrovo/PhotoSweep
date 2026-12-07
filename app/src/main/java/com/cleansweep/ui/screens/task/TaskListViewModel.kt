@@ -24,14 +24,17 @@ import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.data.media.MediaStoreChangeObserver
 import com.cleansweep.data.repository.TaskBucketPathsCodec
+import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -89,11 +92,16 @@ data class TaskListUiState(
 class TaskListViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
     private val mediaRepository: MediaRepository,
-    private val mediaStoreChangeObserver: MediaStoreChangeObserver
+    private val mediaStoreChangeObserver: MediaStoreChangeObserver,
+    trashRepository: TrashRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TaskListUiState())
     val uiState: StateFlow<TaskListUiState> = _uiState.asStateFlow()
+
+    /** Badge on the trash entry: how many photos are waiting to be restored or purged. */
+    val trashCount: StateFlow<Int> = trashRepository.trashCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     /** Guards against overlapping recounts when MediaStore fires a burst of changes. */
     private var recountInFlight = false

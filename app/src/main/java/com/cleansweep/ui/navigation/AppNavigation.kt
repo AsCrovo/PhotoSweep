@@ -38,6 +38,7 @@ import com.cleansweep.ui.screens.session.SessionSetupViewModel
 import com.cleansweep.ui.screens.settings.SettingsScreen
 import com.cleansweep.ui.screens.swiper.SwiperScreen
 import com.cleansweep.ui.screens.task.TaskListScreen
+import com.cleansweep.ui.screens.trash.TrashScreen
 
 const val RESET_SEARCH_RESULT_KEY = "reset_search_result"
 
@@ -53,6 +54,7 @@ sealed class Screen(val route: String) {
         fun createRoute(taskId: Long): String = "swiper/$taskId"
     }
     object Settings : Screen("settings")
+    object Trash : Screen("trash")
     object Libraries: Screen("libraries") // New screen for licenses
 }
 
@@ -121,7 +123,8 @@ fun AppNavigation(
             TaskListScreen(
                 onOpenTask = { taskId -> navController.navigate(Screen.Swiper.createRoute(taskId)) },
                 onCreateTask = { navController.navigate(Screen.SessionSetup.createRoute(forceRefresh = false)) },
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                onNavigateToTrash = { navController.navigate(Screen.Trash.route) }
             )
         }
 
@@ -148,7 +151,14 @@ fun AppNavigation(
         composable(Screen.Settings.route) {
             SettingsScreen(
                 onNavigateUp = { navController.navigateUp() },
-                onNavigateToLibraries = { navController.navigate(Screen.Libraries.route) }
+                onNavigateToLibraries = { navController.navigate(Screen.Libraries.route) },
+                onNavigateToTrash = { navController.navigate(Screen.Trash.route) }
+            )
+        }
+
+        composable(Screen.Trash.route) {
+            TrashScreen(
+                onNavigateUp = { navController.navigateUp() }
             )
         }
 

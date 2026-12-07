@@ -78,6 +78,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
+import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
@@ -155,6 +156,7 @@ private data class SettingSection(
 fun SettingsScreen(
     onNavigateUp: () -> Unit,
     onNavigateToLibraries: () -> Unit,
+    onNavigateToTrash: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -185,6 +187,8 @@ fun SettingsScreen(
     val swipeSensitivity by viewModel.swipeSensitivity.collectAsState()
     val swipeDownAction by viewModel.swipeDownAction.collectAsState()
     val externalNewMediaStrategy by viewModel.externalNewMediaStrategy.collectAsState()
+    val deleteMode by viewModel.deleteMode.collectAsState()
+    val trashCount by viewModel.trashCount.collectAsState()
     val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsState()
     val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsState()
     val pathOptions = viewModel.standardAlbumDirectories
@@ -443,6 +447,20 @@ fun SettingsScreen(
                                 selectedOption = externalNewMediaStrategy,
                                 onOptionSelected = { viewModel.setExternalNewMediaStrategy(it) },
                                 getDisplayName = { getExternalNewMediaStrategyDisplayName(it) }
+                            )
+                        },
+                        SettingContent(titleRes = R.string.delete_mode_title, keywords = listOf("delete", "trash", "recycle bin", "remove", "permanent", "system trash")) {
+                            DeleteModeSetting(viewModel, deleteMode)
+                        },
+                        SettingContent(titleRes = R.string.trash_title, keywords = listOf("trash", "recycle bin", "restore", "recover", "deleted")) {
+                            SettingsItem(
+                                title = stringResource(R.string.trash_title),
+                                summary = if (trashCount > 0) {
+                                    pluralStringResource(R.plurals.trash_entry_summary_count, trashCount, trashCount)
+                                } else {
+                                    stringResource(R.string.trash_entry_summary_empty)
+                                },
+                                onClick = onNavigateToTrash
                             )
                         },
                     )
@@ -1326,6 +1344,36 @@ private fun getExternalNewMediaStrategyDisplayName(strategy: ExternalNewMediaStr
         ExternalNewMediaStrategy.AUTO_APPEND -> stringResource(R.string.external_new_media_auto_append)
         ExternalNewMediaStrategy.PROMPT_MANUAL -> stringResource(R.string.external_new_media_prompt_manual)
     }
+}
+
+@Composable
+private fun getDeleteModeDisplayName(mode: DeleteMode): String {
+    return when (mode) {
+        DeleteMode.APP_TRASH -> stringResource(R.string.delete_mode_app_trash)
+        DeleteMode.SYSTEM_TRASH -> stringResource(R.string.delete_mode_system_trash)
+        DeleteMode.PERMANENT -> stringResource(R.string.delete_mode_permanent)
+    }
+}
+
+/**
+ * The delete-mode picker.
+ *
+ * Each option spells out its own consequence right in the menu row, because the difference
+ * between "no dialog", "one Android dialog" and "gone forever" is the whole point of the setting.
+ */
+@Composable
+private fun DeleteModeSetting(
+    viewModel: SettingsViewModel,
+    selectedMode: DeleteMode
+) {
+    ExposedDropdownMenu(
+        titleRes = R.string.delete_mode_title,
+        descriptionRes = R.string.delete_mode_desc,
+        options = DeleteMode.entries,
+        selectedOption = selectedMode,
+        onOptionSelected = { viewModel.setDeleteMode(it) },
+        getDisplayName = { getDeleteModeDisplayName(it) }
+    )
 }
 
 @Composable

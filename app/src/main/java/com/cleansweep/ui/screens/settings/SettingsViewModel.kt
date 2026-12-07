@@ -25,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
+import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
@@ -32,6 +33,7 @@ import com.cleansweep.data.repository.FolderSelectionMode
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
+import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FolderUpdateEvent
@@ -90,6 +92,7 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesRepository: PreferencesRepository,
     private val mediaRepository: MediaRepository,
+    private val trashRepository: TrashRepository,
     private val appLifecycleEventBus: AppLifecycleEventBus,
     private val folderUpdateEventBus: FolderUpdateEventBus,
     val folderSearchManager: FolderSearchManager
@@ -291,6 +294,19 @@ class SettingsViewModel @Inject constructor(
                 started = SharingStarted.WhileSubscribed(5000),
                 initialValue = true
             )
+
+    /** Where swiped-away photos go: the app bin, the Android bin, or straight to the void. */
+    val deleteMode: StateFlow<DeleteMode> =
+        preferencesRepository.deleteModeFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = DeleteMode.APP_TRASH
+            )
+
+    /** Number of photos waiting in the app recycle bin; drives the settings entry subtitle. */
+    val trashCount: StateFlow<Int> = trashRepository.trashCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val hintOnExistingFolderName: StateFlow<Boolean> =
         preferencesRepository.hintOnExistingFolderNameFlow
@@ -688,6 +704,12 @@ class SettingsViewModel @Inject constructor(
     fun setExternalNewMediaStrategy(strategy: ExternalNewMediaStrategy) {
         viewModelScope.launch {
             preferencesRepository.setExternalNewMediaStrategy(strategy)
+        }
+    }
+
+    fun setDeleteMode(mode: DeleteMode) {
+        viewModelScope.launch {
+            preferencesRepository.setDeleteMode(mode)
         }
     }
 
