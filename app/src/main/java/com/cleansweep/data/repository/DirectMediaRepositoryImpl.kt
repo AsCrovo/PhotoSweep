@@ -19,6 +19,7 @@ package com.cleansweep.data.repository
 
 import android.content.ContentUris
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.os.Environment
@@ -26,9 +27,6 @@ import android.provider.MediaStore
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
-import coil.ImageLoader
-import coil.request.ImageRequest
-import coil.size.Size
 import com.cleansweep.R
 import com.cleansweep.data.db.dao.FolderDetailsDao
 import com.cleansweep.data.db.entity.FolderDetailsCache
@@ -37,6 +35,9 @@ import com.cleansweep.di.AppModule
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
+import com.cleansweep.domain.media.FileSortKey
+import com.cleansweep.domain.media.MediaBucketCache
+import com.cleansweep.domain.media.MediaTimestampNormalizer
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.IndexingStatus
 import com.cleansweep.domain.model.MediaSortOrder
@@ -63,7 +64,6 @@ import kotlin.coroutines.resume
 @Singleton
 class DirectMediaRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val imageLoader: ImageLoader,
     private val folderDetailsDao: FolderDetailsDao,
     private val preferencesRepository: PreferencesRepository,
     @AppModule.ApplicationScope private val externalScope: CoroutineScope,
@@ -74,6 +74,14 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     private val logTag ="DirectMediaRepo"
     private val dimensionlogTag ="ImageDimensionDebug"
+
+    /**
+     * Parsed albums, kept between swiper sessions.
+     *
+     * Reopening a 13'000 photo album used to repeat the cursor query, the directory listing and the
+     * sort every time; the entries here let it come back from memory (see [MediaBucketCache]).
+     */
+    private val mediaBucketCache = MediaBucketCache()
 
     private var folderDetailsCache: List<FolderDetails>? = null
     private var lastFileDiscoveryCache: List<File>? = null
@@ -165,7 +173,13 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val mimeType: String?,
         val dateAdded: Long,
         val dateModified: Long,
-        /** Raw MediaStore DATE_TAKEN in seconds; 0 when the provider does not have it. */
+        /**
+         * Raw `MediaStore.DATE_TAKEN`.
+         *
+         * Its unit is provider dependent — the platform documents milliseconds, older providers have
+         * been seen handing out seconds — so it is never trusted directly: every read goes through
+         * [MediaTimestampNormalizer].
+         */
         val dateTaken: Long,
         val size: Long,
         val bucketId: String?,
@@ -231,6 +245,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
     private fun invalidateCaches() {
         folderDetailsCache = null
         lastFileDiscoveryCache = null // Invalidate file discovery cache
+        invalidateMediaBucketCache() // Album snapshots may contain photos that no longer exist
         externalScope.launch {
             folderDetailsDao.clear()
         }
@@ -253,75 +268,97 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     override fun getMediaFromBuckets(
         bucketIds: List<String>,
-        sortOrder: MediaSortOrder
+        sortOrder: MediaSortOrder,
+        forceRefresh: Boolean
     ): Flow<List<MediaItem>> = flow {
         if (bucketIds.isEmpty()) {
             emit(emptyList())
             return@flow
         }
-        Log.d(logTag, "Starting batched media fetch for buckets: $bucketIds (order=$sortOrder)")
+
+        // Fast path: the album is already parsed and only the ordering has to be recomputed.
+        // Re-sorting objects in memory is a few milliseconds, whereas the query + listing path below
+        // costs seconds on a 13'000 item album.
+        if (!forceRefresh) {
+            val cached = readCachedBuckets(bucketIds, sortOrder)
+            if (cached != null) {
+                Log.d(logTag, "Serving ${cached.size} items for $bucketIds from the media cache (order=$sortOrder)")
+                emit(cached)
+                return@flow
+            }
+        }
+
+        Log.d(logTag, "Starting batched media fetch for buckets: $bucketIds (order=$sortOrder, force=$forceRefresh)")
 
         // Step 1: Pre-fetch all available MediaStore data for the target buckets into a map for fast lookups.
         val mediaStoreDataMap = getMediaStoreDataForBuckets(bucketIds)
         Log.d(logTag, "Pre-fetched ${mediaStoreDataMap.size} items from MediaStore.")
 
-        // Step 2: Get a lightweight list of all File objects from the file system, NON-RECURSIVELY.
-        val fileSystemFiles = withContext(Dispatchers.IO) {
+        // Step 2: List the directories once. `listFiles` already only returns existing children, so the
+        // old `filter { it.exists() }` (one extra stat per file) is gone, and the sort keys are taken
+        // from the MediaStore snapshot instead of stat-ing each file again.
+        val fileSystemPaths = withContext(Dispatchers.IO) {
             bucketIds.flatMap { bucketPath ->
                 try {
                     File(bucketPath)
                         .listFiles { file -> file.isFile && isMediaFile(file) }
-                        ?.toList() ?: emptyList()
+                        ?.map { it.absolutePath } ?: emptyList()
                 } catch (e: Exception) {
                     Log.e(logTag, "Error reading files from bucket: $bucketPath", e)
-                    emptyList<File>()
+                    emptyList<String>()
                 }
-            }.toSet()
+            }
         }
-        Log.d(logTag, "Direct non-recursive file scan found ${fileSystemFiles.size} total files.")
+        Log.d(logTag, "Direct non-recursive file scan found ${fileSystemPaths.size} total files.")
 
-
-        // Step 3: Combine and sort the list of File objects to establish the processing order.
-        val sortedFileIndex = withContext(Dispatchers.Default) {
-            val allFilePaths = fileSystemFiles.map { it.absolutePath } + mediaStoreDataMap.keys
-            val comparator = fileComparatorFor(sortOrder, mediaStoreDataMap)
-            allFilePaths.distinct()
-                .mapNotNull { path -> try { File(path) } catch (e: Exception) { null } }
-                .filter { it.exists() }
-                .sortedWith(comparator)
+        // Step 3: Resolve every ordering key exactly once, then sort on those plain values. The previous
+        // comparator called lastModified()/length() inside compareBy, i.e. once per comparison.
+        val sortedPaths = withContext(Dispatchers.Default) {
+            val uniquePaths = (fileSystemPaths + mediaStoreDataMap.keys).distinct()
+            val keys = uniquePaths.mapNotNull { path -> buildSortKey(path, mediaStoreDataMap) }
+            keys.sortedWith(FileSortKey.comparatorFor(sortOrder)).map { it.path }
         }
-        Log.d(logTag, "Discovered and sorted ${sortedFileIndex.size} unique files.")
+        Log.d(logTag, "Discovered and sorted ${sortedPaths.size} unique files.")
 
-        // Step 4: Process the sorted list, stream results, and track un-indexed files.
-        val initialBatchSize = 5
-        val subsequentBatchSize = 20
+        // Step 4: Parse the sorted list in batches. The first batch is large enough to fill a screen
+        // immediately, later batches are big enough to avoid thousands of recompositions.
+        val initialBatchSize = INITIAL_BATCH_SIZE
+        val subsequentBatchSize = SUBSEQUENT_BATCH_SIZE
         val batch = mutableListOf<MediaItem>()
+        val parsedItems = ArrayList<MediaItem>(sortedPaths.size)
         val unindexedPathsToScan = mutableListOf<String>()
         var isFirstBatch = true
 
-        for (file in sortedFileIndex) {
+        for (path in sortedPaths) {
             currentCoroutineContext().ensureActive()
 
-            val mediaItem = mediaStoreDataMap[file.absolutePath]?.let { cache ->
+            val file = File(path)
+            val mediaItem = mediaStoreDataMap[path]?.let { cache ->
                 createMediaItemFromMediaStore(file, cache)
             } ?: run {
-                unindexedPathsToScan.add(file.absolutePath) // This file was missed by MediaStore, queue it for indexing.
+                unindexedPathsToScan.add(path) // This file was missed by MediaStore, queue it for indexing.
                 createMediaItemFromFile(file)
             }
 
-            mediaItem?.let { batch.add(it) }
+            if (mediaItem != null) {
+                batch.add(mediaItem)
+                parsedItems.add(mediaItem)
+            }
 
             val currentBatchSize = if (isFirstBatch) initialBatchSize else subsequentBatchSize
             if (batch.size >= currentBatchSize) {
                 emit(batch.toList())
                 batch.clear()
-                if (isFirstBatch) isFirstBatch = false
+                isFirstBatch = false
             }
         }
 
         if (batch.isNotEmpty()) {
             emit(batch)
         }
+        // The album is only published to the cache once the whole stream succeeded, so a cancelled or
+        // failing load can never leave a truncated album behind for the next visit.
+        cacheBucketItems(bucketIds, parsedItems)
         Log.d(logTag, "Finished streaming all items.")
 
         // Step 5: Proactively index any files that were missed by MediaStore for the next session.
@@ -333,36 +370,85 @@ class DirectMediaRepositoryImpl @Inject constructor(
         }
     }.flowOn(Dispatchers.Default)
 
+    /**
+     * Returns the fully parsed albums if every requested album is cached, otherwise null.
+     *
+     * Returning null rather than a partial list keeps the cache from ever showing a truncated album.
+     */
+    private fun readCachedBuckets(
+        bucketIds: List<String>,
+        sortOrder: MediaSortOrder
+    ): List<MediaItem>? {
+        val parts = ArrayList<List<MediaItem>>(bucketIds.size)
+        for (bucketId in bucketIds) {
+            val items = mediaBucketCache.get<MediaItem>(bucketId) ?: return null
+            parts.add(items)
+        }
+        if (parts.size == 1) return MediaBucketCache.sorted(parts.first(), sortOrder)
+        return MediaBucketCache.sorted(parts.flatten(), sortOrder)
+    }
 
     /**
-     * Builds the ordering used for the whole swiper queue.
+     * Publishes a completely parsed album to the cache.
      *
-     * Capture dates come from the MediaStore snapshot when the provider knows the file,
-     * otherwise they fall back to the file's last-modified stamp so an un-indexed file
-     * never lands at a random position.
+     * A multi-bucket queue is the "all photos" case, where the items of one bucket cannot be attributed
+     * to a single album key, so it is deliberately not cached.
      */
-    private fun fileComparatorFor(
-        sortOrder: MediaSortOrder,
+    private fun cacheBucketItems(bucketIds: List<String>, items: List<MediaItem>) {
+        if (items.isEmpty() || bucketIds.size != 1) return
+        mediaBucketCache.put(bucketIds.first(), items)
+    }
+
+    /** Drops every cached album; used when MediaStore changed behind our back. */
+    private fun invalidateMediaBucketCache() {
+        mediaBucketCache.invalidate()
+    }
+
+    override fun invalidateMediaCache(mediaPaths: Set<String>?) {
+        when {
+            mediaPaths == null -> {
+                Log.d(logTag, "Invalidating every cached album.")
+                invalidateMediaBucketCache()
+            }
+            mediaPaths.isEmpty() -> Unit
+            else -> {
+                Log.d(logTag, "Evicting ${mediaPaths.size} media paths from the album cache.")
+                mediaBucketCache.evictMedia(mediaPaths)
+            }
+        }
+    }
+
+    /**
+     * Resolves the ordering inputs for [path] without touching the disk when MediaStore already knows it.
+     */
+    private fun buildSortKey(
+        path: String,
         mediaStoreDataMap: Map<String, MediaStoreCache>
-    ): Comparator<File> {
-        fun dateTakenOf(file: File): Long {
-            val cached = mediaStoreDataMap[file.absolutePath]?.dateTaken ?: 0L
-            return if (cached > 0L) cached * 1000 else file.lastModified()
+    ): FileSortKey? {
+        val fileName = path.substringAfterLast(File.separatorChar, path)
+        val cache = mediaStoreDataMap[path]
+        if (cache != null) {
+            val modifiedMillis = MediaTimestampNormalizer.normalizeToMillis(cache.dateModified)
+            val takenMillis = MediaTimestampNormalizer.normalizeToMillis(cache.dateTaken, modifiedMillis)
+            return FileSortKey.of(
+                path = path,
+                dateTakenMillis = takenMillis,
+                dateModifiedMillis = modifiedMillis,
+                sizeBytes = cache.size,
+                name = cache.displayName ?: fileName
+            )
         }
-
-        val primary: Comparator<File> = when (sortOrder) {
-            MediaSortOrder.DATE_TAKEN_DESC -> compareByDescending { dateTakenOf(it) }
-            MediaSortOrder.DATE_TAKEN_ASC -> compareBy { dateTakenOf(it) }
-            MediaSortOrder.DATE_MODIFIED_DESC -> compareByDescending { it.lastModified() }
-            MediaSortOrder.DATE_MODIFIED_ASC -> compareBy { it.lastModified() }
-            MediaSortOrder.NAME_ASC -> compareBy { it.name.lowercase(Locale.ROOT) }
-            MediaSortOrder.NAME_DESC -> compareByDescending { it.name.lowercase(Locale.ROOT) }
-            MediaSortOrder.SIZE_DESC -> compareByDescending { it.length() }
-            MediaSortOrder.SIZE_ASC -> compareBy { it.length() }
-        }
-
-        // The absolute path makes the order deterministic when the primary key ties.
-        return primary.thenBy { it.absolutePath }
+        // Unindexed file: it has to be stat-ed once here, but only once.
+        val file = File(path)
+        if (!file.exists()) return null
+        val modifiedMillis = MediaTimestampNormalizer.normalizeToMillis(file.lastModified())
+        return FileSortKey.of(
+            path = path,
+            dateTakenMillis = modifiedMillis,
+            dateModifiedMillis = modifiedMillis,
+            sizeBytes = file.length(),
+            name = file.name
+        )
     }
 
     private suspend fun getMediaStoreDataForBuckets(bucketPaths: List<String>?): Map<String, MediaStoreCache> = withContext(Dispatchers.IO) {
@@ -462,15 +548,22 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val finalWidth = if (needsSwap) cache.height else cache.width
         val finalHeight = if (needsSwap) cache.width else cache.height
 
+        // DATE_ADDED / DATE_MODIFIED come in seconds, DATE_TAKEN already in milliseconds. The
+        // normalizer is unit agnostic on purpose: multiplying blindly here is what used to produce
+        // capture dates in the year 56529.
+        val modifiedMillis = MediaTimestampNormalizer.normalizeToMillis(cache.dateModified)
+        val addedMillis = MediaTimestampNormalizer.normalizeToMillis(cache.dateAdded, modifiedMillis)
+        val takenMillis = MediaTimestampNormalizer.normalizeToMillis(cache.dateTaken, modifiedMillis)
+
         return MediaItem(
             id = file.absolutePath,
             uri = ContentUris.withAppendedId(queryUri, cache.id),
             displayName = cache.displayName ?: file.name,
             mimeType = cache.mimeType ?: "application/octet-stream",
-            dateAdded = cache.dateAdded * 1000, // MediaStore dates are in seconds
-            dateModified = cache.dateModified * 1000,
+            dateAdded = addedMillis,
+            dateModified = modifiedMillis,
             // Fall back to the modified date when the provider has no DATE_TAKEN (videos, some formats).
-            dateTaken = if (cache.dateTaken > 0L) cache.dateTaken * 1000 else cache.dateModified * 1000,
+            dateTaken = takenMillis,
             size = cache.size,
             bucketId = cache.bucketId ?: file.parent ?: "",
             bucketName = cache.bucketName ?: file.parentFile?.name ?: "",
@@ -517,24 +610,28 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 }
             } else { // Is image
                 try {
-                    val request = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
-                    imageLoader.execute(request).drawable?.let {
-                        width = it.intrinsicWidth
-                        height = it.intrinsicHeight
-                    }
+                    // Bounds-only decode: the previous Coil `Size.ORIGINAL` request decoded the whole
+                    // bitmap (a 12 MP JPEG is ~48 MB as ARGB_8888) just to read two integers, which is
+                    // what made a folder of un-indexed photos crawl.
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, options)
+                    width = options.outWidth.coerceAtLeast(0)
+                    height = options.outHeight.coerceAtLeast(0)
                 } catch (e: Exception) {
                     Log.e(dimensionlogTag, "Failed to get dimensions for image: ${file.path}", e)
                 }
             }
+
+            val modifiedMillis = MediaTimestampNormalizer.normalizeToMillis(file.lastModified())
 
             MediaItem(
                 id = file.absolutePath,
                 uri = uri,
                 displayName = file.name,
                 mimeType = mimeType,
-                dateAdded = file.lastModified(),
-                dateModified = file.lastModified(),
-                dateTaken = file.lastModified(),
+                dateAdded = modifiedMillis,
+                dateModified = modifiedMillis,
+                dateTaken = modifiedMillis,
                 size = file.length(),
                 bucketId = file.parent ?: "",
                 bucketName = file.parentFile?.name ?: "",
@@ -667,7 +764,13 @@ class DirectMediaRepositoryImpl @Inject constructor(
             }
         }
 
-        return@withContext indexedSuccess && unindexedSuccess
+        val succeeded = indexedSuccess && unindexedSuccess
+        if (succeeded) {
+            // The photos are gone for good, so the cached albums can be repaired in place instead of
+            // being re-queried the next time the swiper opens.
+            invalidateMediaCache(items.map { it.id }.toSet())
+        }
+        return@withContext succeeded
     }
 
 
@@ -691,6 +794,9 @@ class DirectMediaRepositoryImpl @Inject constructor(
             }
             if (result.isNotEmpty()) {
                 fileOperationsHelper.scanPaths(pathsToScan)
+                // A move changes two albums (source loses a photo, target gains one), so the partial
+                // eviction used for deletes is not enough here.
+                invalidateMediaCache(null)
             }
             result
         }
@@ -1354,5 +1460,23 @@ class DirectMediaRepositoryImpl @Inject constructor(
         }
         Log.d(logTag, "Triggering full scan for ${unindexedPaths.size} items.")
         return@withContext scanPathsAndWait(unindexedPaths)
+    }
+
+    companion object {
+        /**
+         * How many items the very first emission carries.
+         *
+         * 30 is enough to fill the first screen with preloaded neighbours, and small enough to arrive
+         * before the user can register a wait.
+         */
+        private const val INITIAL_BATCH_SIZE = 30
+
+        /**
+         * How many items every later emission carries.
+         *
+         * The old value of 20 meant 660 emissions — and 660 full re-sorts plus recompositions — for a
+         * 13'000 photo album. 750 keeps the queue responsive while cutting that to ~18.
+         */
+        private const val SUBSEQUENT_BATCH_SIZE = 750
     }
 }

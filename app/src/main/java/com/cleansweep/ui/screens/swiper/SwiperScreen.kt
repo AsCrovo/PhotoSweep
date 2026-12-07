@@ -336,23 +336,8 @@ fun SwiperScreen(
                     }
                 },
                 actions = {
-                    if (uiState.currentItem != null && uiState.allMediaItems.isNotEmpty()) {
-                        TooltipBox(
-                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                                positioning = TooltipAnchorPosition.Above,
-                                spacingBetweenTooltipAndAnchor = 4.dp
-                            ),
-                            tooltip = { PlainTooltip { Text(stringResource(R.string.queue_jump_title)) } },
-                            state = rememberTooltipState()
-                        ) {
-                            IconButton(onClick = { viewModel.showQueueJump() }) {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = stringResource(R.string.queue_jump_open)
-                                )
-                            }
-                        }
-                    }
+                    // No search icon here: the progress bar right below is the entry point to the
+                    // jump sheet, and a second icon for the same destination only cost toolbar space.
                     Box {
                         TooltipBox(
                             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
@@ -723,6 +708,12 @@ fun SwiperScreen(
                     sheetScrollState = summaryListState,
                     isMaximized = uiState.useFullScreenSummarySheet,
                     newExternalPaths = uiState.newExternalPaths,
+                    onApplySingleChange = viewModel::applySinglePendingChange,
+                    onChangePendingAction = viewModel::updatePendingChangeAction,
+                    onJumpToChange = viewModel::jumpToPendingChange,
+                    actionMenuPath = uiState.summaryActionMenuPath,
+                    onShowActionMenu = viewModel::showSummaryActionMenu,
+                    onDismissActionMenu = viewModel::dismissSummaryActionMenu,
                     onDynamicHeightChange = { shouldBeMaximized ->
                         scope.launch {
                             if (shouldBeMaximized) {
@@ -761,7 +752,8 @@ fun SwiperScreen(
                     onQueryChange = viewModel::updateQueueJumpQuery,
                     onToggleDate = viewModel::toggleQueueJumpDate,
                     onToggleOnlyExternalNew = viewModel::toggleQueueJumpOnlyExternalNew,
-                    onJumpToIndex = viewModel::jumpToIndexAndDismiss
+                    onJumpToIndex = viewModel::jumpToIndexAndDismiss,
+                    onChangeSortOrder = viewModel::changeSortOrder
                 )
             }
         }

@@ -30,11 +30,23 @@ interface MediaRepository {
      *
      * The default keeps the historical behaviour (newest modified first) so callers that
      * do not care about ordering are unaffected.
+     *
+     * @param forceRefresh when true the in-memory album cache is bypassed and rebuilt, which is what
+     * external MediaStore changes and "pull to refresh" need.
      */
     fun getMediaFromBuckets(
         bucketIds: List<String>,
-        sortOrder: MediaSortOrder = MediaSortOrder.DATE_MODIFIED_DESC
+        sortOrder: MediaSortOrder = MediaSortOrder.DATE_MODIFIED_DESC,
+        forceRefresh: Boolean = false
     ): Flow<List<MediaItem>>
+
+    /**
+     * Drops cached albums after an in-app delete or move.
+     *
+     * [mediaPaths] identifies the photos that are gone (or that moved out of their album); passing
+     * `null` drops every album and is the safe choice whenever the change set is unknown.
+     */
+    fun invalidateMediaCache(mediaPaths: Set<String>? = null)
     suspend fun createNewFolder(folderName: String, parentDirectory: String?): Result<String>
     suspend fun moveMediaToFolder(mediaId: String, targetFolderId: String): MediaItem?
     suspend fun deleteMedia(items: List<MediaItem>): Boolean

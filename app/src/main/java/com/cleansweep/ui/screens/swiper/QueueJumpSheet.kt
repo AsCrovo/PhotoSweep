@@ -21,6 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,14 +30,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -49,9 +53,14 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.cleansweep.R
 import com.cleansweep.data.model.MediaItem
+import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.search.QueueDateBucket
 import com.cleansweep.domain.search.QueueItemMatch
+import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.ui.components.sortOrderLabelRes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Phase 4 sheet that lets the user leave swiping for a moment and go straight to a photo.
@@ -62,7 +71,9 @@ import com.cleansweep.domain.search.QueueSearchHelper
  *  - tap a date chip to both filter and jump to the first photo of that day.
  *
  * Everything it needs is derived from [uiState] and the pure [QueueSearchHelper], so the sheet
- * never keeps its own copy of the queue.
+ * never keeps its own copy of the queue. Both derivations (date buckets and the filtered match
+ * list) run on [Dispatchers.Default]: a 13'000 photo album used to be bucketed and filtered on the
+ * main thread every time the query changed, which is exactly what made the sheet stutter.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,23 +83,47 @@ fun QueueJumpSheet(
     onQueryChange: (String) -> Unit,
     onToggleDate: (String?) -> Unit,
     onToggleOnlyExternalNew: () -> Unit,
-    onJumpToIndex: (Int) -> Unit
+    onJumpToIndex: (Int) -> Unit,
+    onChangeSortOrder: (MediaSortOrder) -> Unit = {}
 ) {
     val queue = uiState.allMediaItems
     val total = queue.size
-    val buckets = remember(queue) { QueueSearchHelper.extractDateBuckets(queue) }
-    val newExternalCount = remember(queue, uiState.newExternalPaths) {
-        queue.count { it.id in uiState.newExternalPaths }
+    val newExternalPaths = uiState.newExternalPaths
+
+    var buckets by remember(queue) { mutableStateOf(emptyList<QueueDateBucket>()) }
+    var matches by remember { mutableStateOf(emptyList<QueueItemMatch<MediaItem>>()) }
+    var isComputing by remember { mutableStateOf(true) }
+
+    LaunchedEffect(queue) {
+        buckets = withContext(Dispatchers.Default) { QueueSearchHelper.extractDateBuckets(queue) }
     }
-    val matches = remember(queue, uiState.queueJumpQuery, uiState.queueJumpSelectedDate, uiState.queueJumpOnlyExternalNew, uiState.newExternalPaths) {
-        QueueSearchHelper.filterQueue(
-            queue = queue,
-            query = uiState.queueJumpQuery,
-            selectedDate = uiState.queueJumpSelectedDate,
-            onlyExternalNew = uiState.queueJumpOnlyExternalNew,
-            newExternalPaths = uiState.newExternalPaths
-        )
+
+    LaunchedEffect(
+        queue,
+        uiState.queueJumpQuery,
+        uiState.queueJumpSelectedDate,
+        uiState.queueJumpOnlyExternalNew,
+        newExternalPaths
+    ) {
+        isComputing = true
+        matches = withContext(Dispatchers.Default) {
+            QueueSearchHelper.filterQueue(
+                queue = queue,
+                query = uiState.queueJumpQuery,
+                selectedDate = uiState.queueJumpSelectedDate,
+                onlyExternalNew = uiState.queueJumpOnlyExternalNew,
+                newExternalPaths = newExternalPaths
+            )
+        }
+        isComputing = false
     }
+
+    val newExternalCount = remember(queue, newExternalPaths) {
+        queue.count { it.id in newExternalPaths }
+    }
+    val statusByPath = uiState.itemStatusByPath
+
+    var showSortMenu by remember { mutableStateOf(false) }
 
     // The slider starts on the card the user is looking at and follows the queue if it moves.
     var sliderPosition by remember { mutableFloatStateOf(uiState.currentIndex.toFloat()) }
@@ -234,6 +269,10 @@ fun QueueJumpSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                QueueStatusPill(
+                                    status = statusByPath[sliderItem.id],
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
                             }
                             FilledTonalButton(
                                 onClick = { onJumpToIndex(sliderIndex) },
@@ -284,7 +323,10 @@ fun QueueJumpSheet(
             }
         }
 
-        // ----- Filter chips: new-only first, then the date buckets -----
+        // ----- Chip bar: sort first, then the new-only and date filters -----
+        // The sort chip lives here (not in the title row) because it belongs to the same control
+        // strip as the filters, and re-sorting from inside the sheet is the whole point: the queue,
+        // the slider preview and the result list all follow the new order immediately.
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -292,6 +334,56 @@ fun QueueJumpSheet(
                 .fillMaxWidth()
                 .padding(top = 10.dp)
         ) {
+            item(key = "sort") {
+                Box {
+                    AssistChip(
+                        onClick = { showSortMenu = true },
+                        shape = CircleShape,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Sort,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(sortOrderLabelRes(uiState.sortOrder)),
+                                maxLines = 1
+                            )
+                        }
+                    )
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sort_order_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                        MediaSortOrder.entries.forEach { order ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(sortOrderLabelRes(order))) },
+                                leadingIcon = {
+                                    if (uiState.sortOrder == order) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    onChangeSortOrder(order)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
             if (newExternalCount > 0) {
                 item(key = "new-only") {
                     FilterChip(
@@ -333,7 +425,7 @@ fun QueueJumpSheet(
         )
 
         // ----- Result list -----
-        if (matches.isEmpty()) {
+        if (matches.isEmpty() && !isComputing) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -360,12 +452,63 @@ fun QueueJumpSheet(
                         match = match,
                         total = total,
                         isCurrent = match.index == uiState.currentIndex,
-                        isNewExternal = match.item.id in uiState.newExternalPaths,
+                        isNewExternal = match.item.id in newExternalPaths,
+                        status = statusByPath[match.item.id],
                         onClick = { onJumpToIndex(match.index) }
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * A restrained status pill: green keep, red delete, primary move, amber skipped, neutral applied.
+ *
+ * Photos with nothing known about them render nothing at all, which keeps a queue of mostly
+ * untouched shots calm instead of covering every row in badges.
+ */
+@Composable
+private fun QueueStatusPill(status: QueueItemStatus?, modifier: Modifier = Modifier) {
+    if (status == null || status is QueueItemStatus.Unprocessed) return
+
+    val isDark = isSystemInDarkTheme()
+    val (accent, label) = when (status) {
+        is QueueItemStatus.PendingKeep, is QueueItemStatus.AppliedKeep ->
+            Color(if (isDark) 0xFF81C784 else 0xFF2E7D32) to stringResource(
+                if (status.isPending) R.string.queue_status_pending_keep else R.string.queue_status_applied_keep
+            )
+        is QueueItemStatus.PendingDelete, is QueueItemStatus.AppliedDelete ->
+            Color(if (isDark) 0xFFEF9A9A else 0xFFC62828) to stringResource(
+                if (status.isPending) R.string.queue_status_pending_delete else R.string.queue_status_applied_delete
+            )
+        is QueueItemStatus.PendingMove ->
+            MaterialTheme.colorScheme.primary to stringResource(
+                R.string.queue_status_pending_move,
+                status.targetFolderName
+            )
+        is QueueItemStatus.AppliedMove ->
+            MaterialTheme.colorScheme.primary to stringResource(R.string.queue_status_applied_move)
+        is QueueItemStatus.Skipped ->
+            Color(if (isDark) 0xFFFFB74D else 0xFFB26A00) to stringResource(R.string.queue_status_skipped)
+        else -> MaterialTheme.colorScheme.outline to ""
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = accent.copy(alpha = if (status.isPending) 0.18f else 0.10f),
+        border = if (status.isPending) null else BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (status.isPending) FontWeight.SemiBold else FontWeight.Normal,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+        )
     }
 }
 
@@ -375,6 +518,7 @@ private fun QueueJumpResultRow(
     total: Int,
     isCurrent: Boolean,
     isNewExternal: Boolean,
+    status: QueueItemStatus?,
     onClick: () -> Unit
 ) {
     val item = match.item
@@ -445,17 +589,24 @@ private fun QueueJumpResultRow(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = stringResource(
-                    R.string.queue_result_meta,
-                    QueueSearchHelper.dateLabel(item.dateTaken, item.dateModified),
-                    item.bucketName
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(
+                        R.string.queue_result_meta,
+                        QueueSearchHelper.dateLabel(item.dateTaken, item.dateModified),
+                        item.bucketName
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                QueueStatusPill(
+                    status = status,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(

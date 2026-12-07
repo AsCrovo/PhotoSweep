@@ -17,6 +17,7 @@
 
 package com.cleansweep.domain.search
 
+import com.cleansweep.domain.media.MediaTimestampNormalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -78,11 +79,14 @@ object QueueSearchHelper {
     /**
      * Capture time to display and group by: the real capture time when MediaStore has one,
      * otherwise the modification time, otherwise nothing (`0`).
+     *
+     * Both inputs go through [com.cleansweep.domain.media.MediaTimestampNormalizer] first: photo
+     * providers are not consistent about the unit of `DATE_TAKEN`, and a value in the wrong unit
+     * used to render a capture year somewhere in the year 5xxxx.
      */
-    fun effectiveTimestamp(dateTaken: Long, dateModified: Long): Long = when {
-        dateTaken > 0L -> dateTaken
-        dateModified > 0L -> dateModified
-        else -> 0L
+    fun effectiveTimestamp(dateTaken: Long, dateModified: Long): Long {
+        val modifiedMillis = MediaTimestampNormalizer.normalizeToMillis(dateModified)
+        return MediaTimestampNormalizer.normalizeToMillis(dateTaken, modifiedMillis)
     }
 
     /** `yyyy-MM-dd` for [dateTaken]/[dateModified], or an empty string when there is no date. */

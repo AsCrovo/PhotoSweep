@@ -20,6 +20,7 @@ package com.cleansweep.ui.screens.swiper
 import android.annotation.SuppressLint
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -58,6 +59,15 @@ import kotlin.math.ceil
  */
 val LocalNewExternalPaths = compositionLocalOf<Set<String>> { emptySet() }
 
+/**
+ * The review sheet of a sorting session.
+ *
+ * Every queued photo can be acted on directly from here instead of only being applied (or reverted)
+ * as part of the whole batch: [onApplySingleChange] hands one row to the same pipeline the batch
+ * uses, [onChangePendingAction] swaps the queued decision without touching any file, and
+ * [onJumpToChange] brings the photo back in front of the user. That turns the sheet from a final
+ * confirmation dialog into the review step it looks like.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SummarySheet(
@@ -79,7 +89,13 @@ fun SummarySheet(
     sheetScrollState: LazyListState = rememberLazyListState(),
     isMaximized: Boolean = false,
     newExternalPaths: Set<String> = emptySet(),
-    onDynamicHeightChange: (Boolean) -> Unit = {}
+    onDynamicHeightChange: (Boolean) -> Unit = {},
+    onApplySingleChange: (PendingChange) -> Unit = {},
+    onChangePendingAction: (PendingChange, SwiperAction?) -> Unit = { _, _ -> },
+    onJumpToChange: (PendingChange) -> Unit = {},
+    actionMenuPath: String? = null,
+    onShowActionMenu: (String) -> Unit = {},
+    onDismissActionMenu: () -> Unit = {}
 ) {
     var showConfirmDialog by remember { mutableStateOf(false) }
 
@@ -127,7 +143,13 @@ fun SummarySheet(
             cancelChangesButtonLabel = cancelChangesButtonLabel,
             sheetScrollState = sheetScrollState,
             isMaximized = isMaximized,
-            onDynamicHeightChange = onDynamicHeightChange
+            onDynamicHeightChange = onDynamicHeightChange,
+            onApplySingleChange = onApplySingleChange,
+            onChangePendingAction = onChangePendingAction,
+            onJumpToChange = onJumpToChange,
+            actionMenuPath = actionMenuPath,
+            onShowActionMenu = onShowActionMenu,
+            onDismissActionMenu = onDismissActionMenu
         )
     }
 }
@@ -136,10 +158,17 @@ fun SummarySheet(
 private fun RevertableSheetItemCard(
     change: PendingChange,
     viewMode: SummaryViewMode,
-    onRevert: () -> Unit
+    onRevert: () -> Unit,
+    onOpenMenu: (() -> Unit)? = null
 ) {
     val newExternalPaths = LocalNewExternalPaths.current
-    Box {
+    Box(
+        modifier = if (onOpenMenu != null) {
+            Modifier.clickable(onClick = onOpenMenu)
+        } else {
+            Modifier
+        }
+    ) {
         SheetItemCard(
             item = change.item,
             viewMode = viewMode,
@@ -227,7 +256,13 @@ private fun SummarySheetContent(
     cancelChangesButtonLabel: String,
     sheetScrollState: LazyListState,
     isMaximized: Boolean,
-    onDynamicHeightChange: (Boolean) -> Unit
+    onDynamicHeightChange: (Boolean) -> Unit,
+    onApplySingleChange: (PendingChange) -> Unit,
+    onChangePendingAction: (PendingChange, SwiperAction?) -> Unit,
+    onJumpToChange: (PendingChange) -> Unit,
+    actionMenuPath: String?,
+    onShowActionMenu: (String) -> Unit,
+    onDismissActionMenu: () -> Unit
 ) {
     val configuration = LocalConfiguration.current
     val screenHeight = configuration.screenHeightDp.dp
@@ -259,6 +294,8 @@ private fun SummarySheetContent(
     } else {
         Modifier.fillMaxWidth().wrapContentHeight().padding(top = 8.dp)
     }
+
+    val actionsEnabled = !isApplyingChanges
 
     Column(modifier = containerModifier) {
         Row(
@@ -303,140 +340,129 @@ private fun SummarySheetContent(
                 contentPadding = PaddingValues(horizontal = 16.dp)
             ) {
                 groupedMoves.forEach { (folderId, changesInGroup) ->
-                    item {
+                    val groupKey = "move_$folderId"
+                    item(key = "header_$groupKey") {
                         val folderName = folderIdNameMap[folderId] ?: folderId.substringAfterLast('/')
                         CategoryHeader(title = stringResource(R.string.move_to_folder_header, folderName, changesInGroup.size), icon = Icons.AutoMirrored.Filled.DriveFileMove, iconTint = MaterialTheme.colorScheme.primary)
                     }
                     if (viewMode == SummaryViewMode.LIST) {
-                        items(changesInGroup, key = { "move_${it.item.id}" }) { change ->
-                            MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
+                        items(changesInGroup, key = { "${groupKey}_${it.item.id}" }) { change ->
+                            MediaItemRow(
+                                change = change,
+                                subtitle = null,
+                                isMenuOpen = actionMenuPath == change.item.id,
+                                actionsEnabled = actionsEnabled,
+                                onRevert = { onRevertChange(change) },
+                                onApplyNow = { onApplySingleChange(change) },
+                                onJump = { onJumpToChange(change) },
+                                onChangeAction = { newAction -> onChangePendingAction(change, newAction) },
+                                onOpenMenu = { onShowActionMenu(change.item.id) },
+                                onDismissMenu = onDismissActionMenu
+                            )
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(changesInGroup.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                for (i in 0 until columns) {
-                                    val change = row.getOrNull(i)
-                                    if (change != null) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            RevertableSheetItemCard(
-                                                change = change,
-                                                viewMode = viewMode,
-                                                onRevert = { onRevertChange(change) }
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        items(changesInGroup.chunked(columns), key = { row -> "${groupKey}_rows_" + row.joinToString("|") { it.item.id } }) { row ->
+                            SummaryGridRow(
+                                row = row,
+                                columns = columns,
+                                viewMode = viewMode,
+                                onRevert = onRevertChange,
+                                onOpenMenu = { onShowActionMenu(it) }
+                            )
                         }
                     }
                 }
 
                 if (toConvert.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.convert_to_image_header, toConvert.size), icon = Icons.Default.Image, iconTint = MaterialTheme.colorScheme.tertiary) }
+                    item(key = "header_convert") { CategoryHeader(title = stringResource(R.string.convert_to_image_header, toConvert.size), icon = Icons.Default.Image, iconTint = MaterialTheme.colorScheme.tertiary) }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(toConvert, key = { "convert_${it.item.id}" }) { change ->
-                            MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
+                            MediaItemRow(
+                                change = change,
+                                subtitle = null,
+                                isMenuOpen = actionMenuPath == change.item.id,
+                                actionsEnabled = actionsEnabled,
+                                onRevert = { onRevertChange(change) },
+                                onApplyNow = { onApplySingleChange(change) },
+                                onJump = { onJumpToChange(change) },
+                                onChangeAction = { newAction -> onChangePendingAction(change, newAction) },
+                                onOpenMenu = { onShowActionMenu(change.item.id) },
+                                onDismissMenu = onDismissActionMenu
+                            )
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toConvert.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                for (i in 0 until columns) {
-                                    val change = row.getOrNull(i)
-                                    if (change != null) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            RevertableSheetItemCard(
-                                                change = change,
-                                                viewMode = viewMode,
-                                                onRevert = { onRevertChange(change) }
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        items(toConvert.chunked(columns), key = { row -> "convert_rows_" + row.joinToString("|") { it.item.id } }) { row ->
+                            SummaryGridRow(
+                                row = row,
+                                columns = columns,
+                                viewMode = viewMode,
+                                onRevert = onRevertChange,
+                                onOpenMenu = { onShowActionMenu(it) }
+                            )
                         }
                     }
                 }
 
                 if (toDelete.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.delete_header, toDelete.size), icon = Icons.Default.Delete, iconTint = MaterialTheme.colorScheme.error) }
+                    item(key = "header_delete") { CategoryHeader(title = stringResource(R.string.delete_header, toDelete.size), icon = Icons.Default.Delete, iconTint = MaterialTheme.colorScheme.error) }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(toDelete, key = { "delete_${it.item.id}" }) { change ->
-                            MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
+                            MediaItemRow(
+                                change = change,
+                                subtitle = null,
+                                isMenuOpen = actionMenuPath == change.item.id,
+                                actionsEnabled = actionsEnabled,
+                                onRevert = { onRevertChange(change) },
+                                onApplyNow = { onApplySingleChange(change) },
+                                onJump = { onJumpToChange(change) },
+                                onChangeAction = { newAction -> onChangePendingAction(change, newAction) },
+                                onOpenMenu = { onShowActionMenu(change.item.id) },
+                                onDismissMenu = onDismissActionMenu
+                            )
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toDelete.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                for (i in 0 until columns) {
-                                    val change = row.getOrNull(i)
-                                    if (change != null) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            RevertableSheetItemCard(
-                                                change = change,
-                                                viewMode = viewMode,
-                                                onRevert = { onRevertChange(change) }
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        items(toDelete.chunked(columns), key = { row -> "delete_rows_" + row.joinToString("|") { it.item.id } }) { row ->
+                            SummaryGridRow(
+                                row = row,
+                                columns = columns,
+                                viewMode = viewMode,
+                                onRevert = onRevertChange,
+                                onOpenMenu = { onShowActionMenu(it) }
+                            )
                         }
                     }
                 }
 
                 if (toKeep.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.keep_header, toKeep.size), icon = Icons.Default.Check, iconTint = MaterialTheme.colorScheme.secondary) }
+                    item(key = "header_keep") { CategoryHeader(title = stringResource(R.string.keep_header, toKeep.size), icon = Icons.Default.Check, iconTint = MaterialTheme.colorScheme.secondary) }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(toKeep, key = { "keep_${it.item.id}" }) { change ->
-                            MediaItemRow(change = change, subtitle = stringResource(R.string.current_path_prefix, change.item.bucketName), onRevert = { onRevertChange(change) })
+                            MediaItemRow(
+                                change = change,
+                                subtitle = stringResource(R.string.current_path_prefix, change.item.bucketName),
+                                isMenuOpen = actionMenuPath == change.item.id,
+                                actionsEnabled = actionsEnabled,
+                                onRevert = { onRevertChange(change) },
+                                onApplyNow = { onApplySingleChange(change) },
+                                onJump = { onJumpToChange(change) },
+                                onChangeAction = { newAction -> onChangePendingAction(change, newAction) },
+                                onOpenMenu = { onShowActionMenu(change.item.id) },
+                                onDismissMenu = onDismissActionMenu
+                            )
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toKeep.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                for (i in 0 until columns) {
-                                    val change = row.getOrNull(i)
-                                    if (change != null) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            RevertableSheetItemCard(
-                                                change = change,
-                                                viewMode = viewMode,
-                                                onRevert = { onRevertChange(change) }
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        items(toKeep.chunked(columns), key = { row -> "keep_rows_" + row.joinToString("|") { it.item.id } }) { row ->
+                            SummaryGridRow(
+                                row = row,
+                                columns = columns,
+                                viewMode = viewMode,
+                                onRevert = onRevertChange,
+                                onOpenMenu = { onShowActionMenu(it) }
+                            )
                         }
                     }
                 }
@@ -484,6 +510,44 @@ private fun SummarySheetContent(
     }
 }
 
+/**
+ * One row of the grid / compact layouts.
+ *
+ * Tapping a tile opens the per-photo action menu: at four or eight columns there is no room for
+ * inline buttons, and a long press would be undiscoverable on a device that mostly receives taps.
+ */
+@Composable
+private fun SummaryGridRow(
+    row: List<PendingChange>,
+    columns: Int,
+    viewMode: SummaryViewMode,
+    onRevert: (PendingChange) -> Unit,
+    onOpenMenu: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        for (i in 0 until columns) {
+            val change = row.getOrNull(i)
+            if (change != null) {
+                Box(modifier = Modifier.weight(1f)) {
+                    RevertableSheetItemCard(
+                        change = change,
+                        viewMode = viewMode,
+                        onRevert = { onRevert(change) },
+                        onOpenMenu = { onOpenMenu(change.item.id) }
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 @Composable
 private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
     Column {
@@ -509,8 +573,27 @@ private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
     }
 }
 
+/**
+ * A single queued change, with the three things a reviewer wants at that row.
+ *
+ * "Show photo" jumps back into the swiper, "apply now" runs the shared apply pipeline for this one
+ * item only, and the overflow menu swaps the queued decision (keep <-> delete, or convert + delete
+ * for a queued video conversion) without any file operation. Reverting stays on the thumbnail badge
+ * because that is where the user already knows it from.
+ */
 @Composable
-private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onRevert: () -> Unit) {
+private fun MediaItemRow(
+    change: PendingChange,
+    subtitle: String? = null,
+    isMenuOpen: Boolean = false,
+    actionsEnabled: Boolean = true,
+    onRevert: () -> Unit,
+    onApplyNow: () -> Unit,
+    onJump: () -> Unit,
+    onChangeAction: (SwiperAction?) -> Unit,
+    onOpenMenu: () -> Unit,
+    onDismissMenu: () -> Unit
+) {
     val isNewExternal = change.item.id in LocalNewExternalPaths.current
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -534,6 +617,7 @@ private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onReve
                 )
                 IconButton(
                     onClick = onRevert,
+                    enabled = actionsEnabled,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(3.dp)
@@ -568,6 +652,92 @@ private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onReve
                     )
                 }
             }
+            IconButton(onClick = onJump, enabled = actionsEnabled, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Visibility,
+                    contentDescription = stringResource(R.string.summary_action_jump),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onApplyNow, enabled = actionsEnabled, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = stringResource(R.string.summary_action_apply_now),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Box {
+                IconButton(onClick = onOpenMenu, enabled = actionsEnabled, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.summary_item_actions),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                PendingChangeActionMenu(
+                    change = change,
+                    expanded = isMenuOpen,
+                    onDismiss = onDismissMenu,
+                    onChangeAction = onChangeAction
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The "change my mind about this row" menu: keep <-> delete, plus convert-then-delete for videos.
+ *
+ * Every entry only rewrites the queued decision (see [SwiperViewModel.updatePendingChangeAction]),
+ * so nothing on disk moves until the user applies. The entry that matches the current action is
+ * omitted instead of shown disabled.
+ */
+@Composable
+private fun PendingChangeActionMenu(
+    change: PendingChange,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onChangeAction: (SwiperAction?) -> Unit
+) {
+    val currentAction = change.action
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (currentAction !is SwiperAction.Keep) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.summary_action_keep)) },
+                leadingIcon = { Icon(Icons.Default.Check, contentDescription = null) },
+                onClick = {
+                    onChangeAction(SwiperAction.Keep(change.item))
+                    onDismiss()
+                }
+            )
+        }
+        if (currentAction !is SwiperAction.Delete) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.summary_action_delete)) },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                onClick = {
+                    onChangeAction(SwiperAction.Delete(change.item))
+                    onDismiss()
+                }
+            )
+        }
+        if (currentAction is SwiperAction.Screenshot) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.summary_action_convert_and_delete)) },
+                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                onClick = {
+                    onChangeAction(
+                        SwiperAction.ScreenshotAndDelete(
+                            change.item,
+                            currentAction.timestampMicros
+                        )
+                    )
+                    onDismiss()
+                }
+            )
         }
     }
 }

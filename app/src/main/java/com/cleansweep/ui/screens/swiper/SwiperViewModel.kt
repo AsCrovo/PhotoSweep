@@ -24,6 +24,7 @@ import android.os.Parcelable
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.ui.unit.DpOffset
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
@@ -60,7 +61,11 @@ import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
+import com.cleansweep.domain.search.PendingStatus
+import com.cleansweep.domain.search.PendingStatusKind
+import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.domain.swiper.PendingChangePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
 import com.cleansweep.ui.components.FolderSearchManager
@@ -70,6 +75,7 @@ import com.cleansweep.util.FileOperationsHelper
 import com.cleansweep.util.ThumbnailPrewarmer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
@@ -112,7 +118,44 @@ data class PendingChange(
     val item: MediaItem,
     val action: SwiperAction,
     val timestamp: Long = System.currentTimeMillis()
-) : Parcelable
+) : Parcelable {
+
+    /**
+     * The identity of this change.
+     *
+     * The queue has exactly one pending change per photo, which is what
+     * [com.cleansweep.domain.swiper.PendingChangePolicy] enforces and what the summary sheet relies on
+     * for its stable list keys.
+     */
+    val itemPath: String get() = item.id
+
+    /** True when applying this change removes the photo from its album. */
+    val deletesItem: Boolean
+        get() = action is SwiperAction.Delete || action is SwiperAction.ScreenshotAndDelete
+
+    /** Human-facing grouping bucket, used by the summary sheet sections. */
+    val category: PendingChangeCategory
+        get() = when (action) {
+            is SwiperAction.Keep -> PendingChangeCategory.KEEP
+            is SwiperAction.Delete -> PendingChangeCategory.DELETE
+            is SwiperAction.Move -> PendingChangeCategory.MOVE
+            is SwiperAction.Screenshot -> PendingChangeCategory.CONVERT
+            is SwiperAction.ScreenshotAndDelete -> PendingChangeCategory.CONVERT_AND_DELETE
+        }
+}
+
+/** The five things a pending change can do, used for grouping and for the per-item action sheet. */
+enum class PendingChangeCategory {
+    KEEP,
+    DELETE,
+    MOVE,
+    CONVERT,
+    CONVERT_AND_DELETE;
+
+    /** Whether this category still needs to touch the file system when the batch is applied. */
+    val requiresFileOperation: Boolean
+        get() = this != KEEP
+}
 
 data class SwiperUiState(
     val isLoading: Boolean = true,
@@ -183,7 +226,19 @@ data class SwiperUiState(
     val toDelete: List<PendingChange> = emptyList(),
     val toKeep: List<PendingChange> = emptyList(),
     val toConvert: List<PendingChange> = emptyList(),
-    val groupedMoves: List<Pair<String, List<PendingChange>>> = emptyList()
+    val groupedMoves: List<Pair<String, List<PendingChange>>> = emptyList(),
+
+    /**
+     * Status of every photo the jump sheet can show, keyed by media path.
+     *
+     * The sheet lists photos that are not on screen, so their state cannot come from [currentItem].
+     * This map merges pending changes, persisted task decisions and session skips (see
+     * [QueueItemStatus.buildStatusMap]); a path that is missing is [QueueItemStatus.Unprocessed].
+     */
+    val itemStatusByPath: Map<String, QueueItemStatus> = emptyMap(),
+
+    /** The item whose row had its action menu opened from the summary sheet, if any. */
+    val summaryActionMenuPath: String? = null
 ) {
 
     /** True when the photo in front of the user still wears the "NEW" badge. */
@@ -294,6 +349,15 @@ class SwiperViewModel @Inject constructor(
     private var currentTaskId: Long = 0L
     /** Paths this task already decided on, mirrored from the database at load time. */
     private var taskDecidedPaths: Set<String> = emptySet()
+    /**
+     * Decision kind per media path (KEEP / DELETE / MOVE / SKIP), mirrored from the task.
+     *
+     * The jump sheet paints a pill per row and needs to tell "already kept" from "already deleted";
+     * a bare path set cannot do that.
+     */
+    private var taskDecisionByPath: Map<String, String> = emptyMap()
+    /** Target album of already decided moves, keyed by media path, for the "moved to ..." pill. */
+    private var taskMoveTargetByPath: Map<String, String> = emptyMap()
     private var processedMediaIds = emptySet<String>()
     private var sessionProcessedMediaIds = mutableSetOf<String>()
     private var _rememberProcessedMediaEnabled = true
@@ -337,16 +401,25 @@ class SwiperViewModel @Inject constructor(
         observeMediaStoreChanges()
         val savedChanges: List<PendingChange>? = savedStateHandle["pendingChanges"]
         if (savedChanges != null) {
+            // A restored list can contain more than one change for the same photo if it was written
+            // before the queue enforced one-change-per-item. Collapse it here so the summary sheet
+            // never renders duplicate keys again.
+            val restoredChanges = PendingChangePolicy.deduplicate(savedChanges, PendingChange::itemPath)
+            if (restoredChanges.size != savedChanges.size) {
+                Log.w(logTag, "Restored state contained ${savedChanges.size - restoredChanges.size} duplicate pending change(s); collapsed.")
+                savedStateHandle["pendingChanges"] = ArrayList(restoredChanges)
+            }
             _uiState.update { currentState ->
-                val summary = processSummaryLists(savedChanges, currentState.folderIdToNameMap)
+                val summary = processSummaryLists(restoredChanges, currentState.folderIdToNameMap)
                 currentState.copy(
-                    pendingChanges = savedChanges,
+                    pendingChanges = restoredChanges,
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves
                 )
             }
+            refreshQueueItemStatuses()
         }
     }
 
@@ -440,16 +513,11 @@ class SwiperViewModel @Inject constructor(
             val validChanges = fileOperationsHelper.filterExistingFiles(currentState.pendingChanges)
             if (validChanges.size != currentState.pendingChanges.size) {
                 _uiState.update { state ->
-                    val summary = processSummaryLists(validChanges, state.folderIdToNameMap)
-                    state.copy(
-                        pendingChanges = validChanges,
-                        toDelete = summary.toDelete,
-                        toKeep = summary.toKeep,
-                        toConvert = summary.toConvert,
-                        groupedMoves = summary.groupedMoves
-                    )
+                    state.withPendingChanges(validChanges)
                 }
-                savedStateHandle["pendingChanges"] = ArrayList(validChanges)
+                savedStateHandle["pendingChanges"] = validChanges
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { ArrayList(it) }
                 if (toastToShow == null) {
                     toastToShow = context.getString(R.string.refreshed_external_changes)
                 }
@@ -574,9 +642,15 @@ class SwiperViewModel @Inject constructor(
                     val deletedIds = event.paths.toSet()
                     _uiState.update { currentState ->
                         val newMediaList = currentState.allMediaItems.filterNot { it.id in deletedIds }
-                        val newPendingChanges = currentState.pendingChanges.filterNot { it.item.id in deletedIds }
+                        val newPendingChanges = PendingChangePolicy.removeByPaths(
+                            currentState.pendingChanges,
+                            deletedIds,
+                            PendingChange::itemPath
+                        )
                         val summary = processSummaryLists(newPendingChanges, currentState.folderIdToNameMap)
-                        savedStateHandle["pendingChanges"] = ArrayList(newPendingChanges)
+                        savedStateHandle["pendingChanges"] = newPendingChanges
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { ArrayList(it) }
 
                         var newCurrentIndex = currentState.currentIndex
                         var newCurrentItem = currentState.currentItem
@@ -626,6 +700,7 @@ class SwiperViewModel @Inject constructor(
                             groupedMoves = summary.groupedMoves
                         )
                     }
+                    refreshQueueItemStatuses()
                 }
             }
         }
@@ -671,8 +746,11 @@ class SwiperViewModel @Inject constructor(
         syncInFlight = true
         try {
             val latest = mutableListOf<MediaItem>()
-            mediaRepository.getMediaFromBuckets(bucketIds, state.sortOrder).collect { latest.addAll(it) }
-            val latestOrdered = latest.distinctBy { it.id }.sortedByMediaOrder(state.sortOrder)
+            // forceRefresh: something outside the app touched MediaStore, so the cached album snapshot
+            // is exactly the thing that must not be trusted here.
+            mediaRepository.getMediaFromBuckets(bucketIds, state.sortOrder, forceRefresh = true)
+                .collect { latest.addAll(it) }
+            val latestOrdered = latest.distinctBy { it.id }
             if (latestOrdered.isEmpty() && state.allMediaItems.isEmpty()) return
 
             val known = taskDecidedPaths +
@@ -857,6 +935,15 @@ class SwiperViewModel @Inject constructor(
                     .filter { MediaDecision.isFinal(it.decision) }
                     .map { it.mediaPath }
                     .toSet()
+                // Kept separately from the path set: the jump sheet needs the decision kind and the
+                // move target to paint "kept" / "deleted" / "moved to ..." pills.
+                taskDecisionByPath = states
+                    .filter { MediaDecision.isFinal(it.decision) }
+                    .associate { it.mediaPath to it.decision }
+                taskMoveTargetByPath = states
+                    .filter { it.decision == MediaDecision.MOVE }
+                    .mapNotNull { state -> state.targetBucketPath?.let { state.mediaPath to it } }
+                    .toMap()
                 // Skipped-but-not-final photos are loaded back into the "review later" bucket, so the
                 // "review skipped" action and the completion panel keep working after a restart.
                 val restoredSkips = states
@@ -900,7 +987,9 @@ class SwiperViewModel @Inject constructor(
 
                 fun showItem(index: Int) {
                     initialItemFound = true
-                    val snapshot = allItems.toList().sortedByMediaOrder(sortOrder)
+                    // The repository already streams the album in order, so appending is enough; the
+                    // old `sortedByMediaOrder` here re-sorted the whole queue on every reveal.
+                    val snapshot = allItems.toList()
                     _uiState.update {
                         it.copy(
                             allMediaItems = snapshot,
@@ -920,7 +1009,7 @@ class SwiperViewModel @Inject constructor(
                     .onCompletion {
                         if (!initialItemFound) {
                             val committed = committedPaths()
-                            val queued = allItems.toList().sortedByMediaOrder(sortOrder)
+                            val queued = allItems.toList()
                             val fallbackIndex = queued.indexOfFirst { it.id !in committed }
                             if (fallbackIndex != -1) {
                                 showItem(fallbackIndex)
@@ -952,28 +1041,30 @@ class SwiperViewModel @Inject constructor(
                             }
                         }
 
+                        // Batches arrive already ordered, so the queue is extended, never re-sorted.
+                        // A 13'000 photo album used to be re-sorted (and re-emitted to Compose) on
+                        // every one of its 660 batches; now the list only grows.
                         allItems.addAll(newBatch)
-                        val ordered = allItems.toList().sortedByMediaOrder(sortOrder)
 
                         if (!initialItemFound) {
                             val committed = committedPaths()
                             if (!anchorSeen) {
-                                anchorSeen = ordered.any { it.id == anchorPath }
+                                anchorSeen = newBatch.any { it.id == anchorPath }
                             }
 
                             if (anchorSeen) {
-                                val anchorIndex = if (anchorPath == null) -1 else ordered.indexOfFirst { it.id == anchorPath }
+                                val anchorIndex = if (anchorPath == null) -1 else allItems.indexOfFirst { it.id == anchorPath }
                                 val candidateIndex = when {
-                                    anchorIndex == -1 -> ordered.indexOfFirst { it.id !in committed }
-                                    ordered[anchorIndex].id !in committed -> anchorIndex
+                                    anchorIndex == -1 -> allItems.indexOfFirst { it.id !in committed }
+                                    allItems[anchorIndex].id !in committed -> anchorIndex
                                     else -> {
                                         // The anchor was already dealt with: resume at the nearest
                                         // following unprocessed photo, wrapping to the start otherwise.
-                                        val after = ordered.drop(anchorIndex + 1).indexOfFirst { it.id !in committed }
+                                        val after = allItems.drop(anchorIndex + 1).indexOfFirst { it.id !in committed }
                                         if (after != -1) {
                                             anchorIndex + 1 + after
                                         } else {
-                                            ordered.take(anchorIndex).indexOfFirst { it.id !in committed }
+                                            allItems.take(anchorIndex).indexOfFirst { it.id !in committed }
                                         }
                                     }
                                 }
@@ -982,16 +1073,12 @@ class SwiperViewModel @Inject constructor(
                                 }
                             }
                         } else {
-                            // Keep the visible card stable while the rest of the queue streams in.
-                            val state = _uiState.value
-                            val refreshedIndex = state.currentItem
-                                ?.let { current -> ordered.indexOfFirst { it.id == current.id } }
-                                ?: state.currentIndex
+                            // The visible card cannot move any more: its index is stable because the
+                            // queue only ever grows at the tail.
                             _uiState.update {
                                 it.copy(
-                                    allMediaItems = ordered,
-                                    currentIndex = refreshedIndex.coerceIn(0, maxOf(0, ordered.lastIndex)),
-                                    totalCount = ordered.size
+                                    allMediaItems = allItems.toList(),
+                                    totalCount = allItems.size
                                 )
                             }
                         }
@@ -1001,6 +1088,8 @@ class SwiperViewModel @Inject constructor(
                 val errorMessage = context.getString(R.string.failed_load_media_prefix, e.message)
                 _uiState.update { it.copy(isLoading = false, error = errorMessage) }
             }
+            // The queue is known now: let the jump sheet paint a status pill for every row.
+            refreshQueueItemStatuses()
         }
     }
 
@@ -1020,6 +1109,67 @@ class SwiperViewModel @Inject constructor(
         return SummaryLists(toDelete, toKeep, toConvert, groupedMoves)
     }
 
+    /**
+     * Swaps the whole pending queue for [changes] and refreshes every derived list in one step.
+     *
+     * The summary sheet renders pre-grouped lists, so every write to `pendingChanges` has to move
+     * them together; letting the two drift apart is what used to leave a photo visible in both the
+     * "delete" and "keep" sections.
+     */
+    private fun SwiperUiState.withPendingChanges(changes: List<PendingChange>): SwiperUiState {
+        val summary = processSummaryLists(changes, folderIdToNameMap)
+        return copy(
+            pendingChanges = changes,
+            toDelete = summary.toDelete,
+            toKeep = summary.toKeep,
+            toConvert = summary.toConvert,
+            groupedMoves = summary.groupedMoves
+        )
+    }
+
+    /**
+     * Recomputes [SwiperUiState.itemStatusByPath], the per-photo state the jump sheet paints.
+     *
+     * Three independent sources are merged by priority: the pending queue (highest - it describes
+     * what is about to happen), the decisions the task already stores, and the photos skipped in
+     * this session. Photos absent from the result are simply unprocessed.
+     */
+    private fun refreshQueueItemStatuses() {
+        val state = _uiState.value
+        val statuses = QueueItemStatus.buildStatusMap(
+            pending = state.pendingChanges.mapNotNull { change ->
+                // A screenshot conversion leaves the original video in place, so for the queue it
+                // counts as a keep: that is exactly what the user will end up with.
+                val kind = when (change.action) {
+                    is SwiperAction.Keep, is SwiperAction.Screenshot -> PendingStatusKind.KEEP
+                    is SwiperAction.Delete, is SwiperAction.ScreenshotAndDelete -> PendingStatusKind.DELETE
+                    is SwiperAction.Move -> PendingStatusKind.MOVE
+                }
+                PendingStatus(change.item.id, kind, change.targetFolderName())
+            },
+            decisions = taskDecisionByPath,
+            skippedPaths = state.sessionSkippedMediaIds,
+            moveTargets = state.taskMoveTargetNames()
+        )
+        _uiState.update { it.copy(itemStatusByPath = statuses) }
+    }
+
+    /** Human readable album name of a queued move, for the status pill. */
+    private fun PendingChange.targetFolderName(): String {
+        val action = action
+        if (action !is SwiperAction.Move) return ""
+        return _uiState.value.folderIdToNameMap[action.targetFolderPath]
+            ?: File(action.targetFolderPath).name
+    }
+
+    /** Folder names for photos the task already moved, keyed by media path. */
+    private fun SwiperUiState.taskMoveTargetNames(): Map<String, String> {
+        if (taskMoveTargetByPath.isEmpty()) return emptyMap()
+        return taskMoveTargetByPath.mapValues { (_, target) ->
+            folderIdToNameMap[target] ?: File(target).name
+        }
+    }
+
     private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false) {
         change?.let { coilPreloader.preload(listOf(it.item)) }
         prewarmNextImages()
@@ -1030,9 +1180,12 @@ class SwiperViewModel @Inject constructor(
             _uiState.update { currentState ->
                 val itemToProcess = currentState.currentItem ?: return@update currentState
 
-                // Step 1: Determine new lists of changes and skips
+                // Step 1: Determine new lists of changes and skips.
+                // The upsert drops any earlier entry for the same photo, so an item can never sit in
+                // both "to keep" and "to delete" at once - that duplication produced two identical
+                // LazyColumn keys and crashed the summary sheet.
                 val newPendingChanges = if (change != null) {
-                    currentState.pendingChanges + change
+                    PendingChangePolicy.upsert(currentState.pendingChanges, change, PendingChange::itemPath)
                 } else {
                     currentState.pendingChanges
                 }
@@ -1105,6 +1258,8 @@ class SwiperViewModel @Inject constructor(
             // A non-empty pending list still has to be applied, so only then is it really finished.
             val state = _uiState.value
             persistTaskProgress(completed = state.isSortingComplete && state.pendingChanges.isEmpty())
+            // The status pills follow the swipe that just happened (queued, skipped or decided).
+            refreshQueueItemStatuses()
         }
     }
 
@@ -1143,7 +1298,17 @@ class SwiperViewModel @Inject constructor(
             // Keep the local mirror in step so the queue does not offer the same photo twice.
             if (MediaDecision.isFinal(decision)) {
                 taskDecidedPaths = taskDecidedPaths + item.id
+                taskDecisionByPath = taskDecisionByPath + (item.id to decision)
+                if (target != null) {
+                    taskMoveTargetByPath = taskMoveTargetByPath + (item.id to target)
+                } else {
+                    taskMoveTargetByPath = taskMoveTargetByPath - item.id
+                }
+            } else {
+                taskDecisionByPath = taskDecisionByPath - item.id
+                taskMoveTargetByPath = taskMoveTargetByPath - item.id
             }
+            refreshQueueItemStatuses()
         }
     }
 
@@ -1180,10 +1345,13 @@ class SwiperViewModel @Inject constructor(
         if (taskId <= 0L || mediaPaths.isEmpty()) return
         val paths = mediaPaths.toSet()
         taskDecidedPaths = taskDecidedPaths - paths
+        taskDecisionByPath = taskDecisionByPath - paths
+        taskMoveTargetByPath = taskMoveTargetByPath - paths
         viewModelScope.launch {
             paths.forEach { path -> taskRepository.clearState(taskId, path) }
             persistTaskProgress()
         }
+        refreshQueueItemStatuses()
     }
 
     /**
@@ -1455,21 +1623,20 @@ class SwiperViewModel @Inject constructor(
             } else {
                 // Just add the change without advancing
                 _uiState.update { currentState ->
-                    val newChanges = currentState.pendingChanges + change
-                    val summary = processSummaryLists(newChanges, currentState.folderIdToNameMap)
-                    currentState.copy(
-                        pendingChanges = newChanges,
+                    val newChanges = PendingChangePolicy.upsert(
+                        currentState.pendingChanges,
+                        change,
+                        PendingChange::itemPath
+                    )
+                    currentState.withPendingChanges(newChanges).copy(
                         isCurrentItemPendingConversion = true,
-                        toastMessage = context.getString(R.string.added_screenshot_toast),
-                        toDelete = summary.toDelete,
-                        toKeep = summary.toKeep,
-                        toConvert = summary.toConvert,
-                        groupedMoves = summary.groupedMoves
+                        toastMessage = context.getString(R.string.added_screenshot_toast)
                     ).also {
                         savedStateHandle["pendingChanges"] = ArrayList(newChanges)
                         coilPreloader.preload(listOf(change.item))
                     }
                 }
+                refreshQueueItemStatuses()
             }
             dismissMediaItemMenu()
         }
@@ -1508,6 +1675,13 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Applies the whole pending batch and closes the summary sheet when it is done.
+     *
+     * Thin wrapper: the real work lives in [runApplyPipeline], which is shared with
+     * [applySinglePendingChange] so a single-row apply cannot drift away from the batch rules
+     * (missing-file handling, unindexed MediaStore sync, delete mode and system bin hand-off).
+     */
     fun applyChanges() {
         viewModelScope.launch {
             _uiState.update { it.copy(isApplyingChanges = true) }
@@ -1519,164 +1693,302 @@ class SwiperViewModel @Inject constructor(
                 return@launch
             }
             Log.d(logTag, "applyChanges: Found ${initialChanges.size} initial pending changes.")
+            runApplyPipeline(initialChanges, isSingle = false)
+        }
+    }
 
-            val validatedChanges = fileOperationsHelper.filterExistingFiles(initialChanges)
-            val missingCount = initialChanges.size - validatedChanges.size
+    /**
+     * Applies exactly one row of the summary sheet and leaves every other pending change alone.
+     *
+     * Used by the per-item "apply now" action: the user reviews thirty queued changes, changes
+     * their mind about one of them and wants that single photo dealt with immediately. The record
+     * of the applied item is dropped from the queue, the progress counter is refreshed and the
+     * sheet stays open as long as something is still pending; with an empty queue the jump sheet /
+     * summary closes exactly like a batch apply would.
+     */
+    fun applySinglePendingChange(change: PendingChange) {
+        if (_uiState.value.isApplyingChanges) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingChanges = true) }
+            Log.d(logTag, "applySinglePendingChange: applying ${change.item.displayName} alone.")
+            runApplyPipeline(listOf(change), isSingle = true)
+        }
+    }
 
-            if (missingCount > 0) {
-                showToast(context.resources.getQuantityString(R.plurals.files_skipped_missing_toast, missingCount, missingCount))
-                _uiState.update { currentState ->
-                    val summary = processSummaryLists(validatedChanges, currentState.folderIdToNameMap)
-                    currentState.copy(
-                        pendingChanges = validatedChanges,
-                        toDelete = summary.toDelete,
-                        toKeep = summary.toKeep,
-                        toConvert = summary.toConvert,
-                        groupedMoves = summary.groupedMoves
-                    )
-                }
-                savedStateHandle["pendingChanges"] = ArrayList(validatedChanges)
+    /**
+     * Swaps the queued decision of [change] for [newAction], or removes the queued change entirely
+     * when [newAction] is null.
+     *
+     * The upside of a queue that holds at most one change per photo (see [PendingChangePolicy]) is
+     * that this is a straight replace: the old action is dropped, the new one takes its place and
+     * the persisted task decision follows, so the summary sheet, the status pills in the jump sheet
+     * and the task's own progress always agree.
+     */
+    fun updatePendingChangeAction(change: PendingChange, newAction: SwiperAction?) {
+        val state = _uiState.value
+        if (state.isApplyingChanges) return
+
+        if (newAction == null) {
+            removePendingChange(change, showToastFor = R.string.summary_change_removed_toast)
+            return
+        }
+        if (change.action == newAction) return
+
+        val updated = PendingChange(change.item, newAction, change.timestamp)
+        _uiState.update { currentState ->
+            val changes = PendingChangePolicy.upsert(
+                currentState.pendingChanges,
+                updated,
+                PendingChange::itemPath
+            )
+            val withSummary = currentState.withPendingChanges(changes)
+            withSummary.copy(
+                toastMessage = context.getString(
+                    when (newAction) {
+                        is SwiperAction.Keep -> R.string.summary_change_now_keep_toast
+                        is SwiperAction.Delete -> R.string.summary_change_now_delete_toast
+                        is SwiperAction.Move -> R.string.summary_change_now_move_toast
+                        is SwiperAction.Screenshot, is SwiperAction.ScreenshotAndDelete ->
+                            R.string.summary_change_now_convert_toast
+                    },
+                    change.item.displayName
+                )
+            )
+        }
+        savedStateHandle["pendingChanges"] = ArrayList(_uiState.value.pendingChanges)
+        if (currentTaskId > 0L) {
+            persistDecision(updated)
+        } else {
+            taskDecidedPaths = taskDecidedPaths + updated.item.id
+        }
+        refreshQueueItemStatuses()
+    }
+
+    /** Drops one queued change so the photo becomes "unprocessed" again (no file is touched). */
+    fun removePendingChange(change: PendingChange, @StringRes showToastFor: Int? = null) {
+        if (_uiState.value.isApplyingChanges) return
+        _uiState.update { currentState ->
+            val changes = PendingChangePolicy.removeByPath(currentState.pendingChanges, change.item.id, PendingChange::itemPath)
+            val withSummary = currentState.withPendingChanges(changes).copy(
+                isCurrentItemPendingConversion = currentState.isCurrentItemPendingConversion &&
+                    currentState.currentItem?.id != change.item.id
+            )
+            showToastFor?.let { withSummary.copy(toastMessage = context.getString(it)) } ?: withSummary
+        }
+        savedStateHandle["pendingChanges"] = _uiState.value.pendingChanges
+            .takeIf { it.isNotEmpty() }
+            ?.let { ArrayList(it) }
+        clearTaskDecisions(listOf(change.item.id))
+        refreshQueueItemStatuses()
+    }
+
+    /** Closes the summary sheet and brings the queued photo in front of the user. */
+    fun jumpToPendingChange(change: PendingChange) {
+        val index = QueueSearchHelper.indexOfPath(_uiState.value.allMediaItems, change.item.id)
+        if (index == -1) {
+            _uiState.update {
+                it.copy(
+                    showSummarySheet = false,
+                    toastMessage = context.getString(R.string.summary_jump_missing_toast, change.item.displayName)
+                )
             }
+            return
+        }
+        _uiState.update { it.copy(showSummarySheet = false, summaryActionMenuPath = null) }
+        jumpToIndex(index)
+    }
 
-            if (validatedChanges.isEmpty()) {
-                Log.d(logTag, "applyChanges: All pending changes were for non-existent files. Aborting.")
-                _uiState.update { it.copy(isApplyingChanges = false, showSummarySheet = false) }
-                return@launch
-            }
+    /** Opens the per-item action menu of a summary row (only needed by the grid/compact layouts). */
+    fun showSummaryActionMenu(path: String) {
+        _uiState.update { it.copy(summaryActionMenuPath = path) }
+    }
 
-            val finalChanges = synchronizeUnindexedChanges(validatedChanges)
-            if (finalChanges == null) {
-                _uiState.update { it.copy(isApplyingChanges = false, error = "Failed to sync with MediaStore.") }
-                return@launch
-            }
+    fun dismissSummaryActionMenu() {
+        _uiState.update { it.copy(summaryActionMenuPath = null) }
+    }
 
-            val conversionActions = finalChanges.filter {
-                it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
+    /**
+     * Shared apply pipeline for a batch of pending changes.
+     *
+     * [changes] are the changes to apply; anything else in the queue is left untouched, which is
+     * what makes a single-row apply possible without a second code path. [isSingle] only changes
+     * the wording of the toast and whether a failed validation of the applied set leaves the rest
+     * of the queue in place (it always does - single applies never lose other rows).
+     */
+    private suspend fun CoroutineScope.runApplyPipeline(changes: List<PendingChange>, isSingle: Boolean) {
+        val validatedChanges = fileOperationsHelper.filterExistingFiles(changes)
+        val missingCount = changes.size - validatedChanges.size
+
+        if (missingCount > 0) {
+            showToast(context.resources.getQuantityString(R.plurals.files_skipped_missing_toast, missingCount, missingCount))
+            // The files that vanished are no longer applicable: drop them from the queue instead of
+            // leaving rows behind that can never be applied.
+            val missingPaths = changes.map { it.item.id }.toSet() - validatedChanges.map { it.item.id }.toSet()
+            _uiState.update { currentState ->
+                currentState.withPendingChanges(
+                    PendingChangePolicy.removeByPaths(currentState.pendingChanges, missingPaths, PendingChange::itemPath)
+                )
             }
-            val conversionResults = mutableMapOf<String, MediaItem>()
-            if (conversionActions.isNotEmpty()) {
-                val quality = screenshotJpegQuality.first().toIntOrNull() ?: 90
-                val conversionJobs = conversionActions.map { change ->
-                    async {
-                        val timestamp = when (val action = change.action) {
-                            is SwiperAction.Screenshot -> action.timestampMicros
-                            is SwiperAction.ScreenshotAndDelete -> action.timestampMicros
-                            else -> -1L
-                        }
-                        fileOperationsHelper.convertVideoToImage(change.item, timestamp, quality).getOrNull()?.let { newItem ->
-                            change.item.id to newItem
-                        }
+            savedStateHandle["pendingChanges"] = _uiState.value.pendingChanges
+                .takeIf { it.isNotEmpty() }
+                ?.let { ArrayList(it) }
+            clearTaskDecisions(missingPaths)
+            refreshQueueItemStatuses()
+        }
+
+        if (validatedChanges.isEmpty()) {
+            Log.d(logTag, "runApplyPipeline: all changes were for non-existent files. Aborting.")
+            _uiState.update { it.copy(isApplyingChanges = false, showSummarySheet = _uiState.value.pendingChanges.isNotEmpty()) }
+            return
+        }
+
+        val finalChanges = synchronizeUnindexedChanges(validatedChanges)
+        if (finalChanges == null) {
+            _uiState.update { it.copy(isApplyingChanges = false, error = context.getString(R.string.failed_sync_media_store)) }
+            return
+        }
+
+        val conversionActions = finalChanges.filter {
+            it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
+        }
+        val conversionResults = mutableMapOf<String, MediaItem>()
+        if (conversionActions.isNotEmpty()) {
+            val quality = screenshotJpegQuality.first().toIntOrNull() ?: 90
+            val conversionJobs = conversionActions.map { change ->
+                async {
+                    val timestamp = when (val action = change.action) {
+                        is SwiperAction.Screenshot -> action.timestampMicros
+                        is SwiperAction.ScreenshotAndDelete -> action.timestampMicros
+                        else -> -1L
+                    }
+                    fileOperationsHelper.convertVideoToImage(change.item, timestamp, quality).getOrNull()?.let { newItem ->
+                        change.item.id to newItem
                     }
                 }
-                conversionResults.putAll(conversionJobs.awaitAll().filterNotNull().toMap())
             }
+            conversionResults.putAll(conversionJobs.awaitAll().filterNotNull().toMap())
+        }
 
-            val finalMoveMap = mutableMapOf<String, String>()
-            val itemsToDelete = mutableListOf<MediaItem>()
+        val finalMoveMap = mutableMapOf<String, String>()
+        val itemsToDelete = mutableListOf<MediaItem>()
 
-            for ((itemId, changes) in finalChanges.groupBy { it.item.id }) {
-                val originalItem = changes.first().item
-                val wasConverted = conversionResults.containsKey(itemId)
-                val newImageItem = conversionResults[itemId]
+        for ((itemId, changes) in finalChanges.groupBy { it.item.id }) {
+            val originalItem = changes.first().item
+            val wasConverted = conversionResults.containsKey(itemId)
+            val newImageItem = conversionResults[itemId]
 
-                val hasMove = changes.any { it.action is SwiperAction.Move }
-                val hasDelete = changes.any { it.action is SwiperAction.Delete }
-                val hasScreenshotAndDelete = changes.any { it.action is SwiperAction.ScreenshotAndDelete }
+            val hasMove = changes.any { it.action is SwiperAction.Move }
+            val hasDelete = changes.any { it.action is SwiperAction.Delete }
+            val hasScreenshotAndDelete = changes.any { it.action is SwiperAction.ScreenshotAndDelete }
 
-                if (hasScreenshotAndDelete) {
-                    itemsToDelete.add(originalItem)
-                    if (newImageItem != null) {
-                        changes.find { it.action is SwiperAction.Move }?.let { moveChange ->
-                            val moveAction = moveChange.action as SwiperAction.Move
-                            finalMoveMap[newImageItem.id] = moveAction.targetFolderPath
-                        }
-                    }
-                } else if (wasConverted && newImageItem != null) {
-                    if (hasMove) {
-                        val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
+            if (hasScreenshotAndDelete) {
+                itemsToDelete.add(originalItem)
+                if (newImageItem != null) {
+                    changes.find { it.action is SwiperAction.Move }?.let { moveChange ->
+                        val moveAction = moveChange.action as SwiperAction.Move
                         finalMoveMap[newImageItem.id] = moveAction.targetFolderPath
                     }
-                    if (hasDelete) {
-                        itemsToDelete.add(originalItem)
-                    }
-                } else {
-                    if (hasMove) {
-                        val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
-                        finalMoveMap[originalItem.id] = moveAction.targetFolderPath
-                    } else if (hasDelete) {
-                        itemsToDelete.add(originalItem)
-                    }
                 }
-            }
-
-            var success = true
-            var moveResults: Map<String, MediaItem> = emptyMap()
-
-            // API 29 has no system recycle bin, so the requested mode degrades to the app bin.
-            // Read the DataStore value directly: a WhileSubscribed StateFlow has no collector here
-            // and would silently report its initial value instead of the user's choice.
-            val requestedMode = preferencesRepository.deleteModeFlow.first()
-            val effectiveMode = if (
-                requestedMode == DeleteMode.SYSTEM_TRASH && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
-            ) {
-                Log.d(logTag, "applyChanges: API ${Build.VERSION.SDK_INT} has no system trash, using the app bin.")
-                DeleteMode.APP_TRASH
+            } else if (wasConverted && newImageItem != null) {
+                if (hasMove) {
+                    val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
+                    finalMoveMap[newImageItem.id] = moveAction.targetFolderPath
+                }
+                if (hasDelete) {
+                    itemsToDelete.add(originalItem)
+                }
             } else {
-                requestedMode
-            }
-
-            if (effectiveMode == DeleteMode.SYSTEM_TRASH && itemsToDelete.isNotEmpty()) {
-                // The system bin needs one batch confirmation for the whole set. Nothing has been
-                // applied yet: moves wait for the user's answer too, so cancelling really cancels.
-                val uris = trashRepository.resolveMediaStoreUris(itemsToDelete)
-                if (uris.isNotEmpty()) {
-                    try {
-                        val request = MediaStore.createTrashRequest(context.contentResolver, uris, true)
-                        pendingSystemTrashBatch = PendingSystemTrashBatch(
-                            validatedChanges = validatedChanges,
-                            moveMap = finalMoveMap,
-                            itemsToDelete = itemsToDelete,
-                            uriCount = uris.size
-                        )
-                        Log.d(logTag, "applyChanges: requesting system trash for ${uris.size} items.")
-                        _systemTrashRequest.emit(
-                            androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build()
-                        )
-                        return@launch
-                    } catch (e: Exception) {
-                        Log.e(logTag, "applyChanges: system trash request failed, falling back to the app bin.", e)
-                    }
-                } else {
-                    Log.w(logTag, "applyChanges: no MediaStore URIs resolvable, falling back to the app bin.")
+                if (hasMove) {
+                    val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
+                    finalMoveMap[originalItem.id] = moveAction.targetFolderPath
+                } else if (hasDelete) {
+                    itemsToDelete.add(originalItem)
                 }
             }
-
-            if (finalMoveMap.isNotEmpty()) {
-                Log.d(logTag, "Executing move for ${finalMoveMap.size} files.")
-                moveResults = mediaRepository.moveMedia(finalMoveMap.keys.toList(), finalMoveMap.values.toList())
-                if (moveResults.size != finalMoveMap.size) success = false
-            }
-
-            if (itemsToDelete.isNotEmpty()) {
-                Log.d(logTag, "Executing delete for ${itemsToDelete.size} files in mode $effectiveMode.")
-                val deleteSuccess = when (effectiveMode) {
-                    DeleteMode.APP_TRASH -> {
-                        // Zero dialogs: the file goes to the hidden bin and the gallery forgets it.
-                        val result = trashRepository.moveToAppTrash(itemsToDelete)
-                        if (!result.allSucceeded) {
-                            Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
-                        }
-                        result.allSucceeded
-                    }
-                    DeleteMode.PERMANENT -> mediaRepository.deleteMedia(itemsToDelete)
-                    // Only reachable when the batch above already bailed out to the app bin.
-                    DeleteMode.SYSTEM_TRASH -> trashRepository.moveToAppTrash(itemsToDelete).allSucceeded
-                }
-                if (!deleteSuccess) success = false
-            }
-
-            completeChanges(success, validatedChanges, moveResults)
         }
+
+        var success = true
+        var moveResults: Map<String, MediaItem> = emptyMap()
+
+        // API 29 has no system recycle bin, so the requested mode degrades to the app bin.
+        // Read the DataStore value directly: a WhileSubscribed StateFlow has no collector here
+        // and would silently report its initial value instead of the user's choice.
+        val requestedMode = preferencesRepository.deleteModeFlow.first()
+        val effectiveMode = if (
+            requestedMode == DeleteMode.SYSTEM_TRASH && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+        ) {
+            Log.d(logTag, "applyChanges: API ${Build.VERSION.SDK_INT} has no system trash, using the app bin.")
+            DeleteMode.APP_TRASH
+        } else {
+            requestedMode
+        }
+
+        // `createTrashRequest` only exists from API 30 on; the SDK check is redundant with
+        // `effectiveMode` above but it is the form lint understands, and it keeps the call site
+        // honest if the mode resolution ever changes.
+        if (
+            effectiveMode == DeleteMode.SYSTEM_TRASH &&
+            itemsToDelete.isNotEmpty() &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        ) {
+            // The system bin needs one batch confirmation for the whole set. Nothing has been
+            // applied yet: moves wait for the user's answer too, so cancelling really cancels.
+            val uris = trashRepository.resolveMediaStoreUris(itemsToDelete)
+            if (uris.isNotEmpty()) {
+                try {
+                    val request = MediaStore.createTrashRequest(context.contentResolver, uris, true)
+                    pendingSystemTrashBatch = PendingSystemTrashBatch(
+                        validatedChanges = validatedChanges,
+                        moveMap = finalMoveMap,
+                        itemsToDelete = itemsToDelete,
+                        uriCount = uris.size,
+                        isSingle = isSingle
+                    )
+                    Log.d(logTag, "applyChanges: requesting system trash for ${uris.size} items.")
+                    _systemTrashRequest.emit(
+                        androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build()
+                    )
+                    // Hand-off complete: onSystemTrashConfirmed/Cancelled finishes this batch.
+                    return
+                } catch (e: Exception) {
+                    Log.e(logTag, "applyChanges: system trash request failed, falling back to the app bin.", e)
+                }
+            } else {
+                Log.w(logTag, "applyChanges: no MediaStore URIs resolvable, falling back to the app bin.")
+            }
+        }
+
+        if (finalMoveMap.isNotEmpty()) {
+            Log.d(logTag, "Executing move for ${finalMoveMap.size} files.")
+            moveResults = mediaRepository.moveMedia(finalMoveMap.keys.toList(), finalMoveMap.values.toList())
+            if (moveResults.size != finalMoveMap.size) success = false
+        }
+
+        if (itemsToDelete.isNotEmpty()) {
+            Log.d(logTag, "Executing delete for ${itemsToDelete.size} files in mode $effectiveMode.")
+            val deleteSuccess = when (effectiveMode) {
+                DeleteMode.APP_TRASH -> {
+                    // Zero dialogs: the file goes to the hidden bin and the gallery forgets it.
+                    val result = trashRepository.moveToAppTrash(itemsToDelete)
+                    if (!result.allSucceeded) {
+                        Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
+                    }
+                    result.allSucceeded
+                }
+                DeleteMode.PERMANENT -> mediaRepository.deleteMedia(itemsToDelete)
+                // Only reachable when the batch above already bailed out to the app bin.
+                DeleteMode.SYSTEM_TRASH -> trashRepository.moveToAppTrash(itemsToDelete).allSucceeded
+            }
+            if (!deleteSuccess) {
+                success = false
+            } else if (effectiveMode != DeleteMode.PERMANENT) {
+                // `deleteMedia` repairs the album cache itself; the trash paths bypass it, so the
+                // cached album has to forget the photos explicitly or the next open shows ghosts.
+                mediaRepository.invalidateMediaCache(itemsToDelete.map { it.id }.toSet())
+            }
+        }
+
+        completeChanges(success, validatedChanges, moveResults, isSingle)
     }
 
     /**
@@ -1689,7 +2001,9 @@ class SwiperViewModel @Inject constructor(
         val validatedChanges: List<PendingChange>,
         val moveMap: Map<String, String>,
         val itemsToDelete: List<MediaItem>,
-        val uriCount: Int
+        val uriCount: Int,
+        /** True when the batch is a single row applied from the summary sheet. */
+        val isSingle: Boolean = false
     )
 
     /** Set when the user confirms the Android system recycle-bin dialog. */
@@ -1714,7 +2028,11 @@ class SwiperViewModel @Inject constructor(
                 if (!fallback.allSucceeded) success = false
             }
 
-            completeChanges(success, batch.validatedChanges, moveResults)
+            // The photos left their albums without going through `deleteMedia`, so the cached
+            // snapshot has to drop them here.
+            mediaRepository.invalidateMediaCache(batch.itemsToDelete.map { it.id }.toSet())
+
+            completeChanges(success, batch.validatedChanges, moveResults, batch.isSingle)
         }
     }
 
@@ -1762,7 +2080,8 @@ class SwiperViewModel @Inject constructor(
     private fun completeChanges(
         success: Boolean,
         originalChanges: List<PendingChange>,
-        moveResults: Map<String, MediaItem> = emptyMap()
+        moveResults: Map<String, MediaItem> = emptyMap(),
+        isSingle: Boolean = false
     ) {
         if (success) {
             viewModelScope.launch {
@@ -1821,25 +2140,43 @@ class SwiperViewModel @Inject constructor(
                     withContext(NonCancellable) { preferencesRepository.addProcessedMediaPaths(permanentPathsToStore) }
                 }
 
-                val emptyChanges = emptyList<PendingChange>()
-                val summary = processSummaryLists(emptyChanges, _uiState.value.folderIdToNameMap)
+                // Only the changes that were actually applied leave the queue. A single-row apply
+                // therefore keeps the rest of the summary sheet exactly as the user left it.
+                val appliedPaths = originalChanges.map { it.item.id }.toSet()
+                val remainingChanges = PendingChangePolicy.removeByPaths(
+                    _uiState.value.pendingChanges,
+                    appliedPaths,
+                    PendingChange::itemPath
+                )
+                val summary = processSummaryLists(remainingChanges, _uiState.value.folderIdToNameMap)
                 _uiState.update { it.copy(
-                    pendingChanges = emptyChanges,
-                    showSummarySheet = false,
+                    pendingChanges = remainingChanges,
+                    // The sheet stays open while something is still queued; an empty queue closes it
+                    // exactly like a full batch apply would.
+                    showSummarySheet = remainingChanges.isNotEmpty(),
                     isApplyingChanges = false,
-                    toastMessage = context.getString(R.string.changes_applied_success),
+                    toastMessage = if (isSingle) {
+                        context.getString(R.string.summary_single_change_applied_toast)
+                    } else {
+                        context.getString(R.string.changes_applied_success)
+                    },
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
-                    groupedMoves = summary.groupedMoves
+                    groupedMoves = summary.groupedMoves,
+                    isCurrentItemPendingConversion = _uiState.value.isCurrentItemPendingConversion &&
+                        _uiState.value.currentItem?.id !in appliedPaths
                 )}
-                savedStateHandle["pendingChanges"] = null
+                savedStateHandle["pendingChanges"] = remainingChanges
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { ArrayList(it) }
 
                 // Applied changes are final: fold them into the task and refresh its counters.
                 if (currentTaskId > 0L) {
                     originalChanges.forEach { persistDecision(it) }
                     persistTaskProgress()
                 }
+                refreshQueueItemStatuses()
             }
         } else {
             _uiState.update { it.copy(
@@ -2201,7 +2538,13 @@ class SwiperViewModel @Inject constructor(
     fun revertChange(changeToRevert: PendingChange) {
         clearTaskDecisions(listOf(changeToRevert.item.id))
         _uiState.update { currentState ->
-            val updatedPendingChanges = currentState.pendingChanges.filterNot { it.timestamp == changeToRevert.timestamp }
+            // Remove by media path, not by timestamp: two changes queued within the same
+            // millisecond used to make this drop both rows (or the wrong one).
+            val updatedPendingChanges = PendingChangePolicy.removeByPath(
+                currentState.pendingChanges,
+                changeToRevert.item.id,
+                PendingChange::itemPath
+            )
             savedStateHandle["pendingChanges"] = ArrayList(updatedPendingChanges)
             val summary = processSummaryLists(updatedPendingChanges, currentState.folderIdToNameMap)
 
@@ -2241,6 +2584,7 @@ class SwiperViewModel @Inject constructor(
             }
             finalState
         }
+        refreshQueueItemStatuses()
     }
 
 
@@ -2276,6 +2620,7 @@ class SwiperViewModel @Inject constructor(
                 groupedMoves = summary.groupedMoves
             )
         }
+        refreshQueueItemStatuses()
     }
 
     fun reviewSkippedItems() {
@@ -2302,6 +2647,7 @@ class SwiperViewModel @Inject constructor(
                 currentState // Should not happen if button is visible, but safe fallback
             }
         }
+        refreshQueueItemStatuses()
     }
 
     fun resetProcessedMedia() {

@@ -171,6 +171,33 @@
     <string name="confirm_changes_title">确认更改</string>
     <string name="confirm_changes_body">确定要把这些更改应用到你的文件吗？</string>
 
+    <!-- Summary sheet: per-item actions -->
+    <string name="summary_item_actions">照片操作</string>
+    <string name="summary_action_apply_now">立即应用</string>
+    <string name="summary_action_jump">查看照片</string>
+    <string name="summary_action_keep">改为保留</string>
+    <string name="summary_action_delete">改为删除</string>
+    <string name="summary_action_convert_and_delete">转换后删除</string>
+    <string name="summary_change_removed_toast">已移除该更改，照片保持未处理</string>
+    <string name="summary_change_now_keep_toast">%1$s 将被保留</string>
+    <string name="summary_change_now_delete_toast">%1$s 将被删除</string>
+    <string name="summary_change_now_move_toast">%1$s 将被移动</string>
+    <string name="summary_change_now_convert_toast">%1$s 将被转换为图片</string>
+    <string name="summary_jump_missing_toast">%1$s 已不在此队列中</string>
+    <string name="summary_single_change_applied_toast">已对这张照片应用更改</string>
+    <string name="failed_sync_media_store">无法与媒体库同步</string>
+
+    <!-- Queue jump sheet: per-photo status -->
+    <string name="queue_status_pending_keep">保留</string>
+    <string name="queue_status_pending_delete">删除</string>
+    <string name="queue_status_pending_move">至 %1$s</string>
+    <string name="queue_status_applied_keep">已保留</string>
+    <string name="queue_status_applied_delete">已删除</string>
+    <string name="queue_status_applied_move">已移动</string>
+    <string name="queue_status_skipped">已跳过</string>
+    <string name="queue_status_unprocessed">未处理</string>
+
+
     <!-- Plurals -->
     <plurals name="skipped_session_items_plurals">
         <item quantity="other">本次整理中你跳过了 %d 个项目。</item>

@@ -87,9 +87,21 @@ class QueueSearchHelperTest {
 
     @Test
     fun `effective timestamp prefers capture time over modification time`() {
-        assertEquals(111L, QueueSearchHelper.effectiveTimestamp(111L, 999L))
-        assertEquals(999L, QueueSearchHelper.effectiveTimestamp(0L, 999L))
+        val taken = at(2026, 12, 7)
+        val modified = at(2026, 12, 6)
+        assertEquals(taken, QueueSearchHelper.effectiveTimestamp(taken, modified))
+        assertEquals(modified, QueueSearchHelper.effectiveTimestamp(0L, modified))
         assertEquals(0L, QueueSearchHelper.effectiveTimestamp(0L, 0L))
+    }
+
+    @Test
+    fun `effective timestamp repairs a capture time that arrives in seconds`() {
+        // Some providers hand out DATE_TAKEN in seconds; the jump sheet must not render year 56529.
+        assertEquals(1_717_243_200_000L, QueueSearchHelper.effectiveTimestamp(1_717_243_200L, 0L))
+        assertEquals(
+            1_717_243_200_000L,
+            QueueSearchHelper.effectiveTimestamp(1_717_243_200_000_000L, 0L)
+        )
     }
 
     @Test

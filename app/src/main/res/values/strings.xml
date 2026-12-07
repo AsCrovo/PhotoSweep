@@ -179,6 +179,33 @@
     <string name="confirm_changes_title">Confirm Changes</string>
     <string name="confirm_changes_body">Are you sure you want to apply these changes to your files?</string>
 
+    <!-- Summary sheet: per-item actions -->
+    <string name="summary_item_actions">Photo actions</string>
+    <string name="summary_action_apply_now">Apply now</string>
+    <string name="summary_action_jump">Show photo</string>
+    <string name="summary_action_keep">Keep instead</string>
+    <string name="summary_action_delete">Delete instead</string>
+    <string name="summary_action_convert_and_delete">Convert, then delete</string>
+    <string name="summary_change_removed_toast">Change removed — the photo stays unreviewed</string>
+    <string name="summary_change_now_keep_toast">%1$s will be kept</string>
+    <string name="summary_change_now_delete_toast">%1$s will be deleted</string>
+    <string name="summary_change_now_move_toast">%1$s will be moved</string>
+    <string name="summary_change_now_convert_toast">%1$s will be converted to an image</string>
+    <string name="summary_jump_missing_toast">%1$s is no longer in this queue</string>
+    <string name="summary_single_change_applied_toast">Change applied to this photo</string>
+    <string name="failed_sync_media_store">Could not sync with the media library</string>
+
+    <!-- Queue jump sheet: per-photo status -->
+    <string name="queue_status_pending_keep">Keep</string>
+    <string name="queue_status_pending_delete">Delete</string>
+    <string name="queue_status_pending_move">To %1$s</string>
+    <string name="queue_status_applied_keep">Kept</string>
+    <string name="queue_status_applied_delete">Deleted</string>
+    <string name="queue_status_applied_move">Moved</string>
+    <string name="queue_status_skipped">Skipped</string>
+    <string name="queue_status_unprocessed">Not reviewed</string>
+
+
     <!-- Plurals -->
     <plurals name="skipped_session_items_plurals">
         <item quantity="one">You skipped 1 item during this session.</item>
