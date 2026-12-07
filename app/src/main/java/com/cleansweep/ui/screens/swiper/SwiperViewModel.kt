@@ -35,7 +35,9 @@ import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskMediaStateEntity
 import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.data.model.MediaItem
+import com.cleansweep.data.media.MediaStoreChangeObserver
 import com.cleansweep.data.repository.AddFolderFocusTarget
+import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.PreferencesRepository
@@ -54,6 +56,8 @@ import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
+import com.cleansweep.domain.sync.QueueSyncInput
+import com.cleansweep.domain.sync.TaskQueueSyncEngine
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -154,12 +158,27 @@ data class SwiperUiState(
     val showSortOrderMenu: Boolean = false,
 
 
+    // ----- Phase 3: photos that arrived from outside the app -----
+    /** Externally added photos waiting for the user to pull them into the queue. */
+    val pendingExternalNewMedia: List<MediaItem> = emptyList(),
+    /** Photos currently carrying the "NEW" badge. */
+    val newExternalPaths: Set<String> = emptySet(),
+
     // Pre-processed lists for Summary Sheet performance
     val toDelete: List<PendingChange> = emptyList(),
     val toKeep: List<PendingChange> = emptyList(),
     val toConvert: List<PendingChange> = emptyList(),
     val groupedMoves: List<Pair<String, List<PendingChange>>> = emptyList()
-)
+) {
+
+    /** True when the photo in front of the user still wears the "NEW" badge. */
+    val currentItemIsNewExternal: Boolean
+        get() = currentItem?.let { it.id in newExternalPaths } == true
+
+    /** Number of externally added photos the banner is offering (0 hides the banner). */
+    val externalNewMediaCount: Int
+        get() = pendingExternalNewMedia.size
+}
 
 // Helper for pre-processing summary lists to avoid code duplication
 private data class SummaryLists(
@@ -185,6 +204,7 @@ class SwiperViewModel @Inject constructor(
     private val appLifecycleEventBus: AppLifecycleEventBus,
     private val folderUpdateEventBus: FolderUpdateEventBus,
     private val taskRepository: TaskRepository,
+    private val mediaStoreChangeObserver: MediaStoreChangeObserver,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
 
@@ -257,6 +277,18 @@ class SwiperViewModel @Inject constructor(
     private val unindexedFileCounter = AtomicInteger(0)
     private val _dialogSearchQuery = MutableStateFlow("")
 
+    // ----- Phase 3: external MediaStore sync -----
+    /** How photos added by other apps are treated while the task is open. */
+    private var externalNewMediaStrategy: ExternalNewMediaStrategy = ExternalNewMediaStrategy.PROMPT_MANUAL
+    /** Manual-mode photos the user already pulled into the queue during this session. */
+    private val acceptedExternalPaths = mutableSetOf<String>()
+    /** Guards against overlapping sync runs when several MediaStore ticks arrive at once. */
+    private var syncInFlight = false
+    /** Paths that must carry the "NEW" badge; mirrored from and written back to the task state. */
+    private var restoredNewExternalPaths: Set<String> = emptySet()
+    /** Anchor persisted with the task, used when a sync has to rebuild the queue from scratch. */
+    private var restoredAnchorPath: String? = null
+
     companion object {
         private const val logTag ="SwiperViewModel_DEBUG"
         private const val jitlogTag ="SwiperViewModel_JIT"
@@ -268,6 +300,7 @@ class SwiperViewModel @Inject constructor(
         observeFileDeletions()
         observeAppLifecycle()
         observeDialogSearchQuery()
+        observeMediaStoreChanges()
         val savedChanges: List<PendingChange>? = savedStateHandle["pendingChanges"]
         if (savedChanges != null) {
             _uiState.update { currentState ->
@@ -301,6 +334,31 @@ class SwiperViewModel @Inject constructor(
                 validateStateAndRefreshData()
             }
         }
+    }
+
+    /**
+     * Follows the MediaStore so photos added or removed by the camera, a chat app or the
+     * system gallery reach this queue without the user re-opening the task.
+     *
+     * Every tick is debounced inside the observer, and [syncWithExternalChanges] guards itself
+     * against re-entry, so a burst of provider callbacks only costs one reconciliation.
+     */
+    private fun observeMediaStoreChanges() {
+        viewModelScope.launch {
+            mediaStoreChangeObserver.observe().collect {
+                syncWithExternalChanges()
+            }
+        }
+    }
+
+    /**
+     * Asks for a reconciliation pass without waiting for the provider callback.
+     *
+     * Used on ON_RESUME: coming back from the camera or a chat app is exactly the moment the
+     * album changed, and MediaStore does not always notify us for the last write.
+     */
+    fun requestExternalSync() {
+        mediaStoreChangeObserver.notifyChanged()
     }
 
     private fun observeDialogSearchQuery() {
@@ -438,6 +496,11 @@ class SwiperViewModel @Inject constructor(
                 _uiState.update { it.copy(fullScreenSwipe = enabled) }
             }
         }
+        viewModelScope.launch {
+            preferencesRepository.externalNewMediaStrategyFlow.collect { strategy ->
+                externalNewMediaStrategy = strategy
+            }
+        }
     }
 
     private fun observeTargetFolders() {
@@ -556,6 +619,171 @@ class SwiperViewModel @Inject constructor(
         loadTaskMedia()
     }
 
+    /**
+     * Reconciles the open queue with the album as it looks right now.
+     *
+     * This is the single place external edits are applied: photos deleted by another app are
+     * dropped without moving the pointer off the photo the user is looking at, and photos added
+     * by another app are either appended to the tail ([ExternalNewMediaStrategy.AUTO_APPEND]) or
+     * offered through the banner ([ExternalNewMediaStrategy.PROMPT_MANUAL]).
+     *
+     * The pure decision logic lives in [TaskQueueSyncEngine]; this method only feeds it the
+     * current state and applies the result back.
+     */
+    private suspend fun syncWithExternalChanges() {
+        val state = _uiState.value
+        // Nothing to reconcile yet, or the reconciliation is already running.
+        if (syncInFlight || state.isLoading || bucketIds.isEmpty()) return
+        syncInFlight = true
+        try {
+            val latest = mutableListOf<MediaItem>()
+            mediaRepository.getMediaFromBuckets(bucketIds, state.sortOrder).collect { latest.addAll(it) }
+            val latestOrdered = latest.distinctBy { it.id }.sortedByMediaOrder(state.sortOrder)
+            if (latestOrdered.isEmpty() && state.allMediaItems.isEmpty()) return
+
+            val known = taskDecidedPaths +
+                state.sessionSkippedMediaIds +
+                sessionProcessedMediaIds +
+                state.pendingChanges.map { it.item.id } +
+                (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet())
+
+            val result = TaskQueueSyncEngine.sync(
+                QueueSyncInput(
+                    currentQueue = state.allMediaItems,
+                    currentIndex = state.currentIndex,
+                    anchorMediaPath = restoredAnchorPath ?: state.currentItem?.id,
+                    pendingChangePaths = state.pendingChanges.map { it.item.id },
+                    knownMediaPaths = known,
+                    latestMedia = latestOrdered,
+                    strategy = externalNewMediaStrategy,
+                    acceptedExternalPaths = acceptedExternalPaths
+                )
+            )
+
+            val nothingToDo = !result.hasQueueChanges &&
+                result.pendingExternalNewMedia.size == state.pendingExternalNewMedia.size
+            if (nothingToDo) return
+
+            // Keep the "NEW" flags of photos that are still around and mark fresh appends.
+            val keptFlags = TaskQueueSyncEngine.retainNewExternalFlags(
+                persistedPaths = restoredNewExternalPaths + state.newExternalPaths,
+                queuePaths = result.queue.map { it.id }
+            )
+            val newFlags = TaskQueueSyncEngine.newExternalPathsToPersist(keptFlags, result.appendedPaths)
+            restoredNewExternalPaths = newFlags
+
+            val allNowDecided = result.queue.isNotEmpty() && result.queue.all { it.id in known }
+            _uiState.update {
+                it.copy(
+                    allMediaItems = result.queue,
+                    currentIndex = result.currentIndex,
+                    currentItem = result.currentItem,
+                    totalCount = result.queue.size,
+                    pendingExternalNewMedia = result.pendingExternalNewMedia,
+                    newExternalPaths = newFlags,
+                    isSortingComplete = result.isQueueEmpty || allNowDecided,
+                    isTaskCompleted = result.isQueueEmpty || allNowDecided
+                )
+            }
+            prewarmNextImages()
+
+            if (result.removedPaths.isNotEmpty()) {
+                showToast(
+                    context.resources.getQuantityString(
+                        R.plurals.external_removed_toast,
+                        result.removedPaths.size,
+                        result.removedPaths.size
+                    )
+                )
+                // Decisions on photos that no longer exist can never be applied, so drop them from
+                // the pending batch as well and let the summary lists catch up.
+                val removedSet = result.removedPaths.toSet()
+                val survivingChanges = state.pendingChanges.filterNot { it.item.id in removedSet }
+                if (survivingChanges.size != state.pendingChanges.size) {
+                    val summary = processSummaryLists(survivingChanges, state.folderIdToNameMap)
+                    _uiState.update {
+                        it.copy(
+                            pendingChanges = survivingChanges,
+                            toDelete = summary.toDelete,
+                            toKeep = summary.toKeep,
+                            toConvert = summary.toConvert,
+                            groupedMoves = summary.groupedMoves
+                        )
+                    }
+                }
+                clearTaskDecisions(removedSet)
+            }
+            if (result.appendedPaths.isNotEmpty()) {
+                persistNewExternalFlags(result.appendedPaths)
+                showToast(
+                    context.resources.getQuantityString(
+                        R.plurals.external_new_media_appended_toast,
+                        result.appendedPaths.size,
+                        result.appendedPaths.size
+                    )
+                )
+            }
+            if (result.hasQueueChanges) {
+                persistTaskProgress(completed = result.isQueueEmpty)
+            }
+        } catch (e: Exception) {
+            Log.e(logTag, "External MediaStore sync failed.", e)
+        } finally {
+            syncInFlight = false
+        }
+    }
+
+    /**
+     * Pulls the photos the banner offered into the end of the queue.
+     *
+     * Only used with [ExternalNewMediaStrategy.PROMPT_MANUAL]: the user asked for these specific
+     * photos, so they are appended immediately and marked as new.
+     */
+    fun acceptPendingExternalNewMedia() {
+        val state = _uiState.value
+        val pending = state.pendingExternalNewMedia
+        if (pending.isEmpty()) return
+        acceptedExternalPaths.addAll(pending.map { it.id })
+        _uiState.update { it.copy(pendingExternalNewMedia = emptyList()) }
+        viewModelScope.launch {
+            syncWithExternalChanges()
+            if (pending.isNotEmpty()) {
+                showToast(context.getString(R.string.external_new_media_accepted_toast, pending.size))
+            }
+        }
+    }
+
+    /** Hides the banner without pulling the photos in; they stay staged until the next sync. */
+    fun dismissPendingExternalNewMedia() {
+        _uiState.update { it.copy(pendingExternalNewMedia = emptyList()) }
+    }
+
+    /**
+     * Stores the "NEW" flag for [paths] so the badge survives leaving and re-entering the task.
+     *
+     * The flag is written on the existing task state row, or on a fresh pending row when the
+     * photo never had one.
+     */
+    private fun persistNewExternalFlags(paths: Collection<String>) {
+        val taskId = currentTaskId
+        if (taskId <= 0L || paths.isEmpty()) return
+        val knownPaths = taskDecidedPaths + _uiState.value.sessionSkippedMediaIds
+        viewModelScope.launch {
+            paths.forEach { path ->
+                if (path in knownPaths) return@forEach
+                taskRepository.saveState(
+                    taskId = taskId,
+                    mediaPath = path,
+                    mediaId = 0L,
+                    decision = MediaDecision.PENDING,
+                    targetBucketPath = null,
+                    isNewExternal = true
+                )
+            }
+            Log.d(logTag, "Marked ${paths.size} externally added photos as new.")
+        }
+    }
+
     private fun loadTaskMedia() {
         val taskId = currentTaskId
         unindexedFileCounter.set(0)
@@ -589,6 +817,7 @@ class SwiperViewModel @Inject constructor(
                 val task: OrganizationTaskEntity? = if (taskId > 0L) taskRepository.getTask(taskId) else null
                 val sortOrder = task?.sortOrderValue ?: MediaSortOrder.DATE_MODIFIED_DESC
                 val anchorPath = task?.anchorMediaPath
+                restoredAnchorPath = anchorPath
                 val states = if (taskId > 0L) taskRepository.getStates(taskId) else emptyList()
                 taskDecidedPaths = states
                     .filter { MediaDecision.isFinal(it.decision) }
@@ -614,8 +843,16 @@ class SwiperViewModel @Inject constructor(
                         sortOrder = sortOrder,
                         processedCount = task?.processedCount ?: 0,
                         totalCount = task?.totalCount ?: 0,
-                        sessionSkippedMediaIds = restoredSkips
+                        sessionSkippedMediaIds = restoredSkips,
+                        // The "NEW" badge survives a relaunch: the flag lives on the task state row.
+                        newExternalPaths = states
+                            .filter { it.isNewExternal }
+                            .map { it.mediaPath }
+                            .toSet()
                     )
+                }
+                if (taskId > 0L) {
+                    restoredNewExternalPaths = states.filter { it.isNewExternal }.map { it.mediaPath }.toSet()
                 }
 
                 var initialItemFound = false

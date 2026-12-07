@@ -20,6 +20,7 @@ package com.cleansweep.data.model
 import android.net.Uri
 import android.os.Parcelable
 import com.cleansweep.domain.model.SortableMedia
+import com.cleansweep.domain.sync.SyncedMedia
 import kotlinx.parcelize.Parcelize
 import java.io.File
 
@@ -42,10 +43,14 @@ data class MediaItem(
      * DATE_TAKEN value for the row (videos and freshly pushed files often do not).
      */
     override val dateTaken: Long = dateModified
-) : Parcelable, SortableMedia {
+) : Parcelable, SortableMedia, SyncedMedia {
 
     /** The absolute path doubles as the stable identity of a media item. */
     override val sortId: String
+        get() = id
+
+    /** Identity used by the queue sync engine; same value as [sortId]. */
+    override val mediaPath: String
         get() = id
 
     val isImage: Boolean

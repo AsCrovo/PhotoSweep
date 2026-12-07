@@ -25,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
+import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.FolderSelectionMode
@@ -273,6 +274,14 @@ class SettingsViewModel @Inject constructor(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000),
                 initialValue = SwipeDownAction.NONE
+            )
+
+    val externalNewMediaStrategy: StateFlow<ExternalNewMediaStrategy> =
+        preferencesRepository.externalNewMediaStrategyFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = ExternalNewMediaStrategy.PROMPT_MANUAL
             )
 
     val addFavoriteToTargetByDefault: StateFlow<Boolean> =
@@ -673,6 +682,12 @@ class SettingsViewModel @Inject constructor(
     fun setSwipeDownAction(action: SwipeDownAction) {
         viewModelScope.launch {
             preferencesRepository.setSwipeDownAction(action)
+        }
+    }
+
+    fun setExternalNewMediaStrategy(strategy: ExternalNewMediaStrategy) {
+        viewModelScope.launch {
+            preferencesRepository.setExternalNewMediaStrategy(strategy)
         }
     }
 

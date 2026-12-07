@@ -17,17 +17,21 @@
 
 package com.cleansweep.ui.screens.task
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskStatus
+import com.cleansweep.data.media.MediaStoreChangeObserver
 import com.cleansweep.data.repository.TaskBucketPathsCodec
 import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -83,14 +87,65 @@ data class TaskListUiState(
  */
 @HiltViewModel
 class TaskListViewModel @Inject constructor(
-    private val taskRepository: TaskRepository
+    private val taskRepository: TaskRepository,
+    private val mediaRepository: MediaRepository,
+    private val mediaStoreChangeObserver: MediaStoreChangeObserver
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TaskListUiState())
     val uiState: StateFlow<TaskListUiState> = _uiState.asStateFlow()
 
+    /** Guards against overlapping recounts when MediaStore fires a burst of changes. */
+    private var recountInFlight = false
+
     init {
         observeTasks()
+        observeMediaStoreChanges()
+    }
+
+    /**
+     * Keeps the card counters honest when photos were added to or removed from a task's albums by
+     * another app: the stored total is compared against what the album holds now and rewritten
+     * when it moved, so returning to the list never shows a stale "3 / 40".
+     */
+    private fun observeMediaStoreChanges() {
+        viewModelScope.launch {
+            mediaStoreChangeObserver.observe().collect {
+                recountTaskTotals()
+            }
+        }
+    }
+
+    private suspend fun recountTaskTotals() {
+        if (recountInFlight) return
+        recountInFlight = true
+        try {
+            val cards = _uiState.value.activeTasks + _uiState.value.finishedTasks
+            cards.filter { !it.isArchived }.forEach { card ->
+                val task = taskRepository.getTask(card.taskId) ?: return@forEach
+                val buckets = TaskBucketPathsCodec.decode(task.bucketPathsJson)
+                if (buckets.isEmpty()) return@forEach
+                // getMediaFromBuckets streams the album in batches, so the total is the sum.
+                var currentTotal = 0
+                mediaRepository.getMediaFromBuckets(buckets, task.sortOrderValue)
+                    .collect { batch -> currentTotal += batch.size }
+                if (currentTotal == task.totalCount) return@forEach
+                // Photos that vanished can no longer be counted as processed.
+                val processed = task.processedCount.coerceIn(0, currentTotal)
+                taskRepository.updateProgress(
+                    taskId = task.id,
+                    anchorMediaPath = task.anchorMediaPath,
+                    processedCount = processed,
+                    totalCount = currentTotal,
+                    status = task.status
+                )
+                Log.d(logTag, "Recounted task ${task.id}: $currentTotal photos after an external change.")
+            }
+        } catch (e: Exception) {
+            Log.e(logTag, "Failed to recount tasks after a MediaStore change.", e)
+        } finally {
+            recountInFlight = false
+        }
     }
 
     private fun observeTasks() {
@@ -188,4 +243,8 @@ class TaskListViewModel @Inject constructor(
     }
 
     fun toastMessageShown() = _uiState.update { it.copy(toastMessage = null) }
+
+    private companion object {
+        private const val logTag = "TaskListViewModel_DEBUG"
+    }
 }

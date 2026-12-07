@@ -23,6 +23,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cleansweep.R
+import com.cleansweep.data.media.MediaStoreChangeObserver
 import com.cleansweep.data.repository.FolderSelectionMode
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.UnselectScanScope
@@ -98,6 +99,7 @@ class SessionSetupViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     private val fileOperationsHelper: FileOperationsHelper,
     private val folderUpdateEventBus: FolderUpdateEventBus,
+    private val mediaStoreChangeObserver: MediaStoreChangeObserver,
     val folderSearchManager: FolderSearchManager,
     private val taskRepository: TaskRepository,
     private val savedStateHandle: SavedStateHandle
@@ -171,6 +173,28 @@ class SessionSetupViewModel @Inject constructor(
             observeAndProcessFolderDetails()
             observeRefreshStates()
             observeFolderUpdates()
+            observeMediaStoreChanges()
+        }
+    }
+
+    /**
+     * Repaints the album list as soon as the media library changed.
+     *
+     * A pull-to-refresh already worked, but only the second one: the folder cache is written by a
+     * background scan that finishes after the first refresh returned, and a cache that changed
+     * without the row count changing emits nothing. Reacting to the provider tick instead of the
+     * cache means a photo taken in another app shows up in its album on the first try.
+     */
+    private fun observeMediaStoreChanges() {
+        viewModelScope.launch {
+            mediaStoreChangeObserver.observe().collect {
+                if (_isManualRefreshing.value) {
+                    Log.d(logTag, "MediaStore changed during a refresh. Skipping this tick.")
+                    return@collect
+                }
+                Log.d(logTag, "MediaStore changed. Refreshing the album list.")
+                refreshFolders()
+            }
         }
     }
 

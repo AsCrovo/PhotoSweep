@@ -87,6 +87,18 @@ enum class UnselectScanScope {
     VISIBLE_ONLY
 }
 
+/**
+ * How media that shows up in the album behind the user's back (camera auto-save, WeChat,
+ * a file manager push, …) should be folded into the running organize queue.
+ */
+enum class ExternalNewMediaStrategy {
+    /** Append new photos straight to the tail of the queue and badge them as NEW. */
+    AUTO_APPEND,
+
+    /** Stage new photos behind a banner; only the ones the user accepts join the queue. */
+    PROMPT_MANUAL
+}
+
 enum class AppLocale(val tag: String?) {
     SYSTEM(null),
     ENGLISH("en"),
@@ -140,6 +152,7 @@ class PreferencesRepository @Inject constructor(
         val SCREENSHOT_JPEG_QUALITY = stringPreferencesKey("screenshot_jpeg_quality")
         val HIDE_SWIPER_SKIP_BUTTON = booleanPreferencesKey("hide_swiper_skip_button")
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
+        val EXTERNAL_NEW_MEDIA_STRATEGY = stringPreferencesKey("external_new_media_strategy")
 
         val DEFAULT_VIDEO_SPEED = floatPreferencesKey("default_video_speed")
 
@@ -375,6 +388,17 @@ class PreferencesRepository @Inject constructor(
                 SwipeDownAction.valueOf(actionName)
             } catch (e: IllegalArgumentException) {
                 SwipeDownAction.NONE
+            }
+        }
+
+    val externalNewMediaStrategyFlow: Flow<ExternalNewMediaStrategy> = context.dataStore.data
+        .map { preferences ->
+            val strategyName = preferences[PreferencesKeys.EXTERNAL_NEW_MEDIA_STRATEGY]
+                ?: ExternalNewMediaStrategy.PROMPT_MANUAL.name
+            try {
+                ExternalNewMediaStrategy.valueOf(strategyName)
+            } catch (e: IllegalArgumentException) {
+                ExternalNewMediaStrategy.PROMPT_MANUAL
             }
         }
 
@@ -693,6 +717,12 @@ class PreferencesRepository @Inject constructor(
     suspend fun setSwipeDownAction(action: SwipeDownAction) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.SWIPE_DOWN_ACTION] = action.name
+        }
+    }
+
+    suspend fun setExternalNewMediaStrategy(strategy: ExternalNewMediaStrategy) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.EXTERNAL_NEW_MEDIA_STRATEGY] = strategy.name
         }
     }
 

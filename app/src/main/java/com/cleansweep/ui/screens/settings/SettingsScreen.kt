@@ -78,6 +78,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
+import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.FolderSelectionMode
@@ -183,6 +184,7 @@ fun SettingsScreen(
     val addFolderFocusTarget by viewModel.addFolderFocusTarget.collectAsState()
     val swipeSensitivity by viewModel.swipeSensitivity.collectAsState()
     val swipeDownAction by viewModel.swipeDownAction.collectAsState()
+    val externalNewMediaStrategy by viewModel.externalNewMediaStrategy.collectAsState()
     val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsState()
     val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsState()
     val pathOptions = viewModel.standardAlbumDirectories
@@ -432,6 +434,16 @@ fun SettingsScreen(
                         },
                         SettingContent(titleRes = R.string.remember_organized_media_title, keywords = listOf("remember organized media", "skip media", "reset history")) {
                             RememberMediaSetting(viewModel, rememberProcessedMedia)
+                        },
+                        SettingContent(titleRes = R.string.external_new_media_title, keywords = listOf("new photos", "external", "camera", "wechat", "auto append", "manual")) {
+                            ExposedDropdownMenu(
+                                titleRes = R.string.external_new_media_title,
+                                descriptionRes = R.string.external_new_media_desc,
+                                options = ExternalNewMediaStrategy.entries,
+                                selectedOption = externalNewMediaStrategy,
+                                onOptionSelected = { viewModel.setExternalNewMediaStrategy(it) },
+                                getDisplayName = { getExternalNewMediaStrategyDisplayName(it) }
+                            )
                         },
                     )
                 ),
@@ -1305,6 +1317,14 @@ private fun getSwipeDownActionDisplayName(action: SwipeDownAction): String {
         SwipeDownAction.ADD_TARGET_FOLDER -> stringResource(R.string.add_target_folder)
         SwipeDownAction.SHARE -> stringResource(R.string.share)
         SwipeDownAction.OPEN_WITH -> stringResource(R.string.open_with)
+    }
+}
+
+@Composable
+private fun getExternalNewMediaStrategyDisplayName(strategy: ExternalNewMediaStrategy): String {
+    return when (strategy) {
+        ExternalNewMediaStrategy.AUTO_APPEND -> stringResource(R.string.external_new_media_auto_append)
+        ExternalNewMediaStrategy.PROMPT_MANUAL -> stringResource(R.string.external_new_media_prompt_manual)
     }
 }
 

@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -78,6 +79,8 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -206,6 +209,9 @@ fun SwiperScreen(
                     if (uiState.currentItem?.isVideo == true) {
                         exoPlayer.play()
                     }
+                    // Coming back from the camera, a chat app or the system gallery is exactly when
+                    // the album changed, so reconcile the queue without waiting for a provider tick.
+                    viewModel.requestExternalSync()
                 }
                 else -> {}
             }
@@ -414,7 +420,8 @@ fun SwiperScreen(
                                 isPendingConversion = uiState.isCurrentItemPendingConversion,
                                 screenshotDeletesVideo = screenshotDeletesVideo,
                                 folderNameLayout = folderNameLayout,
-                                fullScreenSwipe = uiState.fullScreenSwipe
+                                fullScreenSwipe = uiState.fullScreenSwipe,
+                                isNewExternal = uiState.currentItemIsNewExternal
                             )
                             Box(modifier = Modifier
                                 .fillMaxHeight()
@@ -475,7 +482,8 @@ fun SwiperScreen(
                                 isPendingConversion = uiState.isCurrentItemPendingConversion,
                                 screenshotDeletesVideo = screenshotDeletesVideo,
                                 folderNameLayout = folderNameLayout,
-                                fullScreenSwipe = uiState.fullScreenSwipe
+                                fullScreenSwipe = uiState.fullScreenSwipe,
+                                isNewExternal = uiState.currentItemIsNewExternal
                             )
                             BottomFolderBar(
                                 targetFolders = uiState.targetFolders,
@@ -533,6 +541,18 @@ fun SwiperScreen(
                         onShowSummarySheet = viewModel::showSummarySheet
                     )
                 }
+            }
+            // Photos that appeared in the album while the task was open. With the manual strategy
+            // they wait here until the user pulls them into the queue.
+            if (uiState.pendingExternalNewMedia.isNotEmpty()) {
+                ExternalNewMediaBanner(
+                    count = uiState.pendingExternalNewMedia.size,
+                    onAccept = viewModel::acceptPendingExternalNewMedia,
+                    onDismiss = viewModel::dismissPendingExternalNewMedia,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
             if (uiState.showAddTargetFolderDialog) {
                 AddTargetFolderDialog(
@@ -650,6 +670,7 @@ fun SwiperScreen(
                     cancelChangesButtonLabel = stringResource(R.string.cancel_all_changes),
                     sheetScrollState = summaryListState,
                     isMaximized = uiState.useFullScreenSummarySheet,
+                    newExternalPaths = uiState.newExternalPaths,
                     onDynamicHeightChange = { shouldBeMaximized ->
                         scope.launch {
                             if (shouldBeMaximized) {
@@ -696,7 +717,8 @@ private fun MainContent(
     isPendingConversion: Boolean,
     screenshotDeletesVideo: Boolean,
     folderNameLayout: FolderNameLayout,
-    fullScreenSwipe: Boolean
+    fullScreenSwipe: Boolean,
+    isNewExternal: Boolean = false
 ) {
     Column(modifier) {
         if (folderNameLayout == FolderNameLayout.ABOVE) {
@@ -726,7 +748,8 @@ private fun MainContent(
                 onTap = onTap,
                 isPendingConversion = isPendingConversion,
                 screenshotDeletesVideo = screenshotDeletesVideo,
-                fullScreenSwipe = fullScreenSwipe
+                fullScreenSwipe = fullScreenSwipe,
+                isNewExternal = isNewExternal
             )
         }
     }
@@ -1306,6 +1329,81 @@ private fun FolderChip(
     }
 }
 
+/**
+ * Banner that offers photos found outside the app.
+ *
+ * [ExternalNewMediaStrategy.PROMPT_MANUAL] stages new photos instead of touching the queue while
+ * the user is working, so this strip is the only way they enter the task.
+ */
+@Composable
+private fun ExternalNewMediaBanner(
+    count: Int,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.NewReleases,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.external_new_media_banner_title, count),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
+            )
+            TextButton(onClick = onAccept) {
+                Text(stringResource(R.string.external_new_media_banner_action))
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.close),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The pill badge that marks a photo as "added outside the app".
+ *
+ * Deliberately a solid high-contrast surface rather than a translucent overlay, so it stays
+ * readable over a bright photo without covering the subject of the frame.
+ */
+@Composable
+private fun NewExternalBadge(modifier: Modifier = Modifier) {
+    val badgeDescription = stringResource(R.string.external_new_media_badge_desc)
+    Surface(
+        modifier = modifier.semantics { contentDescription = badgeDescription },
+        shape = RoundedCornerShape(percent = 50),
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        shadowElevation = 2.dp
+    ) {
+        Text(
+            text = stringResource(R.string.external_new_media_badge),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MediaItemCard(
@@ -1329,7 +1427,8 @@ private fun MediaItemCard(
     onToggleMute: () -> Unit,
     isPendingConversion: Boolean,
     screenshotDeletesVideo: Boolean,
-    fullScreenSwipe: Boolean
+    fullScreenSwipe: Boolean,
+    isNewExternal: Boolean = false
 ) {
     var swipeOffsetX by remember { mutableFloatStateOf(0f) }
     var swipeOffsetY by remember { mutableFloatStateOf(0f) }
@@ -1536,6 +1635,20 @@ private fun MediaItemCard(
                             }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
+                            if (isNewExternal) {
+                                // Photos that appeared outside the app keep a badge until they are
+                                // dealt with, so the user can tell them apart from the original album.
+                                val showConversionIcon =
+                                    item.isVideo && isPendingConversion && !screenshotDeletesVideo
+                                NewExternalBadge(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(
+                                            start = 8.dp,
+                                            top = if (showConversionIcon) 56.dp else 8.dp
+                                        )
+                                )
+                            }
                             if (item.isVideo) {
                                 val muteDesc = if (isVideoMuted) stringResource(R.string.unmute_video) else stringResource(R.string.mute_video)
                                 TooltipBox(

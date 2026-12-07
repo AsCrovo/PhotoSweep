@@ -564,6 +564,25 @@
     <string name="folder_name_similar_exists">A folder with a similar name exists: %1$s</string>
     <string name="folder_icon_description">Folder</string>
 
+    <!-- Phase 3: external MediaStore changes -->
+    <string name="external_new_media_title">New photos from other apps</string>
+    <string name="external_new_media_desc">What to do when the camera, a chat app or a file manager adds photos to an album while you are organizing it.</string>
+    <string name="external_new_media_prompt_manual">Ask me first, then add them</string>
+    <string name="external_new_media_auto_append">Append them to the end automatically</string>
+    <string name="external_new_media_banner_title">%1$d new photos found outside the app</string>
+    <string name="external_new_media_banner_action">Add to queue</string>
+    <plurals name="external_new_media_appended_toast">
+        <item quantity="one">Found 1 new photo, appended to the end of the queue.</item>
+        <item quantity="other">Found %1$d new photos, appended to the end of the queue.</item>
+    </plurals>
+    <plurals name="external_removed_toast">
+        <item quantity="one">1 photo was removed outside the app, queue synced.</item>
+        <item quantity="other">%1$d photos were removed outside the app, queue synced.</item>
+    </plurals>
+    <string name="external_new_media_badge">NEW</string>
+    <string name="external_new_media_badge_desc">This photo was added outside the app</string>
+    <string name="external_new_media_accepted_toast">%1$d photos added to the end of the queue</string>
+
     <!-- Licenses -->
     <string name="open_source_licenses">Open-source licenses</string>
     <string name="license_content_not_found">License content not found. Please check the library\'s website for more information.</string>

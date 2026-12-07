@@ -46,6 +46,14 @@ import com.cleansweep.ui.components.SheetItemCard
 import com.cleansweep.util.rememberIsUsingGestureNavigation
 import kotlin.math.ceil
 
+/**
+ * Media paths that must keep their "NEW" marker inside the summary.
+ *
+ * Passed down through the composition instead of through five nested call sites: the summary sheet
+ * has one flag to know and every card in it needs the same answer.
+ */
+val LocalNewExternalPaths = compositionLocalOf<Set<String>> { emptySet() }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SummarySheet(
@@ -66,6 +74,7 @@ fun SummarySheet(
     cancelChangesButtonLabel: String = stringResource(R.string.cancel),
     sheetScrollState: LazyListState = rememberLazyListState(),
     isMaximized: Boolean = false,
+    newExternalPaths: Set<String> = emptySet(),
     onDynamicHeightChange: (Boolean) -> Unit = {}
 ) {
     var showConfirmDialog by remember { mutableStateOf(false) }
@@ -91,30 +100,32 @@ fun SummarySheet(
         )
     }
 
-    SummarySheetContent(
-        pendingChanges = pendingChanges,
-        toDelete = toDelete,
-        toKeep = toKeep,
-        toConvert = toConvert,
-        groupedMoves = groupedMoves,
-        isApplyingChanges = isApplyingChanges,
-        folderIdNameMap = folderIdNameMap,
-        viewMode = viewMode,
-        onToggleViewMode = onToggleViewMode,
-        onDismiss = onDismiss,
-        onConfirm = {
-            if (pendingChanges.isNotEmpty()) {
-                showConfirmDialog = true
-            }
-        },
-        onResetChanges = onResetChanges,
-        onRevertChange = onRevertChange,
-        applyChangesButtonLabel = applyChangesButtonLabel,
-        cancelChangesButtonLabel = cancelChangesButtonLabel,
-        sheetScrollState = sheetScrollState,
-        isMaximized = isMaximized,
-        onDynamicHeightChange = onDynamicHeightChange
-    )
+    CompositionLocalProvider(LocalNewExternalPaths provides newExternalPaths) {
+        SummarySheetContent(
+            pendingChanges = pendingChanges,
+            toDelete = toDelete,
+            toKeep = toKeep,
+            toConvert = toConvert,
+            groupedMoves = groupedMoves,
+            isApplyingChanges = isApplyingChanges,
+            folderIdNameMap = folderIdNameMap,
+            viewMode = viewMode,
+            onToggleViewMode = onToggleViewMode,
+            onDismiss = onDismiss,
+            onConfirm = {
+                if (pendingChanges.isNotEmpty()) {
+                    showConfirmDialog = true
+                }
+            },
+            onResetChanges = onResetChanges,
+            onRevertChange = onRevertChange,
+            applyChangesButtonLabel = applyChangesButtonLabel,
+            cancelChangesButtonLabel = cancelChangesButtonLabel,
+            sheetScrollState = sheetScrollState,
+            isMaximized = isMaximized,
+            onDynamicHeightChange = onDynamicHeightChange
+        )
+    }
 }
 
 @Composable
@@ -123,11 +134,13 @@ private fun RevertableSheetItemCard(
     viewMode: SummaryViewMode,
     onRevert: () -> Unit
 ) {
+    val newExternalPaths = LocalNewExternalPaths.current
     Box {
         SheetItemCard(
             item = change.item,
             viewMode = viewMode,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            isNewExternal = change.item.id in newExternalPaths
         )
         IconButton(
             onClick = onRevert,
@@ -463,11 +476,16 @@ private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
 
 @Composable
 private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onRevert: () -> Unit) {
+    val isNewExternal = change.item.id in LocalNewExternalPaths.current
     Row(modifier = Modifier
         .fillMaxWidth()
         .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            SheetItemCard(item = change.item, viewMode = SummaryViewMode.LIST)
+            SheetItemCard(
+                item = change.item,
+                viewMode = SummaryViewMode.LIST,
+                isNewExternal = isNewExternal
+            )
             IconButton(
                 onClick = onRevert,
                 modifier = Modifier
