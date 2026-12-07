@@ -583,6 +583,24 @@
     <string name="external_new_media_badge_desc">This photo was added outside the app</string>
     <string name="external_new_media_accepted_toast">%1$d photos added to the end of the queue</string>
 
+    <!-- Phase 4: queue search, date jump and progress slider -->
+    <string name="queue_progress_counter">%1$d / %2$d</string>
+    <string name="queue_jump_open">Search and jump</string>
+    <string name="queue_jump_title">Jump to a photo</string>
+    <string name="queue_jump_summary">At %1$d of %2$d · %3$d matching</string>
+    <string name="queue_search_label">File name, album or date</string>
+    <string name="queue_jump_preview_position">#%1$d / %2$d</string>
+    <string name="queue_jump_preview_meta">%1$s · %2$s</string>
+    <string name="queue_jump_go">Jump here</string>
+    <string name="queue_jump_page_label">Photo number</string>
+    <string name="queue_jump_page_action">Go</string>
+    <string name="queue_filter_new_only">Only new (%1$d)</string>
+    <string name="queue_filter_date_chip">%1$s (%2$d)</string>
+    <string name="queue_results_current">Current</string>
+    <string name="queue_results_empty">No photo in this queue matches.</string>
+    <string name="queue_result_index">#%1$d / %2$d</string>
+    <string name="queue_result_meta">%1$s · %2$s</string>
+
     <!-- Licenses -->
     <string name="open_source_licenses">Open-source licenses</string>
     <string name="license_content_not_found">License content not found. Please check the library\'s website for more information.</string>

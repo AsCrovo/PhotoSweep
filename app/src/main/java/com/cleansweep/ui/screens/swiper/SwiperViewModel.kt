@@ -56,6 +56,7 @@ import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
+import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
 import com.cleansweep.ui.components.FolderSearchManager
@@ -164,6 +165,16 @@ data class SwiperUiState(
     /** Photos currently carrying the "NEW" badge. */
     val newExternalPaths: Set<String> = emptySet(),
 
+    // ----- Phase 4: queue jump and search sheet -----
+    /** Open/closed state of the [QueueJumpSheet]. */
+    val showQueueJumpSheet: Boolean = false,
+    /** Live text of the sheet's search field. */
+    val queueJumpQuery: String = "",
+    /** `yyyy-MM-dd` the sheet is filtered to, or null for the whole queue. */
+    val queueJumpSelectedDate: String? = null,
+    /** Whether the sheet hides everything that is not an externally added photo. */
+    val queueJumpOnlyExternalNew: Boolean = false,
+
     // Pre-processed lists for Summary Sheet performance
     val toDelete: List<PendingChange> = emptyList(),
     val toKeep: List<PendingChange> = emptyList(),
@@ -178,6 +189,10 @@ data class SwiperUiState(
     /** Number of externally added photos the banner is offering (0 hides the banner). */
     val externalNewMediaCount: Int
         get() = pendingExternalNewMedia.size
+
+    /** 1-based position of the card in front of the user, for the top progress bar. */
+    val currentPositionOneBased: Int
+        get() = if (allMediaItems.isEmpty()) 0 else currentIndex + 1
 }
 
 // Helper for pre-processing summary lists to avoid code duplication
@@ -1250,6 +1265,121 @@ class SwiperViewModel @Inject constructor(
         if (taskId > 0L) {
             viewModelScope.launch { taskRepository.changeSortOrder(taskId, order) }
         }
+    }
+
+    /**
+     * Moves the swiper straight to [targetIndex] without touching anything else.
+     *
+     * Used by the phase 4 jump sheet: the user searches the queue or drags the progress slider and
+     * lands on a photo that may be far behind or ahead. Only the pointer moves - the pending batch,
+     * the skip basket and the processed counters are left exactly as they were, so a jump can never
+     * cost the user a decision. The new position is written to the task right away, which is what
+     * makes "close the app, open the task again" land on the jumped-to photo.
+     */
+    fun jumpToIndex(targetIndex: Int) {
+        val state = _uiState.value
+        val queue = state.allMediaItems
+        if (queue.isEmpty()) return
+        val bounded = targetIndex.coerceIn(0, queue.lastIndex)
+        val target = queue[bounded]
+        if (state.currentItem?.id == target.id && !state.isSortingComplete) return
+
+        _uiState.update {
+            it.copy(
+                currentIndex = bounded,
+                currentItem = target,
+                isSortingComplete = false,
+                error = null,
+                videoPlaybackPosition = 0L,
+                videoPlaybackSpeed = _defaultVideoSpeed,
+                isVideoMuted = true,
+                isCurrentItemPendingConversion = false
+            )
+        }
+        // The card is about to show a photo far from the pre-warmed window, so pull both
+        // neighbours in before the composable asks for them.
+        prewarmNextImages()
+        preloadJumpTarget(target)
+
+        val taskId = currentTaskId
+        if (taskId > 0L) {
+            restoredAnchorPath = target.id
+            viewModelScope.launch { taskRepository.updateAnchor(taskId, target.id) }
+        }
+    }
+
+    /** Jumps to the photo stored at [mediaPath]; unknown paths are ignored. */
+    fun jumpToMediaPath(mediaPath: String) {
+        val index = QueueSearchHelper.indexOfPath(_uiState.value.allMediaItems, mediaPath)
+        if (index != -1) jumpToIndex(index)
+    }
+
+    /** Jumps to the first photo of [dateLabel] (`yyyy-MM-dd`), if that day is still in the queue. */
+    fun jumpToDate(dateLabel: String) {
+        val bucket = QueueSearchHelper.extractDateBuckets(_uiState.value.allMediaItems)
+            .firstOrNull { it.dateLabel == dateLabel }
+        if (bucket != null) jumpToIndex(bucket.firstIndex)
+    }
+
+    /** Pulls the photo the user is about to land on into Coil so the card does not flash. */
+    private fun preloadJumpTarget(item: MediaItem) {
+        if (item.isVideo) return
+        viewModelScope.launch {
+            imageLoader.enqueue(ImageRequest.Builder(context).data(item.uri).build())
+        }
+    }
+
+    /** Opens the phase 4 jump/search sheet. */
+    fun showQueueJump() {
+        _uiState.update { it.copy(showQueueJumpSheet = true) }
+    }
+
+    /** Closes the jump/search sheet and forgets its transient filters and text. */
+    fun dismissQueueJump() {
+        _uiState.update {
+            it.copy(
+                showQueueJumpSheet = false,
+                queueJumpQuery = "",
+                queueJumpSelectedDate = null,
+                queueJumpOnlyExternalNew = false
+            )
+        }
+    }
+
+    fun updateQueueJumpQuery(query: String) {
+        _uiState.update { it.copy(queueJumpQuery = query) }
+    }
+
+    /**
+     * Applies a date chip: the result list narrows to that day *and* the card moves to the first
+     * photo of that day, so one tap is both a filter and a jump. Tapping the active day clears the
+     * filter again.
+     */
+    fun toggleQueueJumpDate(dateLabel: String?) {
+        val state = _uiState.value
+        val isActive = state.queueJumpSelectedDate == dateLabel
+        _uiState.update {
+            it.copy(queueJumpSelectedDate = if (isActive) null else dateLabel)
+        }
+        if (!isActive && dateLabel != null) jumpToDate(dateLabel)
+    }
+
+    /** Turns the "only externally added photos" chip on or off. */
+    fun toggleQueueJumpOnlyExternalNew() {
+        _uiState.update { it.copy(queueJumpOnlyExternalNew = !it.queueJumpOnlyExternalNew) }
+    }
+
+    /** Jumps by the 1-based number typed into the sheet and closes it. */
+    fun jumpToPositionOneBased(positionOneBased: Int) {
+        val total = _uiState.value.allMediaItems.size
+        jumpToIndex(QueueSearchHelper.clampTargetIndex(positionOneBased, total))
+        dismissQueueJump()
+    }
+
+    /** Jumps to a search/history result row and closes the sheet in one gesture. */
+    fun jumpToIndexAndDismiss(targetIndex: Int) {
+        jumpToIndex(targetIndex)
+        dismissQueueJump()
     }
 
     fun handleSwipeLeft() {

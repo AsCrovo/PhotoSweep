@@ -550,6 +550,24 @@
     <string name="external_new_media_badge_desc">这张照片来自外部新增</string>
     <string name="external_new_media_accepted_toast">已将 %1$d 张照片纳入队列末尾</string>
 
+    <!-- 阶段 4：队列内搜索、日期跳转与进度滑块 -->
+    <string name="queue_progress_counter">第 %1$d / %2$d 张</string>
+    <string name="queue_jump_open">搜索与跳转</string>
+    <string name="queue_jump_title">跳转到照片</string>
+    <string name="queue_jump_summary">当前第 %1$d 张，共 %2$d 张 · 命中 %3$d 张</string>
+    <string name="queue_search_label">文件名、相册或日期</string>
+    <string name="queue_jump_preview_position">#%1$d / %2$d</string>
+    <string name="queue_jump_preview_meta">%1$s · %2$s</string>
+    <string name="queue_jump_go">跳至此张</string>
+    <string name="queue_jump_page_label">照片序号</string>
+    <string name="queue_jump_page_action">跳转</string>
+    <string name="queue_filter_new_only">仅看新增 (%1$d)</string>
+    <string name="queue_filter_date_chip">%1$s (%2$d)</string>
+    <string name="queue_results_current">当前</string>
+    <string name="queue_results_empty">队列中没有匹配的照片。</string>
+    <string name="queue_result_index">#%1$d / %2$d</string>
+    <string name="queue_result_meta">%1$s · %2$s</string>
+
     <!-- 开源许可 -->
     <string name="open_source_licenses">开源许可</string>
     <string name="license_content_not_found">未找到许可正文，请前往该开源项目的网站查看详细说明。</string>

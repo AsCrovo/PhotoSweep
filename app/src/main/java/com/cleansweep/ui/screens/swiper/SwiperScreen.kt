@@ -33,6 +33,7 @@ import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -107,6 +108,7 @@ import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
@@ -269,6 +271,7 @@ fun SwiperScreen(
 
     Scaffold(
         topBar = {
+            Column {
             TopAppBar(
                 title = {
                     Column(modifier = Modifier.padding(end = 4.dp)) {
@@ -306,6 +309,23 @@ fun SwiperScreen(
                     }
                 },
                 actions = {
+                    if (uiState.currentItem != null && uiState.allMediaItems.isNotEmpty()) {
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                positioning = TooltipAnchorPosition.Above,
+                                spacingBetweenTooltipAndAnchor = 4.dp
+                            ),
+                            tooltip = { PlainTooltip { Text(stringResource(R.string.queue_jump_title)) } },
+                            state = rememberTooltipState()
+                        ) {
+                            IconButton(onClick = { viewModel.showQueueJump() }) {
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.queue_jump_open)
+                                )
+                            }
+                        }
+                    }
                     Box {
                         TooltipBox(
                             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
@@ -362,6 +382,11 @@ fun SwiperScreen(
                     }
                 }
             )
+                QueueTopProgressBar(
+                    uiState = uiState,
+                    onClick = { viewModel.showQueueJump() }
+                )
+            }
         }
     ) { paddingValues ->
         Box(
@@ -687,10 +712,92 @@ fun SwiperScreen(
                 )
             }
         }
+        // ----- Phase 4: jump and search sheet -----
+        if (uiState.showQueueJumpSheet) {
+            val jumpSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val isAmoledSheet = uiState.currentTheme == AppTheme.AMOLED
+            ModalBottomSheet(
+                onDismissRequest = viewModel::dismissQueueJump,
+                sheetState = jumpSheetState,
+                containerColor = if (isAmoledSheet) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    BottomSheetDefaults.ContainerColor
+                },
+                tonalElevation = if (isAmoledSheet) 0.dp else BottomSheetDefaults.Elevation,
+                modifier = Modifier.fillMaxWidth(),
+                contentWindowInsets = { WindowInsets(0) }
+            ) {
+                QueueJumpSheet(
+                    uiState = uiState,
+                    onDismiss = viewModel::dismissQueueJump,
+                    onQueryChange = viewModel::updateQueueJumpQuery,
+                    onToggleDate = viewModel::toggleQueueJumpDate,
+                    onToggleOnlyExternalNew = viewModel::toggleQueueJumpOnlyExternalNew,
+                    onJumpToIndex = viewModel::jumpToIndexAndDismiss
+                )
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+    }
+}
+
+/**
+ * The always-visible "第 X / N 张" strip under the top bar.
+ *
+ * Doubles as the entry point to [QueueJumpSheet]: tapping anywhere on the strip opens it, and the
+ * bar itself answers "how far am I" without the user having to count the photos left.
+ */
+@Composable
+private fun QueueTopProgressBar(
+    uiState: SwiperUiState,
+    onClick: () -> Unit
+) {
+    val total = uiState.allMediaItems.size
+    if (total <= 0 || uiState.currentItem == null) return
+    val position = uiState.currentPositionOneBased
+    val counterLabel = stringResource(R.string.queue_progress_counter, position, total)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = counterLabel
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = counterLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            LinearProgressIndicator(
+                progress = { QueueSearchHelper.progressFraction(position, total) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                Icons.Default.Search,
+                contentDescription = stringResource(R.string.queue_jump_open),
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
