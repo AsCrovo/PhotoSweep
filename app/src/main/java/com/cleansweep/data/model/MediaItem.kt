@@ -19,6 +19,7 @@ package com.cleansweep.data.model
 
 import android.net.Uri
 import android.os.Parcelable
+import com.cleansweep.domain.model.SortableMedia
 import kotlinx.parcelize.Parcelize
 import java.io.File
 
@@ -26,17 +27,27 @@ import java.io.File
 data class MediaItem(
     val id: String,
     val uri: Uri,
-    val displayName: String,
+    override val displayName: String,
     val mimeType: String,
     val dateAdded: Long,
-    val dateModified: Long,
-    val size: Long,
+    override val dateModified: Long,
+    override val size: Long,
     val bucketId: String,
     val bucketName: String,
     val isVideo: Boolean,
     val width: Int,
-    val height: Int
-) : Parcelable {
+    val height: Int,
+    /**
+     * Capture time in milliseconds. Falls back to [dateModified] when MediaStore has no
+     * DATE_TAKEN value for the row (videos and freshly pushed files often do not).
+     */
+    override val dateTaken: Long = dateModified
+) : Parcelable, SortableMedia {
+
+    /** The absolute path doubles as the stable identity of a media item. */
+    override val sortId: String
+        get() = id
+
     val isImage: Boolean
         get() = !isVideo
 

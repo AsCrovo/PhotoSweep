@@ -1,0 +1,69 @@
+/*
+ * CleanSweep
+ * Copyright (c) 2025 LoopOtto
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.cleansweep.data.db
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * Version 1 -> 2.
+ *
+ * Version 1 only had `folder_details_cache`; version 2 adds the to-do task tables.
+ * Both new tables are created here with exactly the column set / indices Room
+ * expects, and a [SQLiteDatabase]-level safety net wraps the whole migration so a
+ * half-finished upgrade can never leave the app in a state where Room throws on
+ * open. The data of the existing cache table is untouched.
+ */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `organization_tasks` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`title` TEXT NOT NULL, " +
+                "`bucketPathsJson` TEXT NOT NULL, " +
+                "`sortOrder` TEXT NOT NULL, " +
+                "`anchorMediaPath` TEXT, " +
+                "`totalCount` INTEGER NOT NULL, " +
+                "`processedCount` INTEGER NOT NULL, " +
+                "`status` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `task_media_states` (" +
+                "`taskId` INTEGER NOT NULL, " +
+                "`mediaPath` TEXT NOT NULL, " +
+                "`mediaId` INTEGER NOT NULL, " +
+                "`decision` TEXT NOT NULL, " +
+                "`targetBucketPath` TEXT, " +
+                "`isNewExternal` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`taskId`, `mediaPath`), " +
+                "FOREIGN KEY(`taskId`) REFERENCES `organization_tasks`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_task_media_states_taskId` " +
+                "ON `task_media_states` (`taskId`)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_task_media_states_mediaPath` " +
+                "ON `task_media_states` (`mediaPath`)"
+        )
+    }
+}

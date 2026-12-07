@@ -1,0 +1,158 @@
+/*
+ * CleanSweep
+ * Copyright (c) 2025 LoopOtto
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.cleansweep.data.repository
+
+import com.cleansweep.data.db.dao.OrganizationTaskDao
+import com.cleansweep.data.db.entity.MediaDecision
+import com.cleansweep.data.db.entity.OrganizationTaskEntity
+import com.cleansweep.data.db.entity.TaskMediaStateEntity
+import com.cleansweep.data.db.entity.TaskStatus
+import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.repository.TaskRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class TaskRepositoryImpl @Inject constructor(
+    private val dao: OrganizationTaskDao
+) : TaskRepository {
+
+    override fun observeAllTasks(): Flow<List<OrganizationTaskEntity>> = dao.observeAllTasks()
+
+    override fun observeTask(taskId: Long): Flow<OrganizationTaskEntity?> = dao.observeTaskById(taskId)
+
+    override suspend fun getTask(taskId: Long): OrganizationTaskEntity? = dao.getTaskById(taskId)
+
+    override suspend fun createTask(
+        title: String,
+        bucketPaths: List<String>,
+        sortOrder: MediaSortOrder,
+        initialTotalCount: Int
+    ): Long {
+        val now = System.currentTimeMillis()
+        return dao.insertTask(
+            OrganizationTaskEntity(
+                title = title.trim().ifBlank { DEFAULT_TASK_TITLE },
+                bucketPathsJson = TaskBucketPathsCodec.encode(bucketPaths),
+                sortOrder = sortOrder.name,
+                anchorMediaPath = null,
+                totalCount = initialTotalCount.coerceAtLeast(0),
+                processedCount = 0,
+                status = TaskStatus.ACTIVE,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    override suspend fun renameTask(taskId: Long, newTitle: String) {
+        dao.renameTask(taskId, newTitle.trim().ifBlank { DEFAULT_TASK_TITLE })
+    }
+
+    override suspend fun changeSortOrder(taskId: Long, sortOrder: MediaSortOrder) {
+        dao.updateSortOrder(taskId, sortOrder.name)
+    }
+
+    override suspend fun setStatus(taskId: Long, status: String) {
+        dao.updateStatus(taskId, status)
+    }
+
+    override suspend fun archiveTask(taskId: Long) = setStatus(taskId, TaskStatus.ARCHIVED)
+
+    override suspend fun restoreTask(taskId: Long) = setStatus(taskId, TaskStatus.ACTIVE)
+
+    override suspend fun deleteTask(taskId: Long) {
+        // Cascade removes the task's media states too. Media on disk is never touched here.
+        dao.deleteTaskById(taskId)
+    }
+
+    override suspend fun resetTask(taskId: Long, totalCount: Int) {
+        dao.resetTask(taskId = taskId, totalCount = totalCount)
+    }
+
+    override suspend fun updateAnchor(taskId: Long, anchorMediaPath: String?) {
+        dao.updateAnchor(taskId, anchorMediaPath)
+    }
+
+    override suspend fun updateProgress(
+        taskId: Long,
+        anchorMediaPath: String?,
+        processedCount: Int,
+        totalCount: Int,
+        status: String
+    ) {
+        dao.updateProgress(
+            taskId = taskId,
+            anchorMediaPath = anchorMediaPath,
+            processedCount = processedCount.coerceAtLeast(0),
+            totalCount = totalCount.coerceAtLeast(0),
+            status = status
+        )
+    }
+
+    override suspend fun getStates(taskId: Long): List<TaskMediaStateEntity> = dao.getStatesForTask(taskId)
+
+    override fun observeStates(taskId: Long): Flow<List<TaskMediaStateEntity>> = dao.observeStatesForTask(taskId)
+
+    override suspend fun getDecisionMap(taskId: Long): Map<String, String> =
+        dao.getStatesForTask(taskId).associate { it.mediaPath to it.decision }
+
+    override suspend fun saveState(
+        taskId: Long,
+        mediaPath: String,
+        mediaId: Long,
+        decision: String,
+        targetBucketPath: String?,
+        isNewExternal: Boolean
+    ) {
+        dao.upsertState(
+            TaskMediaStateEntity(
+                taskId = taskId,
+                mediaPath = mediaPath,
+                mediaId = mediaId,
+                decision = decision,
+                targetBucketPath = targetBucketPath,
+                isNewExternal = isNewExternal,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    override suspend fun saveStates(states: List<TaskMediaStateEntity>) {
+        if (states.isEmpty()) return
+        dao.upsertStates(states)
+    }
+
+    override suspend fun clearState(taskId: Long, mediaPath: String) {
+        dao.deleteState(taskId, mediaPath)
+    }
+
+    /** Maps a swiper action onto the persisted decision vocabulary. */
+    companion object {
+        const val DEFAULT_TASK_TITLE = "PhotoSweep"
+
+        fun decisionFor(actionName: String): String = when (actionName) {
+            MediaDecision.KEEP -> MediaDecision.KEEP
+            MediaDecision.DELETE -> MediaDecision.DELETE
+            MediaDecision.MOVE -> MediaDecision.MOVE
+            MediaDecision.SKIP -> MediaDecision.SKIP
+            else -> MediaDecision.PENDING
+        }
+    }
+}

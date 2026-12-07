@@ -18,7 +18,9 @@
 package com.cleansweep.di
 
 import com.cleansweep.data.repository.DirectMediaRepositoryImpl
+import com.cleansweep.data.repository.TaskRepositoryImpl
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.domain.repository.TaskRepository
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -34,4 +36,10 @@ abstract class RepositoryModule {
     abstract fun bindMediaRepository(
         directMediaRepositoryImpl: DirectMediaRepositoryImpl
     ): MediaRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTaskRepository(
+        taskRepositoryImpl: TaskRepositoryImpl
+    ): TaskRepository
 }

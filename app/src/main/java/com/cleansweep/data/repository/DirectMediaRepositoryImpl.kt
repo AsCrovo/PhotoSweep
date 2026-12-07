@@ -39,6 +39,7 @@ import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.IndexingStatus
+import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.util.FileManager
 import com.cleansweep.util.FileOperationsHelper
@@ -164,6 +165,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val mimeType: String?,
         val dateAdded: Long,
         val dateModified: Long,
+        /** Raw MediaStore DATE_TAKEN in seconds; 0 when the provider does not have it. */
+        val dateTaken: Long,
         val size: Long,
         val bucketId: String?,
         val bucketName: String?,
@@ -248,12 +251,15 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     override suspend fun cleanupGhostFolders() { /* No-op */ }
 
-    override fun getMediaFromBuckets(bucketIds: List<String>): Flow<List<MediaItem>> = flow {
+    override fun getMediaFromBuckets(
+        bucketIds: List<String>,
+        sortOrder: MediaSortOrder
+    ): Flow<List<MediaItem>> = flow {
         if (bucketIds.isEmpty()) {
             emit(emptyList())
             return@flow
         }
-        Log.d(logTag, "Starting batched media fetch for buckets: $bucketIds")
+        Log.d(logTag, "Starting batched media fetch for buckets: $bucketIds (order=$sortOrder)")
 
         // Step 1: Pre-fetch all available MediaStore data for the target buckets into a map for fast lookups.
         val mediaStoreDataMap = getMediaStoreDataForBuckets(bucketIds)
@@ -278,10 +284,11 @@ class DirectMediaRepositoryImpl @Inject constructor(
         // Step 3: Combine and sort the list of File objects to establish the processing order.
         val sortedFileIndex = withContext(Dispatchers.Default) {
             val allFilePaths = fileSystemFiles.map { it.absolutePath } + mediaStoreDataMap.keys
+            val comparator = fileComparatorFor(sortOrder, mediaStoreDataMap)
             allFilePaths.distinct()
                 .mapNotNull { path -> try { File(path) } catch (e: Exception) { null } }
                 .filter { it.exists() }
-                .sortedByDescending { it.lastModified() }
+                .sortedWith(comparator)
         }
         Log.d(logTag, "Discovered and sorted ${sortedFileIndex.size} unique files.")
 
@@ -327,12 +334,44 @@ class DirectMediaRepositoryImpl @Inject constructor(
     }.flowOn(Dispatchers.Default)
 
 
+    /**
+     * Builds the ordering used for the whole swiper queue.
+     *
+     * Capture dates come from the MediaStore snapshot when the provider knows the file,
+     * otherwise they fall back to the file's last-modified stamp so an un-indexed file
+     * never lands at a random position.
+     */
+    private fun fileComparatorFor(
+        sortOrder: MediaSortOrder,
+        mediaStoreDataMap: Map<String, MediaStoreCache>
+    ): Comparator<File> {
+        fun dateTakenOf(file: File): Long {
+            val cached = mediaStoreDataMap[file.absolutePath]?.dateTaken ?: 0L
+            return if (cached > 0L) cached * 1000 else file.lastModified()
+        }
+
+        val primary: Comparator<File> = when (sortOrder) {
+            MediaSortOrder.DATE_TAKEN_DESC -> compareByDescending { dateTakenOf(it) }
+            MediaSortOrder.DATE_TAKEN_ASC -> compareBy { dateTakenOf(it) }
+            MediaSortOrder.DATE_MODIFIED_DESC -> compareByDescending { it.lastModified() }
+            MediaSortOrder.DATE_MODIFIED_ASC -> compareBy { it.lastModified() }
+            MediaSortOrder.NAME_ASC -> compareBy { it.name.lowercase(Locale.ROOT) }
+            MediaSortOrder.NAME_DESC -> compareByDescending { it.name.lowercase(Locale.ROOT) }
+            MediaSortOrder.SIZE_DESC -> compareByDescending { it.length() }
+            MediaSortOrder.SIZE_ASC -> compareBy { it.length() }
+        }
+
+        // The absolute path makes the order deterministic when the primary key ties.
+        return primary.thenBy { it.absolutePath }
+    }
+
     private suspend fun getMediaStoreDataForBuckets(bucketPaths: List<String>?): Map<String, MediaStoreCache> = withContext(Dispatchers.IO) {
         val cacheMap = mutableMapOf<String, MediaStoreCache>()
         val projection = arrayOf(
             MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA,
             MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.MIME_TYPE,
             MediaStore.Files.FileColumns.DATE_ADDED, MediaStore.Files.FileColumns.DATE_MODIFIED,
+            MediaStore.Files.FileColumns.DATE_TAKEN,
             MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.BUCKET_ID,
             MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE,
             MediaStore.Files.FileColumns.WIDTH, MediaStore.Files.FileColumns.HEIGHT,
@@ -386,6 +425,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.WIDTH)
                 val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.HEIGHT)
                 val orientationColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.ORIENTATION)
+                // DATE_TAKEN is not guaranteed to exist on every provider/API level, so resolve it leniently.
+                val dateTakenColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_TAKEN)
 
                 while (cursor.moveToNext()) {
                     val path = cursor.getString(dataColumn)
@@ -396,6 +437,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
                             mimeType = cursor.getString(mimeColumn),
                             dateAdded = cursor.getLong(dateAddedColumn),
                             dateModified = cursor.getLong(dateModifiedColumn),
+                            dateTaken = if (dateTakenColumn >= 0) cursor.getLong(dateTakenColumn) else 0L,
                             size = cursor.getLong(sizeColumn),
                             bucketId = cursor.getString(bucketIdColumn),
                             bucketName = cursor.getString(bucketNameColumn),
@@ -427,6 +469,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
             mimeType = cache.mimeType ?: "application/octet-stream",
             dateAdded = cache.dateAdded * 1000, // MediaStore dates are in seconds
             dateModified = cache.dateModified * 1000,
+            // Fall back to the modified date when the provider has no DATE_TAKEN (videos, some formats).
+            dateTaken = if (cache.dateTaken > 0L) cache.dateTaken * 1000 else cache.dateModified * 1000,
             size = cache.size,
             bucketId = cache.bucketId ?: file.parent ?: "",
             bucketName = cache.bucketName ?: file.parentFile?.name ?: "",
@@ -490,6 +534,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 mimeType = mimeType,
                 dateAdded = file.lastModified(),
                 dateModified = file.lastModified(),
+                dateTaken = file.lastModified(),
                 size = file.length(),
                 bucketId = file.parent ?: "",
                 bucketName = file.parentFile?.name ?: "",

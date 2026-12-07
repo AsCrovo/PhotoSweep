@@ -103,10 +103,12 @@ import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
+import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.RenameFolderDialog
+import com.cleansweep.ui.components.sortOrderLabelRes
 import com.cleansweep.ui.theme.AppTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -128,7 +130,7 @@ import kotlin.math.pow
 @Composable
 fun SwiperScreen(
     windowSizeClass: WindowSizeClass,
-    bucketIds: List<String>,
+    taskId: Long,
     onNavigateUp: () -> Unit,
     onNavigateUpAndReset: () -> Unit,
     onNavigateToSettings: () -> Unit = {},
@@ -230,8 +232,8 @@ fun SwiperScreen(
             exoPlayer.playWhenReady = true
         }
     }
-    LaunchedEffect(bucketIds) {
-        viewModel.initializeMedia(bucketIds)
+    LaunchedEffect(taskId) {
+        viewModel.initializeTask(taskId)
     }
     LaunchedEffect(uiState.toastMessage) {
         uiState.toastMessage?.let { message ->
@@ -262,7 +264,27 @@ fun SwiperScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("") }, // Not sure
+                title = {
+                    Column(modifier = Modifier.padding(end = 4.dp)) {
+                        Text(
+                            text = uiState.taskTitle.ifBlank { stringResource(R.string.app_name) },
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (uiState.taskId > 0L && uiState.totalCount > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.task_progress_numbers,
+                                    uiState.processedCount,
+                                    uiState.totalCount
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     TooltipBox(
                         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
@@ -278,6 +300,50 @@ fun SwiperScreen(
                     }
                 },
                 actions = {
+                    Box {
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                positioning = TooltipAnchorPosition.Above,
+                                spacingBetweenTooltipAndAnchor = 4.dp
+                            ),
+                            tooltip = { PlainTooltip { Text(stringResource(R.string.sort_order_title)) } },
+                            state = rememberTooltipState()
+                        ) {
+                            IconButton(onClick = { viewModel.toggleSortOrderMenu() }) {
+                                Icon(
+                                    Icons.Default.Sort,
+                                    contentDescription = stringResource(R.string.sort_order_title),
+                                    tint = if (uiState.showSortOrderMenu) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                )
+                            }
+                        }
+                        AppDropdownMenu(
+                            expanded = uiState.showSortOrderMenu,
+                            onDismissRequest = { viewModel.dismissSortOrderMenu() }
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sort_order_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                            MediaSortOrder.entries.forEach { order ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(sortOrderLabelRes(order))) },
+                                    leadingIcon = {
+                                        if (uiState.sortOrder == order) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    onClick = { viewModel.changeSortOrder(order) }
+                                )
+                            }
+                        }
+                    }
                     TooltipBox(
                         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
                             positioning = TooltipAnchorPosition.Above,
@@ -313,7 +379,7 @@ fun SwiperScreen(
         ) {
             when {
                 uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                uiState.error != null -> ErrorMessage(message = uiState.error!!, onRetry = { viewModel.initializeMedia(bucketIds) })
+                uiState.error != null -> ErrorMessage(message = uiState.error!!, onRetry = { viewModel.retryLoad() })
                 uiState.currentItem != null -> {
                     if (isExpandedScreen) {
                         Row(modifier = Modifier.fillMaxSize()) {
@@ -437,15 +503,29 @@ fun SwiperScreen(
                 }
                 uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
                     val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
-                    AlreadyOrganizedDialog(
-                        onSelectNewFolders = onNavigateUpAndReset,
-                        showResetHistoryButton = rememberProcessedMedia,
-                        onResetHistory = viewModel::resetProcessedMedia,
-                        onResetSingleFolderHistory = viewModel::showForgetMediaInFolderDialog,
-                        skippedCount = uiState.sessionSkippedMediaIds.size,
-                        onReviewSkipped = viewModel::reviewSkippedItems,
-                        onClose = { (appContext as? Activity)?.finish() }
-                    )
+                    if (uiState.taskId > 0L) {
+                        // A task run ends on its own screen: the user goes back to the to-do list and
+                        // the task is already stored as COMPLETED, so no "start over" buttons here.
+                        TaskCompletedPanel(
+                            taskTitle = uiState.taskTitle,
+                            processedCount = uiState.processedCount,
+                            totalCount = uiState.totalCount,
+                            skippedCount = uiState.sessionSkippedMediaIds.size,
+                            onReviewSkipped = viewModel::reviewSkippedItems,
+                            onBackToTaskList = onNavigateUp,
+                            onClose = { (appContext as? Activity)?.finish() }
+                        )
+                    } else {
+                        AlreadyOrganizedDialog(
+                            onSelectNewFolders = onNavigateUpAndReset,
+                            showResetHistoryButton = rememberProcessedMedia,
+                            onResetHistory = viewModel::resetProcessedMedia,
+                            onResetSingleFolderHistory = viewModel::showForgetMediaInFolderDialog,
+                            skippedCount = uiState.sessionSkippedMediaIds.size,
+                            onReviewSkipped = viewModel::reviewSkippedItems,
+                            onClose = { (appContext as? Activity)?.finish() }
+                        )
+                    }
                 }
                 else -> {
                     NoMoreItemsMessage(
@@ -1601,6 +1681,108 @@ private fun ErrorMessage(message: String, onRetry: () -> Unit) {
         Text(message)
         Spacer(modifier = Modifier.height(16.dp))
         Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+    }
+}
+/**
+ * End-of-task screen for a to-do list run: congratulates the user, offers to review skipped photos
+ * and sends them back to the task list, where the task now sits under "completed".
+ */
+@Composable
+private fun TaskCompletedPanel(
+    taskTitle: String,
+    processedCount: Int,
+    totalCount: Int,
+    skippedCount: Int,
+    onReviewSkipped: () -> Unit,
+    onBackToTaskList: () -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Check,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            stringResource(R.string.task_completed_title),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (taskTitle.isNotBlank()) taskTitle else stringResource(R.string.app_name),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.task_completed_message, processedCount, totalCount),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (skippedCount > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = pluralStringResource(R.plurals.skipped_session_items_plurals, skippedCount, skippedCount),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+        Spacer(modifier = Modifier.height(32.dp))
+        if (skippedCount > 0) {
+            Button(
+                onClick = onReviewSkipped,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Redo,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.review_skipped_items))
+            }
+        }
+        Button(
+            onClick = onBackToTaskList,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.back_to_task_list))
+        }
+        OutlinedButton(
+            onClick = onClose,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.close_app))
+        }
     }
 }
 

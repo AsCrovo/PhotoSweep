@@ -90,6 +90,7 @@ enum class UnselectScanScope {
 enum class AppLocale(val tag: String?) {
     SYSTEM(null),
     ENGLISH("en"),
+    CHINESE("zh-CN"),
     ITALIAN("it")
 }
 

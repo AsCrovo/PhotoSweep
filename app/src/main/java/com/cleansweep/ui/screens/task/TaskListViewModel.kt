@@ -1,0 +1,191 @@
+/*
+ * CleanSweep
+ * Copyright (c) 2025 LoopOtto
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.cleansweep.ui.screens.task
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cleansweep.data.db.entity.OrganizationTaskEntity
+import com.cleansweep.data.db.entity.TaskStatus
+import com.cleansweep.data.repository.TaskBucketPathsCodec
+import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.repository.TaskRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import javax.inject.Inject
+
+/** One row of the to-do list: the persisted task plus everything the card renders. */
+data class TaskCardUi(
+    val taskId: Long,
+    val title: String,
+    val albumNames: List<String>,
+    val albumCount: Int,
+    val sortOrder: MediaSortOrder,
+    val processedCount: Int,
+    val totalCount: Int,
+    val isArchived: Boolean,
+    val isCompleted: Boolean,
+    val updatedAt: Long
+) {
+    val progressFraction: Float
+        get() = if (totalCount <= 0) 0f else (processedCount.toFloat() / totalCount).coerceIn(0f, 1f)
+
+    /** A task is "done" for grouping purposes as soon as it is completed or archived. */
+    val isFinished: Boolean
+        get() = isArchived || isCompleted
+}
+
+enum class TaskListTab { ACTIVE, FINISHED }
+
+data class TaskListUiState(
+    val isLoading: Boolean = true,
+    val selectedTab: TaskListTab = TaskListTab.ACTIVE,
+    val activeTasks: List<TaskCardUi> = emptyList(),
+    val finishedTasks: List<TaskCardUi> = emptyList(),
+    val renameTarget: TaskCardUi? = null,
+    val deleteTarget: TaskCardUi? = null,
+    val resetTarget: TaskCardUi? = null,
+    val sortTarget: TaskCardUi? = null,
+    val toastMessage: String? = null
+) {
+    val visibleTasks: List<TaskCardUi>
+        get() = when (selectedTab) {
+            TaskListTab.ACTIVE -> activeTasks
+            TaskListTab.FINISHED -> finishedTasks
+        }
+}
+
+/**
+ * Backs the to-do list entry page: observes the task table and exposes the handful of
+ * record-only actions (rename, re-sort, reset, archive/restore, delete).
+ *
+ * Every destructive action here only touches PhotoSweep's own organizing records; the photos
+ * themselves are never deleted from this screen.
+ */
+@HiltViewModel
+class TaskListViewModel @Inject constructor(
+    private val taskRepository: TaskRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TaskListUiState())
+    val uiState: StateFlow<TaskListUiState> = _uiState.asStateFlow()
+
+    init {
+        observeTasks()
+    }
+
+    private fun observeTasks() {
+        viewModelScope.launch {
+            taskRepository.observeAllTasks().collect { tasks ->
+                val cards = tasks.map { it.toCard() }
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        activeTasks = cards
+                            .filter { !it.isFinished }
+                            .sortedByDescending { it.updatedAt },
+                        finishedTasks = cards
+                            .filter { it.isFinished }
+                            .sortedByDescending { it.updatedAt }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun OrganizationTaskEntity.toCard(): TaskCardUi {
+        val paths = TaskBucketPathsCodec.decode(bucketPathsJson)
+        return TaskCardUi(
+            taskId = id,
+            title = title,
+            albumNames = paths.map { path -> File(path).name.ifBlank { path } },
+            albumCount = paths.size,
+            sortOrder = sortOrderValue,
+            processedCount = processedCount.coerceAtLeast(0),
+            totalCount = totalCount.coerceAtLeast(0),
+            isArchived = status == TaskStatus.ARCHIVED,
+            isCompleted = status == TaskStatus.COMPLETED,
+            updatedAt = updatedAt
+        )
+    }
+
+    fun selectTab(tab: TaskListTab) {
+        _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun showRenameDialog(card: TaskCardUi) = _uiState.update { it.copy(renameTarget = card) }
+
+    fun dismissRenameDialog() = _uiState.update { it.copy(renameTarget = null) }
+
+    fun showDeleteDialog(card: TaskCardUi) = _uiState.update { it.copy(deleteTarget = card) }
+
+    fun dismissDeleteDialog() = _uiState.update { it.copy(deleteTarget = null) }
+
+    fun showResetDialog(card: TaskCardUi) = _uiState.update { it.copy(resetTarget = card) }
+
+    fun dismissResetDialog() = _uiState.update { it.copy(resetTarget = null) }
+
+    fun showSortDialog(card: TaskCardUi) = _uiState.update { it.copy(sortTarget = card) }
+
+    fun dismissSortDialog() = _uiState.update { it.copy(sortTarget = null) }
+
+    fun renameTask(taskId: Long, newTitle: String) {
+        val cleaned = newTitle.trim()
+        if (cleaned.isEmpty()) {
+            dismissRenameDialog()
+            return
+        }
+        viewModelScope.launch {
+            taskRepository.renameTask(taskId, cleaned)
+            dismissRenameDialog()
+        }
+    }
+
+    fun changeSortOrder(taskId: Long, order: MediaSortOrder) {
+        viewModelScope.launch {
+            taskRepository.changeSortOrder(taskId, order)
+            dismissSortDialog()
+        }
+    }
+
+    fun resetTask(taskId: Long, totalCount: Int) {
+        viewModelScope.launch {
+            taskRepository.resetTask(taskId, totalCount)
+            dismissResetDialog()
+        }
+    }
+
+    fun deleteTask(taskId: Long) {
+        viewModelScope.launch {
+            taskRepository.deleteTask(taskId)
+            dismissDeleteDialog()
+        }
+    }
+
+    fun toggleArchive(card: TaskCardUi) {
+        viewModelScope.launch {
+            if (card.isArchived) taskRepository.restoreTask(card.taskId) else taskRepository.archiveTask(card.taskId)
+        }
+    }
+
+    fun toastMessageShown() = _uiState.update { it.copy(toastMessage = null) }
+}

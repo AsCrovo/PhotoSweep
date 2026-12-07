@@ -22,27 +22,35 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.cleansweep.data.db.converter.Converters
 import com.cleansweep.data.db.dao.FolderDetailsDao
+import com.cleansweep.data.db.dao.OrganizationTaskDao
 import com.cleansweep.data.db.entity.FolderDetailsCache
+import com.cleansweep.data.db.entity.OrganizationTaskEntity
+import com.cleansweep.data.db.entity.TaskMediaStateEntity
 
 /**
  * PhotoSweep database.
  *
- * Only the folder details cache survives here: it is part of the indexing /
- * thumbnail pre-warm infrastructure that keeps folder lists instant. Every table
- * that existed purely to serve the removed duplicate / similar media scanner has
- * been dropped, so this is a clean schema for the new `com.photosweep` package.
+ * Version 2 adds the to-do task tables ([OrganizationTaskEntity] /
+ * [TaskMediaStateEntity]) on top of the folder details cache that keeps folder
+ * lists instant. Every table that existed purely to serve the removed duplicate /
+ * similar media scanner has been dropped, so this stays a clean schema for the
+ * `com.photosweep` package.
  */
 @Database(
     entities = [
-        FolderDetailsCache::class
+        FolderDetailsCache::class,
+        OrganizationTaskEntity::class,
+        TaskMediaStateEntity::class
     ],
-    version = 1,
+    version = 2,
     autoMigrations = [],
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class CleanSweepDatabase : RoomDatabase() {
     abstract fun folderDetailsDao(): FolderDetailsDao
+
+    abstract fun organizationTaskDao(): OrganizationTaskDao
 
     companion object {
         const val DATABASE_NAME = "photosweep_db"

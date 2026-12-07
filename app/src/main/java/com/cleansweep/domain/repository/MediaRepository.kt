@@ -20,11 +20,21 @@ package com.cleansweep.domain.repository
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.IndexingStatus
+import com.cleansweep.domain.model.MediaSortOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 interface MediaRepository {
-    fun getMediaFromBuckets(bucketIds: List<String>): Flow<List<MediaItem>>
+    /**
+     * Streams the media of [bucketIds] in batches, already ordered by [sortOrder].
+     *
+     * The default keeps the historical behaviour (newest modified first) so callers that
+     * do not care about ordering are unaffected.
+     */
+    fun getMediaFromBuckets(
+        bucketIds: List<String>,
+        sortOrder: MediaSortOrder = MediaSortOrder.DATE_MODIFIED_DESC
+    ): Flow<List<MediaItem>>
     suspend fun createNewFolder(folderName: String, parentDirectory: String?): Result<String>
     suspend fun moveMediaToFolder(mediaId: String, targetFolderId: String): MediaItem?
     suspend fun deleteMedia(items: List<MediaItem>): Boolean

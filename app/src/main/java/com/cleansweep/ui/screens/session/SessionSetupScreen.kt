@@ -65,12 +65,14 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.domain.model.FolderDetails
+import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FastScrollbar
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.RenameFolderDialog
+import com.cleansweep.ui.screens.task.CreateTaskDialog
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.LocalAppTheme
 import kotlinx.coroutines.launch
@@ -85,6 +87,7 @@ fun SessionSetupScreen(
     windowSizeClass: WindowSizeClass,
     onStartSession: (List<String>) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onCreateTask: ((title: String, sortOrder: MediaSortOrder) -> Unit)? = null,
     viewModel: SessionSetupViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -98,6 +101,43 @@ fun SessionSetupScreen(
     val isExpandedScreen = windowSizeClass.widthSizeClass > WindowWidthSizeClass.Compact
     val pullToRefreshState = rememberPullToRefreshState()
     val logTag ="SessionSetupScreen"
+
+    // Phase 2: picking albums now leads to a light confirmation (task name + sort order) before
+    // the task record is written. Without a task hook the old "start session" path is kept.
+    var showCreateTaskDialog by remember { mutableStateOf(false) }
+    val defaultTaskTitle = remember(uiState.selectedBuckets) {
+        when (uiState.selectedBuckets.size) {
+            0 -> ""
+            1 -> uiState.allFolderDetails.firstOrNull { it.path == uiState.selectedBuckets.first() }?.name
+                ?: java.io.File(uiState.selectedBuckets.first()).name
+            else -> uiState.selectedBuckets.joinToString(" + ") { path ->
+                uiState.allFolderDetails.firstOrNull { it.path == path }?.name ?: java.io.File(path).name
+            }
+        }
+    }
+
+    fun startSelectedSession() {
+        if (uiState.selectedBuckets.isEmpty()) return
+        Log.d(logTag, "Starting session with ${uiState.selectedBuckets.size} folders: ${uiState.selectedBuckets}")
+        viewModel.saveSelectedBucketsPreference()
+        if (onCreateTask != null) {
+            showCreateTaskDialog = true
+        } else {
+            onStartSession(uiState.selectedBuckets)
+        }
+    }
+
+    if (showCreateTaskDialog && onCreateTask != null) {
+        CreateTaskDialog(
+            albumPaths = uiState.selectedBuckets,
+            defaultTitle = defaultTaskTitle,
+            onDismiss = { showCreateTaskDialog = false },
+            onConfirm = { title, sortOrder ->
+                showCreateTaskDialog = false
+                onCreateTask(title, sortOrder)
+            }
+        )
+    }
 
     BackHandler(enabled = uiState.isContextualSelectionMode) {
         viewModel.exitContextualSelectionMode()
@@ -287,16 +327,7 @@ fun SessionSetupScreen(
                             Text(if (isSelectAllMode) stringResource(R.string.select_all) else stringResource(R.string.unselect_all))
                         }
                         ExtendedFloatingActionButton(
-                            onClick = {
-                                if (uiState.selectedBuckets.isNotEmpty()) {
-                                    Log.d(
-                                        logTag,
-                                        "Starting session with ${uiState.selectedBuckets.size} folders: ${uiState.selectedBuckets}"
-                                    )
-                                    viewModel.saveSelectedBucketsPreference()
-                                    onStartSession(uiState.selectedBuckets)
-                                }
-                            },
+                            onClick = { startSelectedSession() },
                             containerColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.CenterEnd)
@@ -755,7 +786,7 @@ private fun EnhancedFolderItem(
             Box {
                 Icon(
                     imageVector = Icons.Default.Folder,
-                    contentDescription = "Folder",
+                    contentDescription = stringResource(R.string.folder_icon_description),
                     modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -883,3 +914,4 @@ private fun formatFileSize(size: Long): String {
     val formatter = DecimalFormat("#,##0.#")
     return formatter.format(size / 1024.0.pow(digitGroups.toDouble())) + " " + units[digitGroups]
 }
+

@@ -2,44 +2,8 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "17a65d034af509a302cde111848c663e",
+    "identityHash": "f01f4d2926847df97a1935d396da9c87",
     "entities": [
-      {
-        "tableName": "file_signature_cache",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`filePath` TEXT NOT NULL, `lastModified` INTEGER NOT NULL, `size` INTEGER NOT NULL, `hash` TEXT NOT NULL, PRIMARY KEY(`filePath`))",
-        "fields": [
-          {
-            "fieldPath": "filePath",
-            "columnName": "filePath",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastModified",
-            "columnName": "lastModified",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "size",
-            "columnName": "size",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "hash",
-            "columnName": "hash",
-            "affinity": "TEXT",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "filePath"
-          ]
-        }
-      },
       {
         "tableName": "folder_details_cache",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`path` TEXT NOT NULL, `name` TEXT NOT NULL, `itemCount` INTEGER NOT NULL, `totalSize` INTEGER NOT NULL, `isSystemFolder` INTEGER NOT NULL, PRIMARY KEY(`path`))",
@@ -83,151 +47,8 @@
         }
       },
       {
-        "tableName": "phash_cache",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`file_path` TEXT NOT NULL, `last_modified` INTEGER NOT NULL, `size` INTEGER NOT NULL, `p_hash` TEXT NOT NULL, `histogram` TEXT, PRIMARY KEY(`file_path`))",
-        "fields": [
-          {
-            "fieldPath": "filePath",
-            "columnName": "file_path",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastModified",
-            "columnName": "last_modified",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "size",
-            "columnName": "size",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "pHash",
-            "columnName": "p_hash",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "histogram",
-            "columnName": "histogram",
-            "affinity": "TEXT"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "file_path"
-          ]
-        }
-      },
-      {
-        "tableName": "similar_group_cache",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_id` TEXT NOT NULL, `file_path` TEXT NOT NULL, PRIMARY KEY(`group_id`, `file_path`), FOREIGN KEY(`file_path`) REFERENCES `phash_cache`(`file_path`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "groupId",
-            "columnName": "group_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "filePath",
-            "columnName": "file_path",
-            "affinity": "TEXT",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "group_id",
-            "file_path"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_similar_group_cache_file_path",
-            "unique": false,
-            "columnNames": [
-              "file_path"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_similar_group_cache_file_path` ON `${TABLE_NAME}` (`file_path`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "phash_cache",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "file_path"
-            ],
-            "referencedColumns": [
-              "file_path"
-            ]
-          }
-        ]
-      },
-      {
-        "tableName": "scan_result_groups",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uniqueId` TEXT NOT NULL, `groupType` TEXT NOT NULL, `unscannable_file_paths` TEXT NOT NULL, `pHash` TEXT, `signature` TEXT, `timestamp` INTEGER NOT NULL, `scopeType` TEXT NOT NULL DEFAULT 'FULL', PRIMARY KEY(`uniqueId`))",
-        "fields": [
-          {
-            "fieldPath": "uniqueId",
-            "columnName": "uniqueId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "groupType",
-            "columnName": "groupType",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "unscannableFilePaths",
-            "columnName": "unscannable_file_paths",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "pHash",
-            "columnName": "pHash",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "signature",
-            "columnName": "signature",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "timestamp",
-            "columnName": "timestamp",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "scopeType",
-            "columnName": "scopeType",
-            "affinity": "TEXT",
-            "notNull": true,
-            "defaultValue": "'FULL'"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "uniqueId"
-          ]
-        }
-      },
-      {
-        "tableName": "media_item_refs",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `groupId` TEXT NOT NULL, `mediaItemId` TEXT NOT NULL, `uri` TEXT NOT NULL, `displayName` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `dateAdded` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, `size` INTEGER NOT NULL, `bucketId` TEXT NOT NULL, `bucketName` TEXT NOT NULL, `isVideo` INTEGER NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, FOREIGN KEY(`groupId`) REFERENCES `scan_result_groups`(`uniqueId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "tableName": "organization_tasks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `bucketPathsJson` TEXT NOT NULL, `sortOrder` TEXT NOT NULL, `anchorMediaPath` TEXT, `totalCount` INTEGER NOT NULL, `processedCount` INTEGER NOT NULL, `status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -236,80 +57,55 @@
             "notNull": true
           },
           {
-            "fieldPath": "groupId",
-            "columnName": "groupId",
+            "fieldPath": "title",
+            "columnName": "title",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "mediaItemId",
-            "columnName": "mediaItemId",
+            "fieldPath": "bucketPathsJson",
+            "columnName": "bucketPathsJson",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "uri",
-            "columnName": "uri",
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "displayName",
-            "columnName": "displayName",
-            "affinity": "TEXT",
-            "notNull": true
+            "fieldPath": "anchorMediaPath",
+            "columnName": "anchorMediaPath",
+            "affinity": "TEXT"
           },
           {
-            "fieldPath": "mimeType",
-            "columnName": "mimeType",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dateAdded",
-            "columnName": "dateAdded",
+            "fieldPath": "totalCount",
+            "columnName": "totalCount",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "dateModified",
-            "columnName": "dateModified",
+            "fieldPath": "processedCount",
+            "columnName": "processedCount",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "size",
-            "columnName": "size",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "bucketId",
-            "columnName": "bucketId",
+            "fieldPath": "status",
+            "columnName": "status",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "bucketName",
-            "columnName": "bucketName",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "isVideo",
-            "columnName": "isVideo",
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "width",
-            "columnName": "width",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "height",
-            "columnName": "height",
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -319,51 +115,50 @@
           "columnNames": [
             "id"
           ]
-        },
-        "indices": [
-          {
-            "name": "index_media_item_refs_groupId",
-            "unique": false,
-            "columnNames": [
-              "groupId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_media_item_refs_groupId` ON `${TABLE_NAME}` (`groupId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "scan_result_groups",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "groupId"
-            ],
-            "referencedColumns": [
-              "uniqueId"
-            ]
-          }
-        ]
+        }
       },
       {
-        "tableName": "unreadable_file_cache",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`filePath` TEXT NOT NULL, `lastModified` INTEGER NOT NULL, `size` INTEGER NOT NULL, PRIMARY KEY(`filePath`))",
+        "tableName": "task_media_states",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`taskId` INTEGER NOT NULL, `mediaPath` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `decision` TEXT NOT NULL, `targetBucketPath` TEXT, `isNewExternal` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`taskId`, `mediaPath`), FOREIGN KEY(`taskId`) REFERENCES `organization_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
-            "fieldPath": "filePath",
-            "columnName": "filePath",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastModified",
-            "columnName": "lastModified",
+            "fieldPath": "taskId",
+            "columnName": "taskId",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "size",
-            "columnName": "size",
+            "fieldPath": "mediaPath",
+            "columnName": "mediaPath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mediaId",
+            "columnName": "mediaId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "decision",
+            "columnName": "decision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetBucketPath",
+            "columnName": "targetBucketPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isNewExternal",
+            "columnName": "isNewExternal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -371,14 +166,48 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
-            "filePath"
+            "taskId",
+            "mediaPath"
           ]
-        }
+        },
+        "indices": [
+          {
+            "name": "index_task_media_states_taskId",
+            "unique": false,
+            "columnNames": [
+              "taskId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_task_media_states_taskId` ON `${TABLE_NAME}` (`taskId`)"
+          },
+          {
+            "name": "index_task_media_states_mediaPath",
+            "unique": false,
+            "columnNames": [
+              "mediaPath"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_task_media_states_mediaPath` ON `${TABLE_NAME}` (`mediaPath`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "organization_tasks",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "taskId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '17a65d034af509a302cde111848c663e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f01f4d2926847df97a1935d396da9c87')"
     ]
   }
 }

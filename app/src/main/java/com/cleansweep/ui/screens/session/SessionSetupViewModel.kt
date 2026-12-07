@@ -29,13 +29,16 @@ import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.model.FolderDetails
+import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.navigation.RESET_SEARCH_RESULT_KEY
 import com.cleansweep.util.FileOperationsHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -96,6 +99,7 @@ class SessionSetupViewModel @Inject constructor(
     private val fileOperationsHelper: FileOperationsHelper,
     private val folderUpdateEventBus: FolderUpdateEventBus,
     val folderSearchManager: FolderSearchManager,
+    private val taskRepository: TaskRepository,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -452,6 +456,46 @@ class SessionSetupViewModel @Inject constructor(
         viewModelScope.launch {
             val currentlySelected = _uiState.value.selectedBuckets
             preferencesRepository.savePreviouslySelectedBuckets(currentlySelected)
+        }
+    }
+
+    /**
+     * Creates the organize task for the current selection and reports the fresh id.
+     *
+     * The media count is snapshotted first so the to-do card can show a meaningful progress bar
+     * even before the swiper has streamed any batch, and the selection is remembered for the next
+     * visit. Failures surface as a toast instead of silently doing nothing.
+     */
+    fun createTaskAndStart(
+        title: String,
+        sortOrder: MediaSortOrder,
+        onCreated: (Long) -> Unit
+    ) {
+        val selected = _uiState.value.selectedBuckets.toList()
+        if (selected.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                preferencesRepository.savePreviouslySelectedBuckets(selected)
+                val total = withContext(Dispatchers.IO) {
+                    // The repository streams the queue as successive chunks (5 items, then 20, ...),
+                    // so neither first() nor last() holds the full selection. Summing every emission
+                    // is the only way to snapshot the real media count of the task.
+                    runCatching {
+                        mediaRepository.getMediaFromBuckets(selected, sortOrder)
+                            .fold(0) { count, batch -> count + batch.size }
+                    }.getOrDefault(0)
+                }
+                val taskId = taskRepository.createTask(
+                    title = title,
+                    bucketPaths = selected,
+                    sortOrder = sortOrder,
+                    initialTotalCount = total
+                )
+                onCreated(taskId)
+            } catch (e: Exception) {
+                Log.e(logTag, "Failed to create organize task", e)
+                _uiState.update { it.copy(toastMessage = context.getString(R.string.task_create_failed)) }
+            }
         }
     }
 

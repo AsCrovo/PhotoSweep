@@ -1,0 +1,537 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ CleanSweep
+  ~ Copyright (c) 2025 LoopOtto
+  ~
+  ~ This program is free software: you can redistribute it and/or modify
+  ~ it under the terms of the GNU General Public License as published by
+  ~ the Free Software Foundation, either version 3 of the License, or any later version.
+  ~
+  ~ This program is distributed in the hope that it will be useful,
+  ~ but WITHOUT ANY WARRANTY; without even the implied warranty of
+  ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  ~ GNU General Public License for more details.
+  ~
+  ~ You should have received a copy of the GNU General Public License
+  ~ along with this program. If not, see <https://www.gnu.org/licenses/>.
+  -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">PhotoSweep</string>
+
+    <!-- General / Common -->
+    <string name="confirm">确认</string>
+    <string name="cancel">取消</string>
+    <string name="dont_ask_again">不再询问</string>
+    <string name="delete">删除</string>
+    <string name="retry">重试</string>
+    <string name="close">关闭</string>
+    <string name="back">返回</string>
+    <string name="settings">设置</string>
+    <string name="more_options">更多选项</string>
+    <string name="navigate_back">返回上一页</string>
+    <string name="unknown_error">发生未知错误</string>
+    <string name="error_prefix">错误：%1$s</string>
+    <string name="warning">警告</string>
+    <string name="done">完成</string>
+    <string name="open">打开</string>
+    <string name="open_with">打开方式</string>
+    <string name="open_full_screen">全屏查看</string>
+    <string name="share">分享</string>
+    <string name="rename">重命名</string>
+    <string name="rename_folder_renaming">正在重命名：%1$s</string>
+    <string name="rename_folder_new_name">新文件夹名称</string>
+    <string name="select_all">全选</string>
+    <string name="unselect_all">取消全选</string>
+    <string name="loading">加载中…</string>
+    <string name="ok">确定</string>
+    <string name="create">创建</string>
+    <string name="skip">跳过</string>
+    <string name="reset">重置</string>
+
+    <!-- File Operations -->
+    <string name="filename_copied">文件名已复制！</string>
+    <string name="folder_renamed_success">文件夹重命名成功。</string>
+    <plurals name="files_deleted_success">
+        <item quantity="other">已成功删除 %1$d 个文件。</item>
+    </plurals>
+    <string name="could_not_delete_all">错误：无法删除全部选中文件。</string>
+    <string name="no_files_found_on_disk">磁盘上没有找到选中的文件，它们可能已被外部删除。</string>
+    <plurals name="files_not_found_deleting_remaining">
+        <item quantity="other">有 %1$d 个文件未找到，将跳过。</item>
+    </plurals>
+    <string name="no_files_selected_delete">没有选择要删除的文件。</string>
+    <string name="no_app_to_share">没有可分享该文件的应用。</string>
+    <string name="no_app_to_open">没有可打开该文件的应用。</string>
+    <string name="error_creating_uri">准备分享文件时出错。</string>
+    <string name="file_size_label">大小：%1$s</string>
+    <string name="export_filename_default">target_favorites.json</string>
+
+    <!-- Session Setup Screen -->
+    <string name="select_folders_title">选择相册</string>
+    <string name="start_session">开始整理</string>
+    <string name="search_hint">搜索</string>
+    <string name="clear_search">清除搜索</string>
+    <string name="scanning_device_message">正在扫描设备中的媒体相册…</string>
+    <string name="no_media_folders_found">未找到媒体相册</string>
+    <string name="no_media_folders_desc">这在全新设备上可能出现。可以先添加一些照片或视频，或下拉重新扫描。</string>
+    <string name="no_results_found">没有匹配结果</string>
+    <string name="no_search_results_desc">没有找到与“%1$s”匹配的相册名称。</string>
+    <string name="sort">排序</string>
+    <string name="sort_name_az">名称（A-Z）</string>
+    <string name="sort_name_za">名称（Z-A）</string>
+    <string name="sort_size_largest">大小（从大到小）</string>
+    <string name="sort_size_smallest">大小（从小到大）</string>
+    <string name="sort_count_most">项目数（从多到少）</string>
+    <string name="sort_count_fewest">项目数（从少到多）</string>
+    <plurals name="context_selected_count">
+        <item quantity="other">已选择 %1$d 项</item>
+    </plurals>
+    <string name="close_selection_mode">退出多选模式</string>
+    <string name="add_to_favorites">加入收藏</string>
+    <string name="remove_from_favorites">取消收藏</string>
+    <string name="mark_as_sorted">标记为已整理</string>
+    <string name="mark_permanently_as_sorted">永久标记为已整理</string>
+    <string name="mark_sorted_title_single">标记为已整理？</string>
+    <string name="mark_sorted_body_single">确定要从此列表永久隐藏“%1$s”吗？即使以后往该相册添加新媒体，它也不会再出现在这里。可以在设置中重置此状态。</string>
+    <string name="mark_sorted_body_recursive">确定要从此列表永久隐藏“%1$s”及其子相册吗？即使以后往这些相册添加新媒体，它们也不会再出现在这里。可以在设置中重置此状态。</string>
+    <plurals name="mark_sorted_title_multiple">
+        <item quantity="other">将 %1$d 个相册标记为已整理？</item>
+    </plurals>
+    <plurals name="mark_sorted_body_multiple">
+        <item quantity="other">确定要从此列表永久隐藏这 %1$d 个相册（含已选中的子相册）吗？可以在设置中重置此状态。</item>
+    </plurals>
+    <string name="move_to_ellipsis">移动到…</string>
+    <string name="search_destination_label">搜索或选择目标相册</string>
+    <string name="move_action">移动</string>
+    <plurals name="folder_item_desc">
+        <item quantity="other">%1$d 个项目 · %2$s</item>
+    </plurals>
+    <string name="includes_subfolders">包含子相册。</string>
+    <string name="select_folder_and_subfolders">选择相册及其子相册</string>
+    <string name="deselect_subfolders">取消选择子相册</string>
+    <string name="favorite">收藏</string>
+    <string name="unfavorite">取消收藏</string>
+
+    <!-- Swiper Screen -->
+    <string name="unsaved_changes_title">尚未应用的更改</string>
+    <string name="unsaved_changes_message">你还有未应用的更改，确定要退出吗？</string>
+    <string name="exit_anyway">仍要退出</string>
+    <string name="review_changes">查看更改</string>
+    <string name="no_more_items">没有更多待整理的照片了！</string>
+    <string name="all_organized_title">全部媒体都已整理完毕，干得漂亮！</string>
+    <string name="review_skipped_items">查看跳过的项目</string>
+    <string name="select_different_folders">重新选择相册</string>
+    <string name="reset_single_folder">重置单个相册</string>
+    <string name="reset_all_sorted_media">重置全部已整理记录</string>
+    <string name="close_app">关闭应用</string>
+    <string name="permission_close_title">关闭 PhotoSweep</string>
+    <string name="permission_close_message">PhotoSweep 需要“所有文件访问权限”才能正常工作。请在系统设置中授予该权限后再继续。</string>
+    <string name="add_target_folder">添加目标相册</string>
+    <string name="skip_item">跳过此项</string>
+    <string name="undo_last_action">撤销上一步</string>
+    <string name="expand">展开</string>
+    <string name="collapse">收起</string>
+    <string name="remove_from_bar">从快捷栏移除</string>
+    <string name="move_to_to_edit">移动到“待处理”</string>
+    <string name="screenshot">截图</string>
+    <string name="mute_video">静音</string>
+    <string name="unmute_video">取消静音</string>
+    <string name="pending_conversion_desc">等待转换为图片</string>
+    <string name="forget_sorted_media_title">忘记已整理记录</string>
+    <string name="search_folder_reset_label">搜索要重置的相册…</string>
+    <string name="forget_action">忘记</string>
+    <string name="forget_confirm_title">确认操作</string>
+    <string name="forget_confirm_body">确定要忘记相册“%1$s”的全部整理记录吗？如果该相册中仍有媒体，它会重新出现在待整理列表中。</string>
+    <string name="forget_success_toast">“%1$s”的整理记录已重置。</string>
+    <string name="no_sorted_history_toast">没有找到整理记录。</string>
+    <string name="changes_applied_success">更改已应用！</string>
+    <string name="failed_apply_changes">有一项或多项更改应用失败。</string>
+    <string name="added_screenshot_toast">截图已加入待应用更改</string>
+    <string name="could_not_find_parent">找不到上级相册。</string>
+    <string name="refreshed_external_changes">已根据外部文件变化刷新。</string>
+    <plurals name="target_favorite_removed_toast">
+        <item quantity="other">有 %1$d 个目标收藏相册已不存在，已自动移除。</item>
+    </plurals>
+    <string name="target_favorite_removed_single_toast" tools:ignore="UnusedResources">有 1 个目标收藏相册已不存在，已自动移除。</string>
+    <plurals name="files_skipped_missing_toast">
+        <item quantity="other">有 %1$d 个文件未找到，将跳过。</item>
+    </plurals>
+    <string name="select_parent_location_toast">请选择一个上级相册位置。</string>
+    <string name="select_folder_import_toast">请选择要导入的相册。</string>
+    <string name="video_no_audio_toast">该视频没有音轨。</string>
+    <string name="failed_load_media_prefix">加载媒体失败：%1$s</string>
+    <string name="apply_changes_button">应用更改</string>
+    <string name="folder_name_to_edit">待处理</string>
+    <string name="cancel_all_changes">全部取消</string>
+    <string name="summary_title_format">查看更改（%1$d）</string>
+    <string name="move_to_folder_header">移动到：%1$s（%2$d）</string>
+    <string name="convert_to_image_header">待转换为图片（%1$d）</string>
+    <string name="delete_header">待删除（%1$d）</string>
+    <string name="keep_header">保留（%1$d）</string>
+    <string name="confirm_changes_title">确认更改</string>
+    <string name="confirm_changes_body">确定要把这些更改应用到你的文件吗？</string>
+
+    <!-- Plurals -->
+    <plurals name="skipped_session_items_plurals">
+        <item quantity="other">本次整理中你跳过了 %d 个项目。</item>
+    </plurals>
+    <plurals name="files_selected_count_plurals">
+        <item quantity="other">%d 个文件</item>
+    </plurals>
+    <plurals name="unreadable_files_count_plurals">
+        <item quantity="other">%d 个文件无法读取</item>
+    </plurals>
+
+    <!-- Duplicates Screen -->
+    <plurals name="scan_result_title">
+        <item quantity="other">扫描结果（%1$d 组）</item>
+    </plurals>
+    <string name="toggle_view_mode">切换视图模式</string>
+    <plurals name="view_group_items_title">
+        <item quantity="other">查看分组（%1$d 项）</item>
+    </plurals>
+    <plurals name="scan_limited_to_folders">
+        <item quantity="other">仅扫描所选 %1$d 个相册。</item>
+    </plurals>
+    <plurals name="scan_ignores_folders">
+        <item quantity="other">将忽略 %1$d 个相册。</item>
+    </plurals>
+    <plurals name="list_more_items_suffix">
+        <item quantity="other">• …还有 %1$d 项</item>
+    </plurals>
+    <plurals name="duplicates_found_count">
+        <item quantity="other">发现 %1$d 个重复项</item>
+    </plurals>
+    <plurals name="similar_media_found_count">
+        <item quantity="other">发现 %1$d 个相似项</item>
+    </plurals>
+    <plurals name="copies_count_suffix">
+        <item quantity="other">+ %1$d 份副本</item>
+    </plurals>
+    <plurals name="similar_count_suffix">
+        <item quantity="other">+ %1$d 个相似项</item>
+    </plurals>
+    <string name="sorted_media_reset_toast">整理记录已重置。</string>
+
+    <!-- Session Setup ViewModel -->
+    <string name="failed_load_folders">加载相册失败：%1$s</string>
+    <string name="failed_refresh_folders">刷新相册失败：%1$s</string>
+    <string name="folder_renamed">文件夹重命名成功</string>
+    <plurals name="moved_files_success_msg">
+        <item quantity="other">已移动 %1$d 个文件。</item>
+    </plurals>
+    <plurals name="moved_files_failed_suffix">
+        <item quantity="other"> 失败 %1$d 个。</item>
+    </plurals>
+    <string name="favorites_added_removed_msg" tools:ignore="PluralsCandidate">已收藏 %1$d 个相册，取消收藏 %2$d 个。</string>
+    <plurals name="favorites_added_msg">
+        <item quantity="other">已将 %1$d 个相册加入收藏。</item>
+    </plurals>
+    <plurals name="favorites_removed_msg">
+        <item quantity="other">已取消 %1$d 个相册的收藏。</item>
+    </plurals>
+    <string name="no_changes_system_folders">未应用任何更改。系统相册不能加入收藏。</string>
+    <string name="folder_hidden_toast">相册已隐藏。</string>
+    <plurals name="folders_hidden_toast">
+        <item quantity="other">已隐藏 %1$d 个相册。</item>
+    </plurals>
+    <string name="favorite_folders_category">收藏的相册</string>
+    <string name="system_folders_category">系统相册</string>
+    <string name="user_folders_category">用户相册</string>
+
+    <!-- Onboarding Screen -->
+    <string name="onboarding_skip">跳过</string>
+    <string name="onboarding_previous">上一步</string>
+    <string name="onboarding_next">下一步</string>
+    <string name="onboarding_grant_permission">授予所有文件访问权限</string>
+    <string name="onboarding_get_started">开始使用</string>
+    <string name="onboarding_close_dialog_title">关闭 PhotoSweep</string>
+    <string name="onboarding_close_dialog_body">没有“所有文件访问权限”，PhotoSweep 无法工作。我们原本不想强制要求，但对大多数用户来说这个权限确实是必需的。</string>
+    <string name="permission_screen_title">需要“所有文件访问权限”</string>
+    <string name="permission_screen_desc">PhotoSweep 需要“所有文件访问权限”，才能整理设备上各个相册中的照片和视频。</string>
+    <string name="permission_screen_instruction">请在系统设置中授予该权限，以便使用 PhotoSweep。</string>
+    <string name="open_settings">打开系统设置</string>
+
+    <!-- Onboarding Pages -->
+    <string name="onboarding_p1_title">滑动即可整理</string>
+    <string name="onboarding_p1_desc">右滑保留，左滑删除。手滑了？点一下撤销。还没想好？先用跳过，稍后再决定。</string>
+    <string name="onboarding_p2_title">一键移动到的相册</string>
+    <string name="onboarding_p2_desc">底部快捷栏放着你常用的相册。点一下就能把当前照片移进去，然后继续整理。</string>
+    <string name="onboarding_p3_title">所有文件访问权限</string>
+    <string name="onboarding_p3_desc">PhotoSweep 需要“所有文件访问权限”，这样才能在不受系统弹窗打断的情况下索引、移动和删除你的照片与视频。</string>
+    <string name="onboarding_permission_granted">已获得所有文件访问权限</string>
+    <string name="onboarding_permission_missing">需要所有文件访问权限</string>
+
+    <!-- Settings Screen -->
+    <string name="search_settings_placeholder">搜索设置…</string>
+    <string name="close_search">关闭搜索</string>
+    <string name="search_settings_icon_desc">搜索设置</string>
+    <string name="appearance_section_title">外观</string>
+    <string name="behavior_section_title">行为</string>
+    <string name="advanced_section_title">高级</string>
+    <string name="help_support_section_title">帮助与支持</string>
+    <string name="about_section_title">关于</string>
+    <string name="no_settings_found">没有找到与“%1$s”相关的设置</string>
+
+    <!-- Language Settings -->
+    <string name="language_title">语言</string>
+    <string name="language_desc">选择你偏好的语言。</string>
+    <string name="language_system">跟随系统</string>
+    <string name="language_english">English</string>
+    <string name="language_chinese">简体中文</string>
+    <string name="language_italian">Italiano</string>
+
+    <!-- Theme Settings -->
+    <string name="theme_title">主题</string>
+    <string name="theme_system_display">跟随系统</string>
+    <string name="theme_light_display">浅色</string>
+    <string name="theme_dark_display">深色</string>
+    <string name="theme_darker_display">更深</string>
+    <string name="theme_amoled_display">纯黑（AMOLED）</string>
+    <string name="theme_system_desc">根据系统设置自动切换主题</string>
+    <string name="theme_light_desc">明亮清爽的浅色主题</string>
+    <string name="theme_dark_desc">适合弱光环境的深色主题</string>
+    <string name="theme_darker_desc">遵循 Material Design 规范的更深色主题</string>
+    <string name="theme_amoled_desc">为 AMOLED 屏幕优化的纯黑主题</string>
+    <string name="dynamic_colors_title">使用动态配色</string>
+    <string name="dynamic_colors_desc">使用系统主题中的颜色</string>
+    <string name="dynamic_colors_req_android_12">需要 Android 12 或更高版本</string>
+    <string name="accent_color_title">强调色</string>
+    <string name="customize_colors_title">自定义配色</string>
+
+    <!-- UI Layout Settings -->
+    <string name="folder_name_layout_above">显示在卡片上方</string>
+    <string name="folder_name_layout_below">显示在卡片下方</string>
+    <string name="folder_name_layout_hidden">隐藏</string>
+    <string name="compact_folder_view_title">紧凑相册视图</string>
+    <string name="compact_folder_view_desc">以更紧凑的列表样式显示相册</string>
+    <string name="hide_media_filename_title">隐藏文件名</string>
+    <string name="hide_media_filename_desc">隐藏媒体卡片上的文件名浮层</string>
+    <string name="folder_bar_layout_title">快捷栏布局</string>
+    <string name="folder_bar_layout_desc">选择“移动到”快捷栏的滚动方向。</string>
+    <string name="layout_horizontal">横向</string>
+    <string name="layout_vertical">纵向</string>
+
+    <!-- Swipe & Gesture Settings -->
+    <string name="swipe_sensitivity_title">滑动灵敏度</string>
+    <string name="swipe_sensitivity_desc">调整滑动多远才会触发操作。</string>
+    <string name="sensitivity_low">低</string>
+    <string name="sensitivity_medium">中</string>
+    <string name="sensitivity_high">高</string>
+    <string name="swipe_down_action_title">下滑手势操作</string>
+    <string name="swipe_down_action_desc">为媒体卡片上的下滑手势指定一个快捷操作。</string>
+    <string name="action_none">无</string>
+    <string name="full_screen_swipe_title">全屏滑动</string>
+    <string name="full_screen_swipe_desc">允许在空白背景区域滑动，而不只限于图片本身。</string>
+
+    <!-- Video & Media Settings -->
+    <string name="default_video_speed_title">默认播放速度</string>
+    <string name="default_video_speed_desc">设置视频的默认播放速度。</string>
+    <string name="screenshot_deletes_video_title">截图后同时删除原视频</string>
+    <string name="screenshot_deletes_video_desc">从视频中截图时，自动把该视频加入待删除队列。</string>
+    <string name="screenshot_quality_title">截图质量（JPEG）</string>
+    <string name="screenshot_quality_desc">质量越高，文件越大。默认值为 90。</string>
+    <string name="quality_high">高（95）</string>
+    <string name="quality_good">良好（90）</string>
+    <string name="quality_balanced">均衡（85）</string>
+    <string name="quality_low">低（75）</string>
+
+    <!-- Folder Selection Settings -->
+    <string name="mode_all_folders">全部相册</string>
+    <string name="mode_remember_previous">记住上次选择</string>
+    <string name="mode_none">不选择</string>
+    <string name="desc_mode_all">默认选中全部相册</string>
+    <string name="desc_mode_remember">记住并选中上次选择的相册</string>
+    <string name="desc_mode_none">默认不选中任何相册</string>
+    <string name="invert_swipe_title">反转滑动操作</string>
+    <string name="invert_swipe_desc">反转滑动方向：左滑保留，右滑删除</string>
+    <string name="focus_search_path">搜索路径</string>
+    <string name="focus_folder_name">新文件夹名称</string>
+    <string name="default_album_location_title">默认相册位置</string>
+    <string name="default_album_location_desc">选择新建相册时使用的默认文件夹。</string>
+    <string name="search_custom_folder">搜索自定义文件夹</string>
+    <string name="no_default_folder_selected">未选择默认文件夹</string>
+    <string name="current_path_prefix">当前：%1$s</string>
+    <string name="remember_organized_media_title">记住已整理的媒体</string>
+    <string name="remember_organized_media_desc">以后的整理中不再显示已经移动过的媒体</string>
+    <string name="reset_organized_media_history">重置全部整理记录</string>
+    <string name="forget_sorted_media_folder_title">忘记某个相册的整理记录</string>
+    <string name="forget_sorted_media_folder_desc">选择一个相册，让它里面的媒体重新出现在待整理列表中。</string>
+    <string name="select_folder_to_forget">选择要忘记的相册</string>
+    <string name="unselect_everything">全部取消选择</string>
+    <string name="unselect_visible_only">仅取消可见项</string>
+    <string name="desc_unselect_global">清空整个选择范围，包括被当前搜索过滤隐藏的项目。</string>
+    <string name="desc_unselect_visible">只取消当前搜索结果中可见的项目，隐藏部分的选中状态会保留。</string>
+
+    <!-- Duplicate Finder Settings -->
+    <plurals name="scan_scope_include_desc">
+        <item quantity="other">仅扫描所选 %1$d 个相册中的媒体。</item>
+    </plurals>
+    <plurals name="scan_scope_exclude_desc">
+        <item quantity="other">扫描除所选 %1$d 个相册之外的全部媒体。</item>
+    </plurals>
+
+    <!-- Advanced Settings -->
+    <string name="media_indexing_status_title">媒体索引状态</string>
+    <string name="export_target_favorites_title">导出目标收藏相册</string>
+    <string name="export_target_favorites_desc">把收藏的目标相册保存到文件。</string>
+    <string name="import_target_favorites_title">导入目标收藏相册</string>
+    <string name="import_target_favorites_desc">从文件加载收藏的目标相册。</string>
+    <string name="confirm_dangerous_operations_title">危险操作二次确认</string>
+    <string name="confirm_dangerous_operations_desc">在清空记录等不可撤销的操作前先询问。</string>
+    <string name="confirm_general_operations_title">普通操作二次确认</string>
+    <string name="confirm_general_operations_desc">在标记已整理、忘记相册、重置收藏等操作前先询问。</string>
+    <string name="reset_dialog_warnings_title">重置弹窗提醒</string>
+    <string name="reset_dialog_warnings_desc">让所有确认弹窗重新显示。</string>
+
+    <!-- Help & Support Settings -->
+    <string name="onboarding_tutorial_title">新手引导</string>
+    <string name="onboarding_tutorial_desc">重新观看引导，了解应用功能。</string>
+    <string name="replay_tutorial_button">重新播放引导</string>
+
+    <!-- About Settings -->
+    <string name="version_title">版本</string>
+    <string name="app_version_copied">应用版本已复制：%1$s</string>
+    <string name="about_cleansweep_title">关于 PhotoSweep</string>
+    <string name="about_cleansweep_desc">进一步了解 PhotoSweep</string>
+    <string name="github_title">GitHub</string>
+    <string name="github_summary">github.com/LoopOtto/CleanSweep</string>
+    <string name="gitlab_title">GitLab</string>
+    <string name="gitlab_summary">gitlab.com/LoopOtto/CleanSweep（只读镜像）</string>
+    <string name="open_source_licenses_title">开源许可</string>
+    <string name="open_source_licenses_desc">查看开源许可协议</string>
+
+    <!-- Settings Dialogs & Toasts -->
+    <string name="onboarding_replay_toast">下次启动应用时将显示新手引导。</string>
+    <string name="no_target_favs_export">没有可导出的目标收藏相册。</string>
+    <string name="no_existing_favs_export">没有找到可导出的收藏相册。</string>
+    <plurals name="exported_favs_toast">
+        <item quantity="other">已导出 %1$d 个收藏相册。</item>
+    </plurals>
+    <plurals name="exported_favs_skipped_suffix">
+        <item quantity="other"> 已跳过 %1$d 个不存在的收藏项。</item>
+    </plurals>
+    <string name="import_no_paths_found">所选文件中没有有效的相册路径。</string>
+    <plurals name="imported_favs_success">
+        <item quantity="other">已成功导入 %1$d 个收藏相册。</item>
+    </plurals>
+    <plurals name="imported_favs_missing">
+        <item quantity="other">已导入 %1$d 个相册，其中部分相册在磁盘上不存在。</item>
+    </plurals>
+    <string name="import_invalid_format">导入失败：文件格式无效。</string>
+    <plurals name="created_missing_folders_toast">
+        <item quantity="other">已创建并导入 %1$d 个缺失的相册。</item>
+    </plurals>
+    <string name="could_not_create_folders">无法创建缺失的相册。</string>
+    <string name="folder_list_refreshed_toast">相册列表已刷新，请重新打开对话框。</string>
+    <string name="no_history_to_reset">没有可重置的整理记录。</string>
+    <string name="all_dialog_warnings_reset">所有弹窗提醒已重置。</string>
+    <string name="sorted_history_reset_success">整理记录已重置。</string>
+    <string name="folder_history_forgotten">“%1$s”的整理记录已被忘记。</string>
+    <string name="no_source_favs_to_reset">没有可重置的来源收藏相册。</string>
+    <string name="source_favs_cleared">来源相册收藏已清空。</string>
+    <string name="no_target_favs_to_reset">没有可重置的目标收藏相册。</string>
+    <string name="target_favs_cleared">目标相册收藏已清空。</string>
+    <string name="full_device_scan_complete">全设备扫描完成。</string>
+    <string name="scan_failed_interrupted">扫描失败或被中断。</string>
+
+    <!-- Advanced Dialogs -->
+    <string name="some_folders_not_found_title">部分相册不存在</string>
+    <string name="some_folders_not_found_body">备份文件中的以下相册不存在，要现在创建它们吗？</string>
+    <string name="reset_all_warnings_title">重置所有弹窗提醒？</string>
+    <string name="reset_all_warnings_body">这会让所有确认弹窗重新出现，即使你之前选择了“不再询问”。</string>
+    <string name="reset_history_title">重置整理记录？</string>
+    <string name="reset_history_body">这会清空你已整理媒体的记录，之前整理过的项目会在新的整理中重新出现。此操作无法撤销。</string>
+    <string name="reset_source_favs_title">重置来源收藏？</string>
+    <string name="reset_source_favs_body">确定要清空全部来源相册收藏吗？此操作无法撤销。</string>
+    <string name="reset_target_favs_title">重置目标收藏？</string>
+    <string name="reset_target_favs_body">确定要清空全部目标相册收藏吗？此操作无法撤销。</string>
+    <string name="indexing_status_scanning">正在扫描未索引的媒体…</string>
+    <string name="indexing_status_loading">正在加载状态…</string>
+    <string name="indexing_status_initial">点击刷新按钮查看状态。</string>
+    <string name="indexing_status_format">已索引媒体：%1$s / %2$s 个文件（%3$s）</string>
+    <plurals name="indexing_status_unindexed_count">
+        <item quantity="other">有 %1$d 个文件不在媒体库索引中。</item>
+    </plurals>
+    <string name="indexing_status_breakdown" tools:ignore="PluralsCandidate">（%1$d 个用户文件，%2$d 个隐藏/系统文件）</string>
+    <string name="indexing_status_all_indexed">所有媒体文件都已被媒体库识别。</string>
+    <string name="refresh_scan_icon_desc">刷新状态 / 立即扫描</string>
+
+    <!-- Phase 2: task list, sorting and task actions -->
+    <string name="sort_order_title">排序方式</string>
+    <string name="sort_media_date_taken_desc">拍摄时间：新→旧</string>
+    <string name="sort_media_date_taken_asc">拍摄时间：旧→新</string>
+    <string name="sort_media_date_modified_desc">修改时间：新→旧</string>
+    <string name="sort_media_date_modified_asc">修改时间：旧→新</string>
+    <string name="sort_media_name_asc">文件名：A→Z</string>
+    <string name="sort_media_name_desc">文件名：Z→A</string>
+    <string name="sort_media_size_desc">大小：大→小</string>
+    <string name="sort_media_size_asc">大小：小→大</string>
+
+    <string name="task_list_title">整理待办</string>
+    <string name="task_list_empty_title">还没有整理任务</string>
+    <string name="task_list_empty_desc">新建一个任务，选择要整理的相册，给它起个名字，再挑一种排序方式。</string>
+    <string name="task_list_create_first">新建第一个任务</string>
+    <string name="task_new_task">新建整理任务</string>
+    <string name="task_tab_active">进行中</string>
+    <string name="task_tab_finished">已完成与归档</string>
+    <string name="task_no_finished">还没有已完成或已归档的任务。</string>
+    <string name="task_progress_numbers">已处理 %1$d / %2$d</string>
+    <string name="task_progress_percent">%1$d%%</string>
+    <string name="task_album_count">%1$d 个相册</string>
+    <string name="task_last_opened">上次整理 %1$s</string>
+    <string name="task_never_opened">尚未开始</string>
+    <string name="task_status_active">进行中</string>
+    <string name="task_status_completed">已完成</string>
+    <string name="task_status_archived">已归档</string>
+    <string name="task_more_actions">更多操作</string>
+    <string name="task_action_continue">继续整理</string>
+    <string name="task_action_rename">重命名任务</string>
+    <string name="task_action_change_sort">修改排序方式</string>
+    <string name="task_action_reset">重置进度</string>
+    <string name="task_action_archive">归档</string>
+    <string name="task_action_unarchive">恢复</string>
+    <string name="task_action_delete">删除任务</string>
+    <string name="task_rename_title">重命名任务</string>
+    <string name="task_rename_hint">任务名称</string>
+    <string name="task_reset_title">重置进度？</string>
+    <string name="task_reset_message">这会清空你在“%1$s”中做过的处理记录，并从第一张照片重新开始。你的照片不会有任何改动。</string>
+    <string name="task_reset_confirm">重置</string>
+    <string name="task_reset_done">进度已重置</string>
+    <string name="task_delete_title">删除任务？</string>
+    <string name="task_delete_message">只会删除整理记录“%1$s”，不会从设备上删除任何照片或视频。</string>
+    <string name="task_delete_confirm">删除任务</string>
+    <string name="task_deleted">任务已删除</string>
+    <string name="task_archived">任务已归档</string>
+    <string name="task_unarchived">任务已恢复</string>
+    <string name="task_completed_title">任务已完成</string>
+    <string name="task_completed_message">全部 %2$d 张照片都已整理完毕（已处理 %1$d 张）。</string>
+    <string name="back_to_task_list">返回待办清单</string>
+    <string name="create_task_title">新建整理任务</string>
+    <string name="create_task_name_label">任务名称</string>
+    <string name="create_task_name_placeholder">例如：海边旅行</string>
+    <string name="create_task_sort_label">照片排序方式</string>
+    <string name="create_task_summary">已选择 %1$d 个相册</string>
+    <string name="create_task_confirm">创建并开始</string>
+    <string name="create_task_need_name">请输入任务名称</string>
+    <string name="task_created">任务已创建</string>
+    <string name="task_create_failed">任务创建失败，请重试。</string>
+
+    <!-- 目标相册弹窗 -->
+    <string name="search_or_enter_path">搜索或输入路径</string>
+    <string name="new_folder_name_optional">新建文件夹名称（可选）</string>
+    <string name="leave_blank_to_import">留空则按原样导入文件夹</string>
+    <string name="add_to_target_favorites">加入目标收藏</string>
+    <string name="no_folders_found">未找到相册。</string>
+    <string name="selected_folder_prefix">已选择：…/%1$s</string>
+    <string name="import_action">导入</string>
+    <string name="create_and_move">创建并移入</string>
+    <string name="import_and_move">导入并移入</string>
+    <string name="folder_name_exists">已存在同名文件夹：%1$s</string>
+    <string name="folder_name_similar_exists">已存在名称相近的文件夹：%1$s</string>
+    <string name="folder_icon_description">文件夹</string>
+
+    <!-- 开源许可 -->
+    <string name="open_source_licenses">开源许可</string>
+    <string name="license_content_not_found">未找到许可正文，请前往该开源项目的网站查看详细说明。</string>
+</resources>

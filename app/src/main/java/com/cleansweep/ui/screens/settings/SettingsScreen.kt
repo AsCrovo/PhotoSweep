@@ -1282,6 +1282,7 @@ private fun getAppLocaleDisplayName(locale: AppLocale): String {
     return when (locale) {
         AppLocale.SYSTEM -> stringResource(R.string.language_system)
         AppLocale.ENGLISH -> stringResource(R.string.language_english)
+        AppLocale.CHINESE -> stringResource(R.string.language_chinese)
         AppLocale.ITALIAN -> stringResource(R.string.language_italian)
     }
 }

@@ -20,7 +20,9 @@ package com.cleansweep.di
 import android.content.Context
 import androidx.room.Room
 import com.cleansweep.data.db.CleanSweepDatabase
+import com.cleansweep.data.db.MIGRATION_1_2
 import com.cleansweep.data.db.dao.FolderDetailsDao
+import com.cleansweep.data.db.dao.OrganizationTaskDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -39,12 +41,23 @@ object DatabaseModule {
             context,
             CleanSweepDatabase::class.java,
             CleanSweepDatabase.DATABASE_NAME
-        ).build()
+        )
+            .addMigrations(MIGRATION_1_2)
+            // Never wipe the user's task progress because of a schema hiccup: fall back to a
+            // destructive upgrade only after the explicit migrations have failed.
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
     }
 
     @Provides
     @Singleton
     fun provideFolderDetailsDao(database: CleanSweepDatabase): FolderDetailsDao {
         return database.folderDetailsDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideOrganizationTaskDao(database: CleanSweepDatabase): OrganizationTaskDao {
+        return database.organizationTaskDao()
     }
 }

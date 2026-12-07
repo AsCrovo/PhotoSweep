@@ -37,9 +37,7 @@ import com.cleansweep.ui.screens.session.SessionSetupScreen
 import com.cleansweep.ui.screens.session.SessionSetupViewModel
 import com.cleansweep.ui.screens.settings.SettingsScreen
 import com.cleansweep.ui.screens.swiper.SwiperScreen
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
+import com.cleansweep.ui.screens.task.TaskListScreen
 
 const val RESET_SEARCH_RESULT_KEY = "reset_search_result"
 
@@ -50,17 +48,9 @@ sealed class Screen(val route: String) {
             return "session_setup?forceRefresh=$forceRefresh"
         }
     }
-    object Swiper : Screen("swiper/{bucketIds}") {
-        fun createRoute(bucketIds: List<String>): String {
-            val encodedPaths = bucketIds.joinToString("|") { path ->
-                // Using standard Base64 encoding for paths
-                android.util.Base64.encodeToString(
-                    path.toByteArray(StandardCharsets.UTF_8),
-                    android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
-                )
-            }
-            return "swiper/${URLEncoder.encode(encodedPaths, StandardCharsets.UTF_8.toString())}"
-        }
+    object TaskList : Screen("tasks")
+    object Swiper : Screen("swiper/{taskId}") {
+        fun createRoute(taskId: Long): String = "swiper/$taskId"
     }
     object Settings : Screen("settings")
     object Libraries: Screen("libraries") // New screen for licenses
@@ -80,7 +70,7 @@ fun AppNavigation(
         composable(Screen.Onboarding.route) {
             OnboardingScreen(
                 onComplete = {
-                    navController.navigate(Screen.SessionSetup.createRoute(forceRefresh = true)) {
+                    navController.navigate(Screen.TaskList.route) {
                         popUpTo(Screen.Onboarding.route) { inclusive = true }
                     }
                 }
@@ -110,31 +100,40 @@ fun AppNavigation(
             SessionSetupScreen(
                 windowSizeClass = windowSizeClass,
                 onStartSession = { bucketIds ->
+                    // Only reached when the create-task hook is unavailable; the task list owns
+                    // navigation now, so fall back to it instead of the legacy bucket swiper route.
                     viewModel.saveSelectedBucketsPreference()
-                    navController.navigate(Screen.Swiper.createRoute(bucketIds))
+                    if (bucketIds.isNotEmpty()) {
+                        navController.navigate(Screen.TaskList.route)
+                    }
                 },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                onCreateTask = { title, sortOrder ->
+                    viewModel.createTaskAndStart(title, sortOrder) { taskId ->
+                        navController.navigate(Screen.Swiper.createRoute(taskId))
+                    }
+                },
                 viewModel = viewModel
+            )
+        }
+
+        composable(Screen.TaskList.route) {
+            TaskListScreen(
+                onOpenTask = { taskId -> navController.navigate(Screen.Swiper.createRoute(taskId)) },
+                onCreateTask = { navController.navigate(Screen.SessionSetup.createRoute(forceRefresh = false)) },
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
             )
         }
 
         composable(
             route = Screen.Swiper.route,
-            arguments = listOf(navArgument("bucketIds") { type = NavType.StringType })
+            arguments = listOf(navArgument("taskId") { type = NavType.LongType })
         ) { backStackEntry ->
-            val encodedBucketIds = backStackEntry.arguments?.getString("bucketIds") ?: ""
-            val bucketIds = try {
-                if (encodedBucketIds.isNotEmpty()) {
-                    val decodedString = URLDecoder.decode(encodedBucketIds, StandardCharsets.UTF_8.toString())
-                    decodedString.split("|").map { encodedPath ->
-                        String(android.util.Base64.decode(encodedPath, android.util.Base64.URL_SAFE), StandardCharsets.UTF_8)
-                    }.filter { it.isNotEmpty() }
-                } else { emptyList() }
-            } catch (e: Exception) { emptyList() }
+            val taskId = backStackEntry.arguments?.getLong("taskId") ?: 0L
 
             SwiperScreen(
                 windowSizeClass = windowSizeClass,
-                bucketIds = bucketIds,
+                taskId = taskId,
                 onNavigateUp = { navController.navigateUp() },
                 onNavigateUpAndReset = {
                     navController.previousBackStackEntry

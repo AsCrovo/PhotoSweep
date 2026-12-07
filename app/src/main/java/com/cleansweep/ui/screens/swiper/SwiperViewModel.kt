@@ -30,6 +30,10 @@ import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
 import coil.request.ImageRequest
 import com.cleansweep.R
+import com.cleansweep.data.db.entity.MediaDecision
+import com.cleansweep.data.db.entity.OrganizationTaskEntity
+import com.cleansweep.data.db.entity.TaskMediaStateEntity
+import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.FolderBarLayout
@@ -38,6 +42,7 @@ import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.SummaryViewMode
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
+import com.cleansweep.data.repository.TaskBucketPathsCodec
 import com.cleansweep.di.AppModule
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FileModificationEvent
@@ -45,7 +50,10 @@ import com.cleansweep.domain.bus.FileModificationEventBus
 import com.cleansweep.domain.bus.FolderDelta
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
+import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.model.sortedByMediaOrder
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -135,6 +143,16 @@ data class SwiperUiState(
     val useFullScreenSummarySheet: Boolean = false,
     val fullScreenSwipe: Boolean = false,
 
+    // ----- Phase 2: task-driven session state -----
+    /** The organizing task this session belongs to. 0 means a legacy, task-less session. */
+    val taskId: Long = 0L,
+    val taskTitle: String = "",
+    val sortOrder: MediaSortOrder = MediaSortOrder.DEFAULT,
+    val processedCount: Int = 0,
+    val totalCount: Int = 0,
+    val isTaskCompleted: Boolean = false,
+    val showSortOrderMenu: Boolean = false,
+
 
     // Pre-processed lists for Summary Sheet performance
     val toDelete: List<PendingChange> = emptyList(),
@@ -166,6 +184,7 @@ class SwiperViewModel @Inject constructor(
     private val eventBus: FileModificationEventBus,
     private val appLifecycleEventBus: AppLifecycleEventBus,
     private val folderUpdateEventBus: FolderUpdateEventBus,
+    private val taskRepository: TaskRepository,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
 
@@ -225,6 +244,11 @@ class SwiperViewModel @Inject constructor(
 
     private var bucketIds: List<String> = emptyList()
     private var _invertSwipe = false
+
+    // ----- Phase 2: the organizing task this session belongs to -----
+    private var currentTaskId: Long = 0L
+    /** Paths this task already decided on, mirrored from the database at load time. */
+    private var taskDecidedPaths: Set<String> = emptySet()
     private var processedMediaIds = emptySet<String>()
     private var sessionProcessedMediaIds = mutableSetOf<String>()
     private var _rememberProcessedMediaEnabled = true
@@ -342,7 +366,7 @@ class SwiperViewModel @Inject constructor(
 
         toastToShow?.let { showToast(it) }
 
-        initializeMedia(bucketIds)
+        reloadTask()
 
         if (currentState.showForgetMediaSearchDialog) {
             showForgetMediaInFolderDialog()
@@ -510,13 +534,44 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
-    fun initializeMedia(sourceBucketIds: List<String>) {
-        if (this.bucketIds == sourceBucketIds && !_uiState.value.isLoading && _uiState.value.allMediaItems.isNotEmpty()) return
-        this.bucketIds = sourceBucketIds
+    /**
+     * Loads (or reloads) the organizing task [taskId] and builds the swiper queue from it.
+     *
+     * Repeated calls for the same task are ignored while a queue is already present, which
+     * keeps rotation and recomposition cheap.
+     */
+    fun initializeTask(taskId: Long) {
+        if (this.currentTaskId == taskId && !_uiState.value.isLoading && _uiState.value.allMediaItems.isNotEmpty()) return
+        this.currentTaskId = taskId
+        loadTaskMedia()
+    }
+
+    /** Re-reads the current task from disk; used by retry, reset and external-change refreshes. */
+    private fun reloadTask() {
+        loadTaskMedia()
+    }
+
+    /** Retry hook for the error state: forces a fresh load of the current task. */
+    fun retryLoad() {
+        loadTaskMedia()
+    }
+
+    private fun loadTaskMedia() {
+        val taskId = currentTaskId
         unindexedFileCounter.set(0)
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, allMediaItems = emptyList(), currentIndex = 0, currentItem = null, isSortingComplete = false) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    error = null,
+                    allMediaItems = emptyList(),
+                    currentIndex = 0,
+                    currentItem = null,
+                    isSortingComplete = false,
+                    isTaskCompleted = false
+                )
+            }
 
             try {
                 val initialLayout = folderBarLayout.first()
@@ -530,14 +585,89 @@ class SwiperViewModel @Inject constructor(
                 }
                 processedMediaIds = latestProcessedPaths
 
+                // ----- Resolve the task: albums, order, anchor and already made decisions -----
+                val task: OrganizationTaskEntity? = if (taskId > 0L) taskRepository.getTask(taskId) else null
+                val sortOrder = task?.sortOrderValue ?: MediaSortOrder.DATE_MODIFIED_DESC
+                val anchorPath = task?.anchorMediaPath
+                val states = if (taskId > 0L) taskRepository.getStates(taskId) else emptyList()
+                taskDecidedPaths = states
+                    .filter { MediaDecision.isFinal(it.decision) }
+                    .map { it.mediaPath }
+                    .toSet()
+                // Skipped-but-not-final photos are loaded back into the "review later" bucket, so the
+                // "review skipped" action and the completion panel keep working after a restart.
+                val restoredSkips = states
+                    .filter { it.decision == MediaDecision.SKIP }
+                    .map { it.mediaPath }
+                    .toSet()
+                // A task stores its album list as JSON; a task-less session falls back to the route argument.
+                val resolvedBuckets = task
+                    ?.let { TaskBucketPathsCodec.decode(it.bucketPathsJson) }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: bucketIds
+                bucketIds = resolvedBuckets
+
+                _uiState.update {
+                    it.copy(
+                        taskId = taskId,
+                        taskTitle = task?.title.orEmpty(),
+                        sortOrder = sortOrder,
+                        processedCount = task?.processedCount ?: 0,
+                        totalCount = task?.totalCount ?: 0,
+                        sessionSkippedMediaIds = restoredSkips
+                    )
+                }
+
                 var initialItemFound = false
+                var anchorSeen = anchorPath == null
                 val allItems = mutableListOf<MediaItem>()
 
-                mediaRepository.getMediaFromBuckets(bucketIds)
+                fun committedPaths(): Set<String> =
+                    taskDecidedPaths + _uiState.value.sessionSkippedMediaIds +
+                        sessionProcessedMediaIds +
+                        _uiState.value.pendingChanges.map { it.item.id }
+
+                fun showItem(index: Int) {
+                    initialItemFound = true
+                    val snapshot = allItems.toList().sortedByMediaOrder(sortOrder)
+                    _uiState.update {
+                        it.copy(
+                            allMediaItems = snapshot,
+                            isLoading = false,
+                            currentIndex = index,
+                            currentItem = snapshot.getOrNull(index),
+                            totalCount = snapshot.size,
+                            videoPlaybackPosition = 0L,
+                            videoPlaybackSpeed = _defaultVideoSpeed,
+                            isCurrentItemPendingConversion = false
+                        )
+                    }
+                    prewarmNextImages()
+                }
+
+                mediaRepository.getMediaFromBuckets(bucketIds, sortOrder)
                     .onCompletion {
                         if (!initialItemFound) {
-                            _uiState.update {
-                                it.copy(isLoading = false, isSortingComplete = true, currentItem = null, allMediaItems = allItems.toList())
+                            val committed = committedPaths()
+                            val queued = allItems.toList().sortedByMediaOrder(sortOrder)
+                            val fallbackIndex = queued.indexOfFirst { it.id !in committed }
+                            if (fallbackIndex != -1) {
+                                showItem(fallbackIndex)
+                            } else {
+                                val finished = queued.isNotEmpty() && queued.all { it.id in committed }
+                                _uiState.update {
+                                    it.copy(
+                                        isLoading = false,
+                                        isSortingComplete = true,
+                                        currentItem = null,
+                                        allMediaItems = queued,
+                                        totalCount = queued.size,
+                                        isTaskCompleted = finished
+                                    )
+                                }
+                                if (finished && taskId > 0L) {
+                                    persistTaskProgress(completed = true)
+                                }
                             }
                         }
                     }
@@ -552,27 +682,47 @@ class SwiperViewModel @Inject constructor(
                         }
 
                         allItems.addAll(newBatch)
+                        val ordered = allItems.toList().sortedByMediaOrder(sortOrder)
 
                         if (!initialItemFound) {
-                            val allProcessedIds = sessionProcessedMediaIds + processedMediaIds + _uiState.value.sessionSkippedMediaIds
-                            val firstUnprocessedIndex = allItems.indexOfFirst { it.id !in allProcessedIds }
-                            if (firstUnprocessedIndex != -1) {
-                                initialItemFound = true
-                                _uiState.update {
-                                    it.copy(
-                                        allMediaItems = allItems.toList(),
-                                        isLoading = false,
-                                        currentIndex = firstUnprocessedIndex,
-                                        currentItem = allItems[firstUnprocessedIndex],
-                                        videoPlaybackPosition = 0L,
-                                        videoPlaybackSpeed = _defaultVideoSpeed,
-                                        isCurrentItemPendingConversion = false
-                                    )
+                            val committed = committedPaths()
+                            if (!anchorSeen) {
+                                anchorSeen = ordered.any { it.id == anchorPath }
+                            }
+
+                            if (anchorSeen) {
+                                val anchorIndex = if (anchorPath == null) -1 else ordered.indexOfFirst { it.id == anchorPath }
+                                val candidateIndex = when {
+                                    anchorIndex == -1 -> ordered.indexOfFirst { it.id !in committed }
+                                    ordered[anchorIndex].id !in committed -> anchorIndex
+                                    else -> {
+                                        // The anchor was already dealt with: resume at the nearest
+                                        // following unprocessed photo, wrapping to the start otherwise.
+                                        val after = ordered.drop(anchorIndex + 1).indexOfFirst { it.id !in committed }
+                                        if (after != -1) {
+                                            anchorIndex + 1 + after
+                                        } else {
+                                            ordered.take(anchorIndex).indexOfFirst { it.id !in committed }
+                                        }
+                                    }
                                 }
-                                prewarmNextImages()
+                                if (candidateIndex != -1) {
+                                    showItem(candidateIndex)
+                                }
                             }
                         } else {
-                            _uiState.update { it.copy(allMediaItems = allItems.toList()) }
+                            // Keep the visible card stable while the rest of the queue streams in.
+                            val state = _uiState.value
+                            val refreshedIndex = state.currentItem
+                                ?.let { current -> ordered.indexOfFirst { it.id == current.id } }
+                                ?: state.currentIndex
+                            _uiState.update {
+                                it.copy(
+                                    allMediaItems = ordered,
+                                    currentIndex = refreshedIndex.coerceIn(0, maxOf(0, ordered.lastIndex)),
+                                    totalCount = ordered.size
+                                )
+                            }
                         }
                     }
 
@@ -602,6 +752,8 @@ class SwiperViewModel @Inject constructor(
     private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false) {
         change?.let { coilPreloader.preload(listOf(it.item)) }
         prewarmNextImages()
+        // Captured before the queue advances: this is the photo that "skip" sets aside.
+        val skippedItem = if (skipCurrent) _uiState.value.currentItem else null
 
         viewModelScope.launch {
             _uiState.update { currentState ->
@@ -661,12 +813,205 @@ class SwiperViewModel @Inject constructor(
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true,
                     isCurrentItemPendingConversion = false,
+                    isTaskCompleted = isSortingComplete && newPendingChanges.isEmpty(),
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves
                 )
             }
+
+            // ----- Phase 2: remember the decision and the resume anchor right away -----
+            if (change != null) {
+                persistDecision(change)
+            } else if (skippedItem != null) {
+                // A photo set aside for later review is remembered as SKIP, but never as done: it
+                // shows up again through "review skipped items", also after the app was closed.
+                persistSkip(skippedItem)
+            }
+            // Reaching the end of the queue means the task is done, even when the snapshot count is
+            // larger than what is left to review (e.g. legacy "remember sorted media" filtering).
+            // A non-empty pending list still has to be applied, so only then is it really finished.
+            val state = _uiState.value
+            persistTaskProgress(completed = state.isSortingComplete && state.pendingChanges.isEmpty())
+        }
+    }
+
+    /**
+     * Writes the decision of one swiped item to the task, so closing the app never loses progress.
+     *
+     * "Screenshot" is only a pending conversion of an item that stays where it is, so it is stored
+     * as [MediaDecision.SKIP]: the item is not final and will come back for review.
+     */
+    private fun persistDecision(change: PendingChange) {
+        val taskId = currentTaskId
+        if (taskId <= 0L) return
+        val action = change.action
+        val item = change.item
+        val decision: String
+        var target: String? = null
+        when (action) {
+            is SwiperAction.Keep -> decision = MediaDecision.KEEP
+            is SwiperAction.Delete -> decision = MediaDecision.DELETE
+            is SwiperAction.Move -> {
+                decision = MediaDecision.MOVE
+                target = action.targetFolderPath
+            }
+            is SwiperAction.Screenshot -> decision = MediaDecision.SKIP
+            is SwiperAction.ScreenshotAndDelete -> decision = MediaDecision.DELETE
+        }
+
+        viewModelScope.launch {
+            taskRepository.saveState(
+                taskId = taskId,
+                mediaPath = item.id,
+                mediaId = 0L,
+                decision = decision,
+                targetBucketPath = target
+            )
+            // Keep the local mirror in step so the queue does not offer the same photo twice.
+            if (MediaDecision.isFinal(decision)) {
+                taskDecidedPaths = taskDecidedPaths + item.id
+            }
+        }
+    }
+
+    /**
+     * Remembers that [item] was set aside for later review.
+     *
+     * A skip is deliberately not a final decision: the photo stays in the queue's review bucket,
+     * is not counted in the progress bar and comes back through "review skipped items" even after
+     * the app was closed and the task reopened.
+     */
+    private fun persistSkip(item: MediaItem) {
+        val taskId = currentTaskId
+        if (taskId <= 0L) return
+        viewModelScope.launch {
+            taskRepository.saveState(
+                taskId = taskId,
+                mediaPath = item.id,
+                mediaId = 0L,
+                decision = MediaDecision.SKIP,
+                targetBucketPath = null
+            )
+        }
+    }
+
+    /**
+     * Forgets task decisions for [mediaPaths] (undo, discard and reset paths).
+     *
+     * Decisions are written as soon as the user swipes, so every way of taking a swipe back has to
+     * remove them again; otherwise the photo would stay hidden from the queue on the next visit even
+     * though the user cancelled it.
+     */
+    private fun clearTaskDecisions(mediaPaths: Collection<String>) {
+        val taskId = currentTaskId
+        if (taskId <= 0L || mediaPaths.isEmpty()) return
+        val paths = mediaPaths.toSet()
+        taskDecidedPaths = taskDecidedPaths - paths
+        viewModelScope.launch {
+            paths.forEach { path -> taskRepository.clearState(taskId, path) }
+            persistTaskProgress()
+        }
+    }
+
+    /**
+     * Persists [anchorMediaPath], the processed counter and the task status.
+     *
+     * Called after every decision, so the to-do list always shows a truthful progress bar and the
+     * swiper can resume exactly where the user stopped.
+     */
+    private fun persistTaskProgress(completed: Boolean = false) {
+        val taskId = currentTaskId
+        if (taskId <= 0L) return
+        val state = _uiState.value
+        val anchor = state.currentItem?.id ?: state.allMediaItems.lastOrNull()?.id
+        val total = state.allMediaItems.size.takeIf { it > 0 } ?: state.totalCount
+        // Count only what was decided for good: persisted task decisions, this session's swipes and
+        // the legacy "remember organized media" set, which also hides items from the queue.
+        // Photos skipped for later review stay out of the counter on purpose - they are still
+        // waiting for a decision, so showing them as "processed" would overstate the progress and
+        // would leave a misleading number behind after the app is closed.
+        val settled = taskDecidedPaths +
+            state.pendingChanges.map { it.item.id } +
+            (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet())
+        val processed = if (state.allMediaItems.isNotEmpty()) {
+            state.allMediaItems.count { it.id in settled }
+        } else {
+            settled.size
+        }.coerceIn(0, maxOf(total, 0))
+        val status = when {
+            completed -> TaskStatus.COMPLETED
+            // The queue ran dry: every photo either got a final decision or was skipped for later
+            // review, so there is nothing left to swipe and the task counts as finished.
+            state.isSortingComplete && total > 0 -> TaskStatus.COMPLETED
+            processed >= total && total > 0 -> TaskStatus.COMPLETED
+            else -> TaskStatus.ACTIVE
+        }
+        // When the queue runs out, everything this task can still review is done; show a full bar
+        // instead of a gap left by media that had already been organized before the task existed.
+        val reportedProcessed = if (status == TaskStatus.COMPLETED) maxOf(processed, total) else processed
+
+        viewModelScope.launch {
+            taskRepository.updateProgress(
+                taskId = taskId,
+                anchorMediaPath = anchor,
+                processedCount = reportedProcessed,
+                totalCount = total,
+                status = status
+            )
+            _uiState.update {
+                it.copy(
+                    processedCount = reportedProcessed,
+                    totalCount = total,
+                    isTaskCompleted = status == TaskStatus.COMPLETED
+                )
+            }
+        }
+    }
+
+    /** Opens or closes the sort-order menu in the swiper top bar. */
+    fun toggleSortOrderMenu() {
+        _uiState.update { it.copy(showSortOrderMenu = !it.showSortOrderMenu) }
+    }
+
+    fun dismissSortOrderMenu() {
+        _uiState.update { it.copy(showSortOrderMenu = false) }
+    }
+
+    /**
+     * Re-orders the queue with [order], keeps the item being viewed in front of the user and
+     * stores the choice on the task so a relaunch uses the same order.
+     */
+    fun changeSortOrder(order: MediaSortOrder) {
+        val state = _uiState.value
+        if (state.sortOrder == order) {
+            dismissSortOrderMenu()
+            return
+        }
+        val currentId = state.currentItem?.id
+        val reordered = state.allMediaItems.sortedByMediaOrder(order)
+        val newIndex = if (currentId == null) {
+            state.currentIndex.coerceIn(0, maxOf(0, reordered.lastIndex))
+        } else {
+            reordered.indexOfFirst { it.id == currentId }.takeIf { it != -1 }
+                ?: state.currentIndex.coerceIn(0, maxOf(0, reordered.lastIndex))
+        }
+
+        _uiState.update {
+            it.copy(
+                sortOrder = order,
+                allMediaItems = reordered,
+                currentIndex = newIndex,
+                currentItem = reordered.getOrNull(newIndex),
+                showSortOrderMenu = false
+            )
+        }
+        prewarmNextImages()
+
+        val taskId = currentTaskId
+        if (taskId > 0L) {
+            viewModelScope.launch { taskRepository.changeSortOrder(taskId, order) }
         }
     }
 
@@ -1000,6 +1345,12 @@ class SwiperViewModel @Inject constructor(
                     groupedMoves = summary.groupedMoves
                 )}
                 savedStateHandle["pendingChanges"] = null
+
+                // Applied changes are final: fold them into the task and refresh its counters.
+                if (currentTaskId > 0L) {
+                    originalChanges.forEach { persistDecision(it) }
+                    persistTaskProgress()
+                }
             }
         } else {
             _uiState.update { it.copy(
@@ -1074,7 +1425,7 @@ class SwiperViewModel @Inject constructor(
 
             _uiState.update { it.copy(toastMessage = context.getString(R.string.forget_success_toast, File(folderPath).name)) }
             // Re-initialize media to reflect the changes immediately
-            initializeMedia(bucketIds)
+            reloadTask()
         }
     }
 
@@ -1311,10 +1662,15 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun confirmExit() {
+        // Leaving with changes that were never applied to the files must not keep them marked as
+        // done in the task, otherwise the photos would silently vanish from the queue.
+        val unapplied = _uiState.value.pendingChanges.map { it.item.id }
         viewModelScope.launch {
             logJitSummary()
             sessionHiddenTargetFolders.value = emptySet()
-            _uiState.update { it.copy(showConfirmExitDialog = false) }
+            _uiState.update { it.copy(showConfirmExitDialog = false, pendingChanges = emptyList()) }
+            savedStateHandle["pendingChanges"] = null
+            clearTaskDecisions(unapplied)
             _navigationEvent.emit(NavigationEvent.NavigateUp)
         }
     }
@@ -1354,6 +1710,7 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun revertChange(changeToRevert: PendingChange) {
+        clearTaskDecisions(listOf(changeToRevert.item.id))
         _uiState.update { currentState ->
             val updatedPendingChanges = currentState.pendingChanges.filterNot { it.timestamp == changeToRevert.timestamp }
             savedStateHandle["pendingChanges"] = ArrayList(updatedPendingChanges)
@@ -1399,6 +1756,7 @@ class SwiperViewModel @Inject constructor(
 
 
     fun resetPendingChanges() {
+        clearTaskDecisions(_uiState.value.pendingChanges.map { it.item.id })
         _uiState.update { currentState ->
             val emptyChanges = emptyList<PendingChange>()
             val summary = processSummaryLists(emptyChanges, currentState.folderIdToNameMap)
@@ -1432,6 +1790,9 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun reviewSkippedItems() {
+        // The skip marker is persisted too, so it has to go when the review starts; otherwise the
+        // photos would be filtered out again the next time this task is opened.
+        clearTaskDecisions(_uiState.value.sessionSkippedMediaIds)
         _uiState.update { currentState ->
             if (currentState.sessionSkippedMediaIds.isEmpty()) return@update currentState
 
@@ -1463,7 +1824,7 @@ class SwiperViewModel @Inject constructor(
                 toastMessage = context.getString(R.string.sorted_media_reset_toast),
                 sessionSkippedMediaIds = emptySet()
             ) }
-            initializeMedia(bucketIds)
+            reloadTask()
         }
     }
 
@@ -1543,3 +1904,4 @@ sealed class SwiperAction : Parcelable {
     @Parcelize
     data class ScreenshotAndDelete(val item: MediaItem, val timestampMicros: Long = -1L) : SwiperAction()
 }
+
