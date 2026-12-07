@@ -20,12 +20,7 @@ package com.cleansweep.di
 import android.content.Context
 import androidx.room.Room
 import com.cleansweep.data.db.CleanSweepDatabase
-import com.cleansweep.data.db.dao.FileSignatureDao
 import com.cleansweep.data.db.dao.FolderDetailsDao
-import com.cleansweep.data.db.dao.PHashDao
-import com.cleansweep.data.db.dao.ScanResultCacheDao
-import com.cleansweep.data.db.dao.SimilarityDenialDao
-import com.cleansweep.data.db.dao.UnreadableFileCacheDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -44,45 +39,12 @@ object DatabaseModule {
             context,
             CleanSweepDatabase::class.java,
             CleanSweepDatabase.DATABASE_NAME
-        ).addMigrations(
-            CleanSweepDatabase.MIGRATION_1_2,
-            CleanSweepDatabase.MIGRATION_2_3
         ).build()
-    }
-
-    @Provides
-    @Singleton
-    fun provideFileSignatureDao(database: CleanSweepDatabase): FileSignatureDao {
-        return database.fileSignatureDao()
-    }
-
-    @Provides
-    @Singleton
-    fun providePHashDao(database: CleanSweepDatabase): PHashDao {
-        return database.pHashDao()
     }
 
     @Provides
     @Singleton
     fun provideFolderDetailsDao(database: CleanSweepDatabase): FolderDetailsDao {
         return database.folderDetailsDao()
-    }
-
-    @Provides
-    @Singleton
-    fun provideUnreadableFileCacheDao(database: CleanSweepDatabase): UnreadableFileCacheDao {
-        return database.unreadableFileCacheDao()
-    }
-
-    @Provides
-    @Singleton
-    fun provideScanResultCacheDao(database: CleanSweepDatabase): ScanResultCacheDao {
-        return database.scanResultCacheDao()
-    }
-
-    @Provides
-    @Singleton
-    fun provideSimilarityDenialDao(database: CleanSweepDatabase): SimilarityDenialDao {
-        return database.similarityDenialDao()
     }
 }

@@ -64,32 +64,17 @@ fun OnboardingScreen(
         OnboardingPage(
             titleRes = R.string.onboarding_p1_title,
             descriptionRes = R.string.onboarding_p1_desc,
-            icon = Icons.Default.PhotoLibrary
+            icon = Icons.Default.SwapHoriz
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p2_title,
             descriptionRes = R.string.onboarding_p2_desc,
-            icon = Icons.Default.SwapHoriz
+            icon = Icons.Default.FolderOpen
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p3_title,
             descriptionRes = R.string.onboarding_p3_desc,
-            icon = Icons.Default.FolderOpen
-        ),
-        OnboardingPage(
-            titleRes = R.string.onboarding_p4_title,
-            descriptionRes = R.string.onboarding_p4_desc,
-            icon = Icons.Default.ControlPointDuplicate
-        ),
-        OnboardingPage(
-            titleRes = R.string.onboarding_p5_title,
-            descriptionRes = R.string.onboarding_p5_desc,
-            icon = Icons.Default.VideoLibrary
-        ),
-        OnboardingPage(
-            titleRes = R.string.onboarding_p6_title,
-            descriptionRes = R.string.onboarding_p6_desc,
-            icon = Icons.Default.Speed
+            icon = Icons.Default.Storage
         )
     )
 
@@ -223,6 +208,8 @@ fun OnboardingScreen(
             ) { page ->
                 OnboardingPageContent(
                     page = pages[page],
+                    isLastPage = page == pages.lastIndex,
+                    hasAllFilesAccess = hasAllFilesAccess,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -380,6 +367,8 @@ fun OnboardingScreen(
 @Composable
 private fun OnboardingPageContent(
     page: OnboardingPage,
+    isLastPage: Boolean = false,
+    hasAllFilesAccess: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -428,6 +417,32 @@ private fun OnboardingPageContent(
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.2
         )
+
+        if (isLastPage) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = if (hasAllFilesAccess) Icons.Default.CheckCircle else Icons.Default.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (hasAllFilesAccess) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (hasAllFilesAccess) R.string.onboarding_permission_granted
+                        else R.string.onboarding_permission_missing
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (hasAllFilesAccess) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error
+                )
+            }
+        }
     }
 }
 

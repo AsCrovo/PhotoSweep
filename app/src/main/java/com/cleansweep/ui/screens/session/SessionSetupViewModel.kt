@@ -499,7 +499,7 @@ class SessionSetupViewModel @Inject constructor(
 
     fun markFolderAsSorted(folder: FolderDetails) {
         viewModelScope.launch {
-            val shouldShowDialog = preferencesRepository.showConfirmMarkAsSortedFlow.first()
+            val shouldShowDialog = preferencesRepository.showConfirmGeneralOperationsFlow.first()
             if (shouldShowDialog) {
                 _uiState.update { it.copy(
                     showMarkAsSortedConfirmation = true,
@@ -517,7 +517,7 @@ class SessionSetupViewModel @Inject constructor(
             if (folderPaths.isEmpty()) return@launch
 
             if (_uiState.value.dontAskAgainMarkAsSorted) {
-                preferencesRepository.setShowConfirmMarkAsSorted(false)
+                preferencesRepository.setShowConfirmGeneralOperations(false)
             }
             performMarkFoldersAsSorted(folderPaths)
         }
@@ -690,7 +690,7 @@ class SessionSetupViewModel @Inject constructor(
                 return@launch
             }
 
-            val shouldShowDialog = preferencesRepository.showConfirmMarkAsSortedFlow.first()
+            val shouldShowDialog = preferencesRepository.showConfirmGeneralOperationsFlow.first()
             if (shouldShowDialog) {
                 _uiState.update { it.copy(
                     showMarkAsSortedConfirmation = true,

@@ -22,11 +22,15 @@ android {
         jvmToolchain(17)
     }
     signingConfigs {
-        create("release") {
-            // Retrieve keystore path and alias from gradle.properties
-            // Android Studio will prompt for passwords when generating signed builds.
-            storeFile = file(project.properties["CLEANSWEEP_RELEASE_STORE_FILE"] as String)
-            keyAlias = project.properties["CLEANSWEEP_RELEASE_KEY_ALIAS"] as String
+        // Release signing is optional: it is only configured when the keystore
+        // properties are present, so debug builds never depend on them.
+        val releaseStoreFile = project.properties["CLEANSWEEP_RELEASE_STORE_FILE"] as String?
+        val releaseKeyAlias = project.properties["CLEANSWEEP_RELEASE_KEY_ALIAS"] as String?
+        if (releaseStoreFile != null && releaseKeyAlias != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                keyAlias = releaseKeyAlias
+            }
         }
     }
 
@@ -35,7 +39,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.cleansweep"
+        applicationId = "com.photosweep"
         minSdk = 29
         targetSdk = 36
         versionCode = 2
@@ -51,7 +55,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -85,13 +89,16 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            val appName = "cleansweep"
             val versionName = output.versionName.get()
             val buildType = variant.buildType
 
-            (output as? com.android.build.api.variant.impl.VariantOutputImpl)?.outputFileName?.set(
-                "$appName-v$versionName-$buildType.apk"
-            )
+            // Keep the default debug APK name (app-debug.apk) so CI scripts can
+            // rely on a stable path; only release builds get a descriptive name.
+            if (buildType != "debug") {
+                (output as? com.android.build.api.variant.impl.VariantOutputImpl)?.outputFileName?.set(
+                    "photosweep-v$versionName-$buildType.apk"
+                )
+            }
         }
     }
 }
@@ -145,8 +152,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.7")
     implementation("androidx.compose.material3:material3-window-size-class:1.4.0")
 
-    implementation("com.google.dagger:hilt-android:2.59")
-    ksp("com.google.dagger:hilt-compiler:2.59")
+    implementation("com.google.dagger:hilt-android:2.57.1")
+    ksp("com.google.dagger:hilt-compiler:2.57.1")
     implementation("androidx.hilt:hilt-navigation-compose:1.3.0")
 
     // Room

@@ -25,21 +25,17 @@ import androidx.lifecycle.viewModelScope
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
-import com.cleansweep.data.repository.DuplicateScanScope
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.FolderSelectionMode
 import com.cleansweep.data.repository.PreferencesRepository
-import com.cleansweep.data.repository.SimilarityThresholdLevel
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
-import com.cleansweep.domain.repository.DuplicatesRepository
 import com.cleansweep.domain.repository.MediaRepository
-import com.cleansweep.domain.usecase.SimilarFinderUseCase
 import com.cleansweep.util.HiddenFileFilter
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
@@ -84,12 +80,7 @@ data class SettingsUiState(
     val isIndexing: Boolean = false, // For the long-running full scan
     val isSearchActive: Boolean = false,
     val searchQuery: String = "",
-    val showDuplicateScanScopeDialog: Boolean = false,
-    val showDuplicateScanScopeFolderSearch: Boolean = false,
-    val isSearchingForIncludeList: Boolean = true,
-    val unindexedFilePaths: List<String> = emptyList(),
-    val showUnindexedFilesDialog: Boolean = false,
-    val showHiddenUnindexedFiles: Boolean = false
+    val unindexedFilePaths: List<String> = emptyList()
 )
 
 @OptIn(FlowPreview::class)
@@ -98,8 +89,6 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesRepository: PreferencesRepository,
     private val mediaRepository: MediaRepository,
-    private val duplicatesRepository: DuplicatesRepository,
-    private val similarFinderUseCase: SimilarFinderUseCase,
     private val appLifecycleEventBus: AppLifecycleEventBus,
     private val folderUpdateEventBus: FolderUpdateEventBus,
     val folderSearchManager: FolderSearchManager
@@ -113,14 +102,6 @@ class SettingsViewModel @Inject constructor(
         .debounce(200L)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-
-    val displayedUnindexedFiles: StateFlow<List<String>> = uiState.map { state ->
-        if (state.showHiddenUnindexedFiles) {
-            state.unindexedFilePaths
-        } else {
-            state.unindexedFilePaths.filterNot { HiddenFileFilter.isUiHidden(it) }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val currentTheme: StateFlow<AppTheme> = preferencesRepository.themeFlow
         .stateIn(
@@ -334,37 +315,33 @@ class SettingsViewModel @Inject constructor(
                 initialValue = "90"
             )
 
-    val similarityThresholdLevel: StateFlow<SimilarityThresholdLevel> =
-        preferencesRepository.similarityThresholdLevelFlow
+    val showConfirmDangerousOperations: StateFlow<Boolean> =
+        preferencesRepository.showConfirmDangerousOperationsFlow
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000),
-                initialValue = SimilarityThresholdLevel.BALANCED
+                initialValue = true
             )
 
-    val duplicateScanScope: StateFlow<DuplicateScanScope> =
-        preferencesRepository.duplicateScanScopeFlow
+    val showConfirmGeneralOperations: StateFlow<Boolean> =
+        preferencesRepository.showConfirmGeneralOperationsFlow
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000),
-                initialValue = DuplicateScanScope.ALL_FILES
+                initialValue = true
             )
 
-    val duplicateScanIncludeList: StateFlow<Set<String>> =
-        preferencesRepository.duplicateScanIncludeListFlow
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = emptySet()
-            )
+    fun setShowConfirmDangerousOperations(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShowConfirmDangerousOperations(enabled)
+        }
+    }
 
-    val duplicateScanExcludeList: StateFlow<Set<String>> =
-        preferencesRepository.duplicateScanExcludeListFlow
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = emptySet()
-            )
+    fun setShowConfirmGeneralOperations(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShowConfirmGeneralOperations(enabled)
+        }
+    }
 
     val unselectAllInSearchScope: StateFlow<UnselectScanScope> =
         preferencesRepository.unselectAllInSearchScopeFlow
@@ -699,19 +676,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setSimilarityThresholdLevel(level: SimilarityThresholdLevel) {
-        if (level == similarityThresholdLevel.value) return
-        performSimilarityThresholdChange(level)
-    }
-
-    private fun performSimilarityThresholdChange(level: SimilarityThresholdLevel) {
-        viewModelScope.launch {
-            // Clearing results is sufficient when the threshold changes.
-            duplicatesRepository.clearAllScanResults()
-            preferencesRepository.setSimilarityThresholdLevel(level)
-        }
-    }
-
     fun setAddFavoriteToTargetByDefault(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setAddFavoriteToTargetByDefault(enabled)
@@ -748,7 +712,7 @@ class SettingsViewModel @Inject constructor(
                 showToast(context.getString(R.string.no_history_to_reset))
                 return@launch
             }
-            val shouldShowDialog = preferencesRepository.showConfirmResetAllHistoryFlow.first()
+            val shouldShowDialog = preferencesRepository.showConfirmDangerousOperationsFlow.first()
             if (shouldShowDialog) {
                 _uiState.update { it.copy(showResetHistoryConfirmation = true) }
             } else {
@@ -768,7 +732,7 @@ class SettingsViewModel @Inject constructor(
     fun confirmResetHistory() {
         viewModelScope.launch {
             if (_uiState.value.dontAskAgainResetHistory) {
-                preferencesRepository.setShowConfirmResetAllHistory(false)
+                preferencesRepository.setShowConfirmDangerousOperations(false)
             }
             performResetProcessedMediaIds()
         }
@@ -786,7 +750,7 @@ class SettingsViewModel @Inject constructor(
 
     fun forgetSortedMediaInFolder(folderPath: String) {
         viewModelScope.launch {
-            val shouldShowDialog = preferencesRepository.showConfirmForgetFolderFlow.first()
+            val shouldShowDialog = preferencesRepository.showConfirmGeneralOperationsFlow.first()
             if (shouldShowDialog) {
                 _uiState.update {
                     it.copy(
@@ -806,7 +770,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val folderPath = _uiState.value.folderToForget ?: return@launch
             if (_uiState.value.dontAskAgainForgetFolder) {
-                preferencesRepository.setShowConfirmForgetFolder(false)
+                preferencesRepository.setShowConfirmGeneralOperations(false)
             }
             performForgetSortedMediaInFolder(folderPath)
         }
@@ -836,7 +800,7 @@ class SettingsViewModel @Inject constructor(
                 return@launch
             }
 
-            val shouldShowDialog = preferencesRepository.showConfirmResetSourceFavsFlow.first()
+            val shouldShowDialog = preferencesRepository.showConfirmGeneralOperationsFlow.first()
             if (shouldShowDialog) {
                 _uiState.update { it.copy(showResetSourceFavoritesConfirmation = true) }
             } else {
@@ -848,7 +812,7 @@ class SettingsViewModel @Inject constructor(
     fun confirmClearSourceFavorites() {
         viewModelScope.launch {
             if (_uiState.value.dontAskAgainResetSourceFavorites) {
-                preferencesRepository.setShowConfirmResetSourceFavs(false)
+                preferencesRepository.setShowConfirmGeneralOperations(false)
             }
             performClearSourceFavorites()
         }
@@ -870,7 +834,7 @@ class SettingsViewModel @Inject constructor(
                 return@launch
             }
 
-            val shouldShowDialog = preferencesRepository.showConfirmResetTargetFavsFlow.first()
+            val shouldShowDialog = preferencesRepository.showConfirmGeneralOperationsFlow.first()
             if (shouldShowDialog) {
                 _uiState.update { it.copy(showResetTargetFavoritesConfirmation = true) }
             } else {
@@ -882,7 +846,7 @@ class SettingsViewModel @Inject constructor(
     fun confirmClearTargetFavorites() {
         viewModelScope.launch {
             if (_uiState.value.dontAskAgainResetTargetFavorites) {
-                preferencesRepository.setShowConfirmResetTargetFavs(false)
+                preferencesRepository.setShowConfirmGeneralOperations(false)
             }
             performClearTargetFavorites()
         }
@@ -935,7 +899,6 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { it.copy(
             showDefaultPathSearchDialog = false,
             showForgetMediaSearchDialog = false,
-            showDuplicateScanScopeFolderSearch = false
         ) }
     }
 
@@ -1007,21 +970,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun showUnindexedFilesDialog() {
-        if (_uiState.value.unindexedFilePaths.isNotEmpty()) {
-            _uiState.update { it.copy(showUnindexedFilesDialog = true) }
-        }
-    }
-
-    fun dismissUnindexedFilesDialog() {
-        _uiState.update { it.copy(showUnindexedFilesDialog = false, showHiddenUnindexedFiles = false) }
-    }
-
-    fun toggleShowHiddenUnindexedFiles() {
-        _uiState.update { it.copy(showHiddenUnindexedFiles = !it.showHiddenUnindexedFiles) }
-    }
-
-
     private fun showToast(message: String) {
         _uiState.update { it.copy(toastMessage = message) }
     }
@@ -1030,69 +978,4 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { it.copy(toastMessage = null) }
     }
 
-    // --- Duplicate Scan Scope ---
-    fun showDuplicateScanScopeDialog() {
-        _uiState.update { it.copy(showDuplicateScanScopeDialog = true) }
-    }
-
-    fun dismissDuplicateScanScopeDialog() {
-        _uiState.update { it.copy(showDuplicateScanScopeDialog = false) }
-    }
-
-    fun setDuplicateScanScope(scope: DuplicateScanScope) {
-        viewModelScope.launch {
-            preferencesRepository.setDuplicateScanScope(scope)
-        }
-    }
-
-    fun setUnselectAllInSearchScope(scope: UnselectScanScope) {
-        viewModelScope.launch {
-            preferencesRepository.setUnselectAllInSearchScope(scope)
-        }
-    }
-
-    fun showDuplicateScanScopeFolderSearch(isForIncludeList: Boolean) {
-        viewModelScope.launch {
-            val currentList = if (isForIncludeList) {
-                duplicateScanIncludeList.value
-            } else {
-                duplicateScanExcludeList.value
-            }
-            folderSearchManager.prepareForSearch(
-                initialPath = defaultAlbumCreationPath.value.ifBlank { null },
-                coroutineScope = viewModelScope,
-                excludedFolders = currentList
-            )
-            _uiState.update { it.copy(
-                showDuplicateScanScopeFolderSearch = true,
-                isSearchingForIncludeList = isForIncludeList
-            ) }
-        }
-    }
-
-    fun addFolderToScanScopeList(path: String) {
-        viewModelScope.launch {
-            if (_uiState.value.isSearchingForIncludeList) {
-                val newList = duplicateScanIncludeList.value.toMutableSet().apply { add(path) }
-                preferencesRepository.setDuplicateScanIncludeList(newList)
-            } else {
-                val newList = duplicateScanExcludeList.value.toMutableSet().apply { add(path) }
-                preferencesRepository.setDuplicateScanExcludeList(newList)
-            }
-        }
-        dismissFolderSearchDialog()
-    }
-
-    fun removeFolderFromScanScopeList(path: String) {
-        viewModelScope.launch {
-            val scope = duplicateScanScope.value
-            if (scope == DuplicateScanScope.INCLUDE_LIST) {
-                val newList = duplicateScanIncludeList.value.toMutableSet().apply { remove(path) }
-                preferencesRepository.setDuplicateScanIncludeList(newList)
-            } else if (scope == DuplicateScanScope.EXCLUDE_LIST) {
-                val newList = duplicateScanExcludeList.value.toMutableSet().apply { remove(path) }
-                preferencesRepository.setDuplicateScanExcludeList(newList)
-            }
-        }
-    }
 }

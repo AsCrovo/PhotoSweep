@@ -73,18 +73,6 @@ enum class FolderNameLayout {
     HIDDEN
 }
 
-enum class SimilarityThresholdLevel {
-    STRICT,
-    BALANCED,
-    LOOSE
-}
-
-enum class DuplicateScanScope {
-    ALL_FILES,
-    INCLUDE_LIST,
-    EXCLUDE_LIST
-}
-
 enum class SwipeDownAction {
     NONE,
     MOVE_TO_EDIT,
@@ -147,25 +135,17 @@ class PreferencesRepository @Inject constructor(
         val ACCENT_COLOR_KEY = stringPreferencesKey("accent_color_key")
         val BOTTOM_BAR_EXPANDED = booleanPreferencesKey("bottom_bar_expanded")
         val UNFAVORITE_REMOVES_FROM_BAR = booleanPreferencesKey("unfavorite_removes_from_bar")
-        val HAS_RUN_DUPLICATE_SCAN_ONCE = booleanPreferencesKey("has_run_duplicate_scan_once")
         val SCREENSHOT_DELETES_VIDEO = booleanPreferencesKey("screenshot_deletes_video")
         val SCREENSHOT_JPEG_QUALITY = stringPreferencesKey("screenshot_jpeg_quality")
-        val SIMILARITY_THRESHOLD_LEVEL = stringPreferencesKey("similarity_threshold_level")
         val HIDE_SWIPER_SKIP_BUTTON = booleanPreferencesKey("hide_swiper_skip_button")
-        val DUPLICATE_SCAN_SCOPE = stringPreferencesKey("duplicate_scan_scope")
-        val DUPLICATE_SCAN_INCLUDE_LIST = stringPreferencesKey("duplicate_scan_include_list")
-        val DUPLICATE_SCAN_EXCLUDE_LIST = stringPreferencesKey("duplicate_scan_exclude_list")
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
 
         val DEFAULT_VIDEO_SPEED = floatPreferencesKey("default_video_speed")
 
         // Dialog Confirmation Preferences
-        val SHOW_CONFIRM_MARK_AS_SORTED = booleanPreferencesKey("show_confirm_mark_as_sorted")
-        val SHOW_CONFIRM_RESET_ALL_HISTORY = booleanPreferencesKey("show_confirm_reset_all_history")
-        val SHOW_CONFIRM_FORGET_FOLDER = booleanPreferencesKey("show_confirm_forget_folder")
-        val SHOW_CONFIRM_RESET_SOURCE_FAVS = booleanPreferencesKey("show_confirm_reset_source_favs")
-        val SHOW_CONFIRM_RESET_TARGET_FAVS = booleanPreferencesKey("show_confirm_reset_target_favs")
-        val SHOW_CONFIRM_DELETE_ALL_EXACT = booleanPreferencesKey("show_confirm_delete_all_exact")
+        // The six original per-dialog "don't ask again" flags are collapsed into two tiers.
+        val SHOW_CONFIRM_DANGEROUS = booleanPreferencesKey("show_confirm_dangerous_operations")
+        val SHOW_CONFIRM_GENERAL = booleanPreferencesKey("show_confirm_general_operations")
         val UNSELECT_ALL_IN_SEARCH_SCOPE = stringPreferencesKey("unselect_all_in_search_scope")
     }
 
@@ -305,11 +285,6 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val hasRunDuplicateScanOnceFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences ->
-            preferences[PreferencesKeys.HAS_RUN_DUPLICATE_SCAN_ONCE] ?: false
-        }
-
     val addFavoriteToTargetByDefaultFlow: Flow<Boolean> = context.dataStore.data
         .map { preferences ->
             preferences[PreferencesKeys.ADD_FAVORITE_TO_TARGET_BY_DEFAULT] ?: true
@@ -422,57 +397,14 @@ class PreferencesRepository @Inject constructor(
             preferences[PreferencesKeys.SCREENSHOT_JPEG_QUALITY] ?: "90"
         }
 
-    val similarityThresholdLevelFlow: Flow<SimilarityThresholdLevel> = context.dataStore.data
-        .map { preferences ->
-            val levelName = preferences[PreferencesKeys.SIMILARITY_THRESHOLD_LEVEL] ?: SimilarityThresholdLevel.BALANCED.name
-            try {
-                SimilarityThresholdLevel.valueOf(levelName)
-            } catch (e: IllegalArgumentException) {
-                SimilarityThresholdLevel.BALANCED
-            }
-        }
-
-    val duplicateScanScopeFlow: Flow<DuplicateScanScope> = context.dataStore.data
-        .map { preferences ->
-            val scopeName = preferences[PreferencesKeys.DUPLICATE_SCAN_SCOPE] ?: DuplicateScanScope.ALL_FILES.name
-            try {
-                DuplicateScanScope.valueOf(scopeName)
-            } catch (e: IllegalArgumentException) {
-                DuplicateScanScope.ALL_FILES
-            }
-        }
-
-    val duplicateScanIncludeListFlow: Flow<Set<String>> = context.dataStore.data
-        .map { preferences ->
-            val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] ?: ""
-            if (listString.isEmpty()) emptySet() else listString.split(",").filter { it.isNotBlank() }.toSet()
-        }
-
-    val duplicateScanExcludeListFlow: Flow<Set<String>> = context.dataStore.data
-        .map { preferences ->
-            val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] ?: ""
-            if (listString.isEmpty()) emptySet() else listString.split(",").filter { it.isNotBlank() }.toSet()
-        }
-
-
     // Dialog Confirmation Flows
-    val showConfirmMarkAsSortedFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED] ?: true }
+    // Tier 1: destructive operations (reset all history, etc.)
+    val showConfirmDangerousOperationsFlow: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_DANGEROUS] ?: true }
 
-    val showConfirmResetAllHistoryFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY] ?: true }
-
-    val showConfirmForgetFolderFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER] ?: true }
-
-    val showConfirmResetSourceFavsFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS] ?: true }
-
-    val showConfirmResetTargetFavsFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS] ?: true }
-
-    val showConfirmDeleteAllExactFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT] ?: true }
+    // Tier 2: ordinary operations (mark as sorted, forget folder, reset favorites)
+    val showConfirmGeneralOperationsFlow: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_GENERAL] ?: true }
 
     val unselectAllInSearchScopeFlow: Flow<UnselectScanScope> = context.dataStore.data
         .map { preferences ->
@@ -787,36 +719,6 @@ class PreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun setSimilarityThresholdLevel(level: SimilarityThresholdLevel) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SIMILARITY_THRESHOLD_LEVEL] = level.name
-        }
-    }
-
-    suspend fun setDuplicateScanScope(scope: DuplicateScanScope) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DUPLICATE_SCAN_SCOPE] = scope.name
-        }
-    }
-
-    suspend fun setDuplicateScanIncludeList(folders: Set<String>) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] = folders.joinToString(",")
-        }
-    }
-
-    suspend fun setDuplicateScanExcludeList(folders: Set<String>) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] = folders.joinToString(",")
-        }
-    }
-
-    suspend fun setHasRunDuplicateScanOnce() {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.HAS_RUN_DUPLICATE_SCAN_ONCE] = true
-        }
-    }
-
     suspend fun updateFolderPath(oldPath: String, newPath: String) {
         context.dataStore.edit { preferences ->
             val keysToUpdate = listOf(
@@ -824,9 +726,7 @@ class PreferencesRepository @Inject constructor(
                 PreferencesKeys.TARGET_FAVORITE_FOLDERS,
                 PreferencesKeys.PREVIOUS_BUCKETS,
                 KEY_DEFAULT_ALBUM_PATH,
-                PreferencesKeys.PERMANENTLY_SORTED_FOLDERS,
-                PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST,
-                PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST
+                PreferencesKeys.PERMANENTLY_SORTED_FOLDERS
             )
 
             keysToUpdate.forEach { key ->
@@ -880,38 +780,18 @@ class PreferencesRepository @Inject constructor(
     }
 
     // Dialog Confirmation Setters
-    suspend fun setShowConfirmMarkAsSorted(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED] = enabled }
+    suspend fun setShowConfirmDangerousOperations(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_DANGEROUS] = enabled }
     }
 
-    suspend fun setShowConfirmResetAllHistory(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY] = enabled }
-    }
-
-    suspend fun setShowConfirmForgetFolder(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER] = enabled }
-    }
-
-    suspend fun setShowConfirmResetSourceFavs(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS] = enabled }
-    }
-
-    suspend fun setShowConfirmResetTargetFavs(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS] = enabled }
-    }
-
-    suspend fun setShowConfirmDeleteAllExact(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT] = enabled }
+    suspend fun setShowConfirmGeneralOperations(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_GENERAL] = enabled }
     }
 
     suspend fun resetDialogConfirmations() {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT] = true
+            preferences[PreferencesKeys.SHOW_CONFIRM_DANGEROUS] = true
+            preferences[PreferencesKeys.SHOW_CONFIRM_GENERAL] = true
         }
     }
 

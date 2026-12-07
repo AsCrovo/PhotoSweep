@@ -85,7 +85,6 @@ fun SessionSetupScreen(
     windowSizeClass: WindowSizeClass,
     onStartSession: (List<String>) -> Unit,
     onNavigateToSettings: () -> Unit,
-    onNavigateToDuplicates: () -> Unit,
     viewModel: SessionSetupViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -212,7 +211,6 @@ fun SessionSetupScreen(
             } else {
                 DefaultTopAppBar(
                     uiState = uiState,
-                    onNavigateToDuplicates = onNavigateToDuplicates,
                     onSortOptionChange = viewModel::changeSortOption,
                     onNavigateToSettings = onNavigateToSettings
                 )
@@ -548,7 +546,6 @@ private fun NoSearchResultsMessage(searchQuery: String, modifier: Modifier = Mod
 @Composable
 private fun DefaultTopAppBar(
     uiState: SessionSetupUiState,
-    onNavigateToDuplicates: () -> Unit,
     onSortOptionChange: (FolderSortOption) -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
@@ -556,16 +553,6 @@ private fun DefaultTopAppBar(
         title = { Text(stringResource(R.string.select_folders_title)) },
         actions = {
             var showSortMenu by remember { mutableStateOf(false) }
-
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text(stringResource(R.string.find_duplicates)) } },
-                state = rememberTooltipState()
-            ) {
-                IconButton(onClick = onNavigateToDuplicates) {
-                    Icon(Icons.Default.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
-                }
-            }
 
             Box {
                 TooltipBox(

@@ -16,7 +16,7 @@
   ~ along with this program. If not, see <https://www.gnu.org/licenses/>.
   -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">CleanSweep</string>
+    <string name="app_name">PhotoSweep</string>
 
     <!-- General / Common -->
     <string name="confirm">Conferma</string>
@@ -77,9 +77,6 @@
     <string name="no_media_folders_desc">Può succedere su un nuovo dispositivo. Prova ad aggiungere foto o video, o trascina verso il basso per scansionare di nuovo.</string>
     <string name="no_results_found">Nessun risultato trovato</string>
     <string name="no_search_results_desc">La ricerca per \"%1$s\" non ha trovato nomi di cartelle corrispondenti.</string>
-    <string name="find_duplicates">Trova Duplicati</string>
-    <string name="scanning_progress_title">Cercando Duplicati</string>
-    <string name="scan_complete_title">Scansione Completata</string>
     <string name="sort">Ordina</string>
     <string name="sort_name_az">Nome (A-Z)</string>
     <string name="sort_name_za">Nome (Z-A)</string>
@@ -203,43 +200,17 @@
     </plurals>
 
     <!-- Duplicates Screen -->
-    <string name="duplicate_finder_title">Trova Duplicati</string>
-    <string name="scanning_phase">Scansione in corso…</string>
-    <string name="scanning_preparing_phase">Preparazione…</string>
-    <string name="scanning_cancelling_phase">Annullamento…</string>
     <plurals name="scan_result_title">
         <item quantity="one">Risultato Scansione (1 gruppo)</item>
         <item quantity="many">Risultato Scansione (%1$d gruppi)</item>
         <item quantity="other">Risultato Scansione (%1$d gruppi)</item>
     </plurals>
-    <string name="delete_all_exact_duplicates">Elimina Tutti i Duplicati Esatti</string>
-    <string name="new_scan">Nuova Scansione</string>
-    <string name="change_grid_columns">Cambia colonne griglia</string>
     <string name="toggle_view_mode">Cambia Modalità Visualizzazione</string>
-    <string name="confirm_deletion_title">Conferma Eliminazione</string>
-    <string name="confirm_deletion_body">Sei sicuro di voler eliminare definitivamente i file selezionati? Questa azione non può essere annullata.</string>
-    <string name="delete_all_exact_title">Eliminare Tutti i Duplicati Esatti?</string>
-    <string name="delete_all_exact_body">Questo manterrà automaticamente il file più vecchio in ogni gruppo di duplicati esatti ed eliminerà il resto.\n\nNota: anche i gruppi contrassegnati come duplicati esatti potrebbero avere falsi positivi. Si consiglia la revisione manuale.</string>
-    <string name="do_not_ask_again">Non chiedere più</string>
-    <string name="delete_all">Elimina Tutto</string>
-    <string name="view_group_title">Visualizza Gruppo</string>
     <plurals name="view_group_items_title">
         <item quantity="one">Visualizza Gruppo (1 elemento)</item>
         <item quantity="many">Visualizza Gruppo (%1$d elementi)</item>
         <item quantity="other">Visualizza Gruppo (%1$d elementi)</item>
     </plurals>
-    <string name="change_layout_columns">Cambia colonne layout</string>
-    <string name="keep_oldest">Tieni Più Vecchio</string>
-    <string name="keep_newest">Tieni Più Nuovo</string>
-    <string name="flag_as_incorrect">Segnala come errato</string>
-    <string name="hide_group">Nascondi gruppo</string>
-    <string name="scan_exact_duplicates_title">Duplicati Esatti</string>
-    <string name="scan_exact_duplicates_desc">Trova file identici al 100%.</string>
-    <string name="scan_similar_media_title">Media Simili</string>
-    <string name="scan_similar_media_desc">Trova media visivamente simili (es. scatti a raffica, video simili).</string>
-    <string name="scan_first_time_note">Nota: La prima scansione potrebbe ricevere del tempo. Il processo continuerà in background se esci dall\'app.</string>
-    <string name="start_scan">Avvia Scansione</string>
-    <string name="view_last_scan_results">Vedi Ultimi Risultati</string>
     <plurals name="scan_limited_to_folders">
         <item quantity="one">La scansione è limitata a 1 cartella.</item>
         <item quantity="many">La scansione è limitata a %1$d cartelle.</item>
@@ -250,28 +221,11 @@
         <item quantity="many">La scansione ignorerà %1$d cartelle.</item>
         <item quantity="other">La scansione ignorerà %1$d cartelle.</item>
     </plurals>
-    <string name="scan_filter_active">Filtro Scansione Attivo</string>
-    <string name="manage">Gestisci</string>
-    <string name="no_folders_in_list">Nessuna cartella in questa lista. Tocca Gestisci per aggiungerne.</string>
     <plurals name="list_more_items_suffix">
         <item quantity="one">• …e un altro</item>
         <item quantity="many">• …e altri %1$d</item>
         <item quantity="other">• …e altri %1$d</item>
     </plurals>
-    <string name="cancel_scan">Annulla Scansione</string>
-    <string name="no_exact_or_similar_found">Nessun duplicato esatto o media simile trovato. Ben fatto!</string>
-    <string name="no_exact_found">Nessun duplicato esatto trovato. Ben fatto!</string>
-    <string name="no_similar_found">Nessun media simile trovato. Ben fatto!</string>
-    <string name="stale_results_warning">Mostrando risultati di %1$s</string>
-    <string name="run_new_scan_hint">Esegui una nuova scansione per i risultati più recenti.</string>
-    <string name="dismiss_warning">Ignora avviso</string>
-    <string name="rescan">Riscansiona</string>
-    <string name="unreadable_files_hint">Potrebbero essere corrotti o inaccessibili. Tocca per dettagli.</string>
-    <string name="unreadable_files_dialog_title">File Non Leggibili</string>
-    <string name="no_unreadable_user_files">Nessun file utente illeggibile trovato. Questo è lo stato ideale. Eventuali file rimanenti sono probabilmente file di sistema o temporanei nascosti, visualizzabili con l\'opzione qui sotto.</string>
-    <string name="no_unreadable_files_device">Nessun file illeggibile trovato sul dispositivo.</string>
-    <string name="show_hidden_temp_files">Mostra file nascosti/temporanei</string>
-    <string name="unknown_location">Posizione Sconosciuta</string>
     <plurals name="duplicates_found_count">
         <item quantity="one">1 Duplicato Trovato</item>
         <item quantity="many">%1$d Duplicati Trovati</item>
@@ -282,8 +236,6 @@
         <item quantity="many">%1$d Media Simili Trovati</item>
         <item quantity="other">%1$d Media Simili Trovati</item>
     </plurals>
-    <string name="size_per_file">Dimensione per file: %1$s</string>
-    <string name="total_group_size">Dimensione totale gruppo: %1$s</string>
     <plurals name="copies_count_suffix">
         <item quantity="one">+ 1 copia</item>
         <item quantity="many">+ %1$d copie</item>
@@ -294,23 +246,7 @@
         <item quantity="many">+ %1$d simili</item>
         <item quantity="other">+ %1$d simili</item>
     </plurals>
-    <string name="selection_state">Stato Selezione</string>
-    <string name="primary_image_desc">Immagine principale del gruppo</string>
-    <string name="video">Video</string>
-    <string name="reclaim_space_format">Spazio da Recuperare: %1$s</string>
-    <string name="files_selected_format">%1$s selezionati</string>
-    <string name="algorithm_corrected_toast">Algoritmo corretto. Questi elementi non verranno più raggruppati.</string>
-    <string name="group_hidden_toast">Gruppo nascosto. Riapparirà solo se la sua composizione cambia.</string>
-    <string name="notification_permission_required">L\'autorizzazione alle notifiche è richiesta per mostrare l\'avanzamento della scansione in background.</string>
-    <string name="scan_already_in_progress">Una scansione è già in corso.</string>
-    <string name="select_one_scan_type">Seleziona almeno un tipo di scansione.</string>
-    <string name="scan_cancelled_toast">Scansione annullata</string>
-    <string name="scan_complete_selection_cleared">Scansione completata. Le selezioni sono state cancellate.</string>
-    <string name="no_valid_cache_toast">Impossibile trovare risultati validi nella cache.</string>
-    <string name="no_exact_duplicates_toast">Nessun duplicato esatto trovato.</string>
-    <string name="no_duplicates_to_delete_toast">Nessun duplicato trovato da eliminare.</string>
     <string name="sorted_media_reset_toast">La cronologia dei media ordinati è stata reimpostata.</string>
-    <string name="info_icon_desc">Informazioni</string>
 
     <!-- Session Setup ViewModel -->
     <string name="failed_load_folders">Impossibile caricare le cartelle multimediali: %1$s</string>
@@ -354,26 +290,22 @@
     <string name="onboarding_next">Avanti</string>
     <string name="onboarding_grant_permission">Concedi Accesso a Tutti i File</string>
     <string name="onboarding_get_started">Inizia</string>
-    <string name="onboarding_close_dialog_title">Chiudi CleanSweep</string>
-    <string name="onboarding_close_dialog_body">CleanSweep non può funzionare senza il permesso di Accesso a Tutti i File. Abbiamo provato, ma è risultato necessario affinché CleanSweep funzioni correttamente per la maggior parte degli utenti.</string>
+    <string name="onboarding_close_dialog_title">Chiudi PhotoSweep</string>
+    <string name="onboarding_close_dialog_body">PhotoSweep non può funzionare senza il permesso di Accesso a Tutti i File. Abbiamo provato, ma è risultato necessario affinché PhotoSweep funzioni correttamente per la maggior parte degli utenti.</string>
     <string name="permission_screen_title">Accesso a Tutti i File Richiesto</string>
-    <string name="permission_screen_desc">CleanSweep necessita del permesso di Accesso a Tutti i File per organizzare foto e video in tutte le cartelle del dispositivo.</string>
-    <string name="permission_screen_instruction">Per favore concedi il permesso nelle impostazioni del dispositivo per usare CleanSweep.</string>
+    <string name="permission_screen_desc">PhotoSweep necessita del permesso di Accesso a Tutti i File per organizzare foto e video in tutte le cartelle del dispositivo.</string>
+    <string name="permission_screen_instruction">Per favore concedi il permesso nelle impostazioni del dispositivo per usare PhotoSweep.</string>
     <string name="open_settings">Apri Impostazioni</string>
 
     <!-- Onboarding Pages -->
-    <string name="onboarding_p1_title">Benvenuto in CleanSweep</string>
-    <string name="onboarding_p1_desc">Prendi il controllo della tua galleria. Un modo semplice e potente per ordinare migliaia di foto e video.\nRecupera il tuo tempo e il tuo spazio di archiviazione.</string>
-    <string name="onboarding_p2_title">Scorrimento Semplice</string>
-    <string name="onboarding_p2_desc">Scorri a destra per tenere, a sinistra per eliminare. Hai sbagliato? Il pulsante Annulla è lì per te! Indeciso? Usa il pulsante Salta per decidere dopo.</string>
-    <string name="onboarding_p3_title">Ordinamento Potente</string>
-    <string name="onboarding_p3_desc">Tocca le cartelle per spostare istantaneamente i file. Tieni premuto un elemento per inviarlo rapidamente a una cartella \'To Edit\' o accedere ad altre scorciatoie.</string>
-    <string name="onboarding_p4_title">Trova Foto Simili</string>
-    <string name="onboarding_p4_desc">Il nostro trova duplicati va oltre le copie esatte per trovare anche foto e video visivamente simili. Puoi persino regolare la sensibilità nelle impostazioni!</string>
-    <string name="onboarding_p5_title">Superpoteri Video</string>
-    <string name="onboarding_p5_desc">Vola attraverso i video con i controlli della velocità di riproduzione. Puoi anche catturare il momento perfetto salvando un singolo fotogramma come nuova foto.</string>
-    <string name="onboarding_p6_title">Sei al Comando</string>
-    <string name="onboarding_p6_desc">Hai imparato le basi. Ora sei pronto per organizzare i tuoi media più velocemente che mai.</string>
+    <string name="onboarding_p1_title">Scorri per ordinare</string>
+    <string name="onboarding_p1_desc">Scorri a destra per tenere, a sinistra per eliminare. Hai sbagliato? Tocca Annulla. Indeciso? Usa Salta e decidi dopo.</string>
+    <string name="onboarding_p2_title">Album di destinazione rapidi</string>
+    <string name="onboarding_p2_desc">La barra in basso contiene i tuoi album preferiti. Tocca uno per spostare subito l\'elemento corrente al suo interno e continuare a ordinare.</string>
+    <string name="onboarding_p3_title">Accesso a tutti i file</string>
+    <string name="onboarding_p3_desc">PhotoSweep richiede il permesso &quot;Accesso a tutti i file&quot; per indicizzare, spostare ed eliminare foto e video senza richieste di sistema che interrompono il lavoro.</string>
+    <string name="onboarding_permission_granted">Accesso a tutti i file concesso</string>
+    <string name="onboarding_permission_missing">Accesso a tutti i file richiesto</string>
 
     <!-- Settings Screen -->
     <string name="search_settings_placeholder">Cerca impostazioni…</string>
@@ -381,7 +313,6 @@
     <string name="search_settings_icon_desc">Cerca impostazioni</string>
     <string name="appearance_section_title">Aspetto</string>
     <string name="behavior_section_title">Comportamento</string>
-    <string name="duplicate_finder_section_title">Trova Duplicati</string>
     <string name="advanced_section_title">Avanzate</string>
     <string name="help_support_section_title">Aiuto e Supporto</string>
     <string name="about_section_title">Informazioni</string>
@@ -413,25 +344,17 @@
     <string name="customize_colors_title">Personalizza colori</string>
 
     <!-- UI Layout Settings -->
-    <string name="folder_name_position_title">Posizione Nome Cartella</string>
-    <string name="folder_name_position_desc">Scegli dove visualizzare il nome della cartella corrente nella schermata di ordinamento.</string>
     <string name="folder_name_layout_above">Sopra il media</string>
     <string name="folder_name_layout_below">Sotto il media</string>
     <string name="folder_name_layout_hidden">Nascosto</string>
     <string name="compact_folder_view_title">Vista Cartelle Compatta</string>
     <string name="compact_folder_view_desc">Mostra le cartelle in uno stile elenco più compatto</string>
-    <string name="legacy_folder_icons_title">Icone Cartella basate sull\'Iniziale</string>
-    <string name="legacy_folder_icons_desc">Usa la prima lettera del nome di una cartella come sua icona</string>
     <string name="hide_media_filename_title">Nascondi Nome File Media</string>
     <string name="hide_media_filename_desc">Nascondi il nome del file sovrapposto ai media</string>
     <string name="folder_bar_layout_title">Layout Barra Cartelle</string>
     <string name="folder_bar_layout_desc">Scegli la direzione di scorrimento per la barra \'Sposta in\'.</string>
     <string name="layout_horizontal">Orizzontale</string>
     <string name="layout_vertical">Verticale</string>
-    <string name="skip_partial_expansion_title">Salta Espansione Parziale</string>
-    <string name="skip_partial_expansion_desc">Il riepilogo si aprirà direttamente alla sua dimensione massima.</string>
-    <string name="use_full_screen_summary_title">Apri il Riepilogo sempre a Schermo Intero</string>
-    <string name="use_full_screen_summary_desc">Se abilitato, l\'altezza massima del foglio riempirà lo schermo quando necessario.</string>
 
     <!-- Swipe & Gesture Settings -->
     <string name="swipe_sensitivity_title">Sensibilità Scorrimento</string>
@@ -458,7 +381,6 @@
     <string name="quality_low">Bassa (75)</string>
 
     <!-- Folder Selection Settings -->
-    <string name="folder_selection_mode_title">Modalità Selezione Cartelle</string>
     <string name="mode_all_folders">Tutte le cartelle</string>
     <string name="mode_remember_previous">Ricorda precedenti</string>
     <string name="mode_none">Nessuna</string>
@@ -467,20 +389,8 @@
     <string name="desc_mode_none">Non selezionare alcuna cartella per impostazione predefinita</string>
     <string name="invert_swipe_title">Inverti Azioni Scorrimento</string>
     <string name="invert_swipe_desc">Inverti le azioni di scorrimento: sinistra per tenere, destra per eliminare</string>
-    <string name="hide_skip_button_title">Nascondi Pulsante Salta</string>
-    <string name="hide_skip_button_desc">Se abilitato, il pulsante \'Salta\' verrà nascosto dalla barra inferiore.</string>
-    <string name="add_fav_by_default_title">Aggiungi ai Preferiti per impostazione predefinita</string>
-    <string name="add_fav_by_default_desc">Preseleziona l\'opzione \'Aggiungi ai preferiti\' quando aggiungi una nuova cartella di destinazione.</string>
-    <string name="unfav_removes_from_bar_title">Rimuovi dai Preferiti Nasconde</string>
-    <string name="unfav_removes_from_bar_desc">Se abilitato, rimuovere una cartella dai preferiti la nasconde anche per la sessione.</string>
-    <string name="hint_on_existing_folder_title">Suggerimento su Nome Cartella Esistente</string>
-    <string name="hint_on_existing_folder_desc">Mostra un suggerimento se esiste una cartella con lo stesso nome mentre digiti.</string>
-    <string name="initial_dialog_focus_title">Focus Iniziale Finestra Dialogo</string>
-    <string name="initial_dialog_focus_desc">Quando aggiungi una cartella, scegli quale campo riceve per primo il focus.</string>
     <string name="focus_search_path">Percorso</string>
     <string name="focus_folder_name">Nome nuova cartella</string>
-    <string name="show_favorites_setup_title">Mostra Preferiti in Configurazione</string>
-    <string name="show_favorites_setup_desc">Mostra le cartelle preferite nella schermata iniziale</string>
     <string name="default_album_location_title">Posizione Album Predefinita</string>
     <string name="default_album_location_desc">Scegli la cartella predefinita in cui vengono creati i nuovi album.</string>
     <string name="search_custom_folder">Cerca cartella personalizzata</string>
@@ -492,27 +402,12 @@
     <string name="forget_sorted_media_folder_title">Dimentica Media Ordinati in Cartella</string>
     <string name="forget_sorted_media_folder_desc">Scegli una cartella per far apparire nuovamente i suoi media per l\'ordinamento.</string>
     <string name="select_folder_to_forget">Seleziona cartella da dimenticare</string>
-    <string name="search_autofocus_title">Focus Automatico Ricerca Abilitato</string>
-    <string name="search_autofocus_desc">Metti a fuoco automaticamente la barra di ricerca nella schermata iniziale</string>
-    <string name="unselect_all_behavior_title">Comportamento \'Deseleziona tutto\' nella Ricerca</string>
     <string name="unselect_everything">Deseleziona tutto (Globale)</string>
     <string name="unselect_visible_only">Deseleziona solo visibili</string>
     <string name="desc_unselect_global">Cancella l\'intera selezione, anche gli elementi nascosti dal filtro di ricerca corrente.</string>
     <string name="desc_unselect_visible">Deseleziona solo gli elementi attualmente visibili nei risultati di ricerca. Le selezioni nascoste rimangono selezionate.</string>
 
     <!-- Duplicate Finder Settings -->
-    <string name="similarity_level_title">Livello di Somiglianza</string>
-    <string name="similarity_level_strict">Rigoroso</string>
-    <string name="similarity_level_balanced">Bilanciato</string>
-    <string name="similarity_level_loose">Lieve</string>
-    <string name="similarity_level_strict_desc">Meno corrispondenze, probabilità molto bassa di falsi positivi.</string>
-    <string name="similarity_level_balanced_desc">Un buon equilibrio tra precisione e numero di corrispondenze.</string>
-    <string name="similarity_level_loose_desc">Più corrispondenze, ma può includere media non correlati.</string>
-    <string name="scan_scope_title">Ambito di Scansione</string>
-    <string name="scan_scope_all">Scansiona tutti i file</string>
-    <string name="scan_scope_include">Includi cartelle specifiche</string>
-    <string name="scan_scope_exclude">Escludi cartelle specifiche</string>
-    <string name="scan_scope_all_desc">Scansiona tutti i media sul tuo dispositivo.</string>
     <plurals name="scan_scope_include_desc">
         <item quantity="one">Scansiona solo i media all\'interno della cartella selezionata.</item>
         <item quantity="many">Scansiona solo i media all\'interno delle %1$d cartelle selezionate.</item>
@@ -523,9 +418,6 @@
         <item quantity="many">Scansiona tutti i media tranne le %1$d cartelle selezionate.</item>
         <item quantity="other">Scansiona tutti i media tranne le %1$d cartelle selezionate.</item>
     </plurals>
-    <string name="manage_include_list">Gestisci Elenco Inclusione</string>
-    <string name="manage_exclude_list">Gestisci Elenco Esclusione</string>
-    <string name="manage_list_format">%1$s (%2$d)</string>
 
     <!-- Advanced Settings -->
     <string name="media_indexing_status_title">Stato Indicizzazione Media</string>
@@ -533,7 +425,11 @@
     <string name="export_target_favorites_desc">Salva le tue cartelle di destinazione preferite in un file.</string>
     <string name="import_target_favorites_title">Importa Preferiti di Destinazione</string>
     <string name="import_target_favorites_desc">Carica le cartelle di destinazione preferite da un file.</string>
-    <string name="reset_dialog_warnings_title">Reimposta Avvisi Finestre Dialogo</string>
+    <string name="confirm_dangerous_operations_title">Conferma operazioni pericolose</string>
+    <string name="confirm_dangerous_operations_desc">Chiedi conferma prima di cancellare la cronologia e altre azioni irreversibili.</string>
+    <string name="confirm_general_operations_title">Conferma operazioni generiche</string>
+    <string name="confirm_general_operations_desc">Chiedi conferma prima di contrassegnare come ordinato, dimenticare cartelle e reimpostare i preferiti.</string>
+    <string name="reset_dialog_warnings_title">Ripristina avvisi finestre</string>
     <string name="reset_dialog_warnings_desc">Mostra di nuovo tutte le finestre di conferma.</string>
 
     <!-- Help & Support Settings -->
@@ -542,12 +438,10 @@
     <string name="replay_tutorial_button">Riproduci Tutorial</string>
 
     <!-- About Settings -->
-    <string name="support_development_title">Supporta lo Sviluppo</string>
-    <string name="support_development_desc">Sostieni il progetto</string>
     <string name="version_title">Versione</string>
     <string name="app_version_copied">Versione app copiata: %1$s</string>
-    <string name="about_cleansweep_title">Informazioni su CleanSweep</string>
-    <string name="about_cleansweep_desc">Scopri di più su CleanSweep</string>
+    <string name="about_cleansweep_title">Informazioni su PhotoSweep</string>
+    <string name="about_cleansweep_desc">Scopri di più su PhotoSweep</string>
     <string name="github_title">GitHub</string>
     <string name="github_summary">github.com/LoopOtto/CleanSweep</string>
     <string name="gitlab_title">GitLab</string>
@@ -610,13 +504,6 @@
     <string name="reset_source_favs_body">Sei sicuro di voler cancellare tutti i preferiti delle cartelle sorgente? L\'azione non può essere annullata.</string>
     <string name="reset_target_favs_title">Reimpostare i Preferiti di Destinazione?</string>
     <string name="reset_target_favs_body">Sei sicuro di voler cancellare tutti i preferiti delle cartelle di destinazione? L\'azione non può essere annullata.</string>
-    <string name="no_folders_added_to_list">Nessuna cartella è stata aggiunta a questo elenco. La scansione verrà eseguita come se questa impostazione fosse disabilitata.</string>
-    <string name="add_folder">Aggiungi cartella</string>
-    <string name="unindexed_files_dialog_title">File Media Non Indicizzati</string>
-    <string name="unindexed_files_ideal_state">Nessun file non indicizzato trovato. Questo è lo stato ideale. Eventuali file rimanenti sono probabilmente di sistema, temporanei e/o nascosti, visualizzabili con l\'opzione qui sotto.</string>
-    <string name="no_unindexed_files_found">Nessun file non indicizzato trovato sul dispositivo.</string>
-    <string name="unindexed_files_system_desc">Queti file sono sul tuo dispositivo ma non sono conosciuti dal MediaStore. Questi non saranno mai indicizzati dal MediaStore di design.</string>
-    <string name="unindexed_files_user_desc">Questi file sono sul tuo dispositivo ma non sono conosciuti dal MediaStore. Forse questa scansione riuscirà a indicizzarli.</string>
     <string name="indexing_status_scanning">Ricerca di media non indicizzati…</string>
     <string name="indexing_status_loading">Caricamento stato…</string>
     <string name="indexing_status_initial">Premi l\'icona di aggiornamento per controllare lo stato.</string>
@@ -629,10 +516,5 @@
     <string name="indexing_status_breakdown" tools:ignore="PluralsCandidate">(%1$d file utente, %2$d file nascosti/di sistema)</string>
     <string name="indexing_status_all_indexed">Tutti i file multimediali sono conosciuti dal MediaStore.</string>
     <string name="refresh_scan_icon_desc">Aggiorna Stato / Scansiona Ora</string>
-    <string name="funding_dialog_title">Supporta lo Sviluppo</string>
-    <string name="funding_dialog_body">CleanSweep è gratuito e open source. Se lo trovi utile, considera di sostenerne lo sviluppo.</string>
-    <string name="address_copied">Indirizzo copiato</string>
-    <string name="copy_address_icon_desc">Copia indirizzo</string>
-    <string name="funding_dialog_footer">Sentiti libero di includere il tuo nome utente GitHub nella descrizione della transazione!</string>
 
 </resources>

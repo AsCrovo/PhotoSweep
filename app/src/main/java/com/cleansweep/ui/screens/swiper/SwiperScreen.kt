@@ -132,7 +132,6 @@ fun SwiperScreen(
     onNavigateUp: () -> Unit,
     onNavigateUpAndReset: () -> Unit,
     onNavigateToSettings: () -> Unit = {},
-    onNavigateToDuplicates: () -> Unit = {},
     viewModel: SwiperViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -279,18 +278,6 @@ fun SwiperScreen(
                     }
                 },
                 actions = {
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                            positioning = TooltipAnchorPosition.Above,
-                            spacingBetweenTooltipAndAnchor = 4.dp
-                        ),
-                        tooltip = { PlainTooltip { Text(stringResource(R.string.find_duplicates)) } },
-                        state = rememberTooltipState()
-                    ) {
-                        IconButton(onClick = onNavigateToDuplicates) {
-                            Icon(Icons.Default.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
-                        }
-                    }
                     TooltipBox(
                         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
                             positioning = TooltipAnchorPosition.Above,

@@ -31,11 +31,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.navigation.navDeepLink
-import androidx.navigation.navigation
-import com.cleansweep.ui.screens.duplicates.DuplicatesScreen
-import com.cleansweep.ui.screens.duplicates.GroupDetailsScreen
-import com.cleansweep.ui.screens.duplicates.DuplicatesViewModel
 import com.cleansweep.ui.screens.onboarding.OnboardingScreen
 import com.cleansweep.ui.screens.osslicenses.OpenSourceLicensesScreen
 import com.cleansweep.ui.screens.session.SessionSetupScreen
@@ -46,9 +41,6 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
-// A constant for the new nested graph route.
-const val DUPLICATES_GRAPH_ROUTE = "duplicates_graph"
-private const val DEEP_LINK_URI_BASE = "app://com.cleansweep"
 const val RESET_SEARCH_RESULT_KEY = "reset_search_result"
 
 sealed class Screen(val route: String) {
@@ -72,16 +64,6 @@ sealed class Screen(val route: String) {
     }
     object Settings : Screen("settings")
     object Libraries: Screen("libraries") // New screen for licenses
-
-    // Routes for the duplicates feature, now part of a nested graph
-    object Duplicates : Screen("duplicates_overview")
-    object GroupDetails : Screen("duplicates_group_details/{groupId}") {
-        fun createRoute(groupId: String): String {
-            // Encode the group ID to be safe for navigation
-            val encodedGroupId = URLEncoder.encode(groupId, StandardCharsets.UTF_8.toString())
-            return "duplicates_group_details/$encodedGroupId"
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -132,8 +114,6 @@ fun AppNavigation(
                     navController.navigate(Screen.Swiper.createRoute(bucketIds))
                 },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                // Navigate to the start of the new duplicates graph
-                onNavigateToDuplicates = { navController.navigate(DUPLICATES_GRAPH_ROUTE) },
                 viewModel = viewModel
             )
         }
@@ -162,8 +142,7 @@ fun AppNavigation(
                         ?.set(RESET_SEARCH_RESULT_KEY, true)
                     navController.popBackStack()
                 },
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                onNavigateToDuplicates = { navController.navigate(DUPLICATES_GRAPH_ROUTE) }
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
             )
         }
 
@@ -178,53 +157,6 @@ fun AppNavigation(
             OpenSourceLicensesScreen(
                 onNavigateUp = { navController.navigateUp() }
             )
-        }
-
-        // --- Duplicates Nested Navigation Graph ---
-        navigation(
-            startDestination = Screen.Duplicates.route,
-            route = DUPLICATES_GRAPH_ROUTE
-        ) {
-            // Duplicates Overview Screen
-            composable(
-                route = Screen.Duplicates.route,
-                deepLinks = listOf(
-                    navDeepLink { uriPattern = "$DEEP_LINK_URI_BASE/$DUPLICATES_GRAPH_ROUTE" }
-                )
-            ) { navBackStackEntry ->
-                val parentEntry = remember(navBackStackEntry) {
-                    navController.getBackStackEntry(DUPLICATES_GRAPH_ROUTE)
-                }
-                val viewModel = hiltViewModel<DuplicatesViewModel>(parentEntry)
-
-                DuplicatesScreen(
-                    viewModel = viewModel,
-                    onNavigateUp = { navController.navigateUp() },
-                    onNavigateToGroup = { groupId ->
-                        navController.navigate(Screen.GroupDetails.createRoute(groupId))
-                    },
-                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
-                )
-            }
-
-            // Group Details Screen
-            composable(
-                route = Screen.GroupDetails.route,
-                arguments = listOf(navArgument("groupId") { type = NavType.StringType })
-            ) { navBackStackEntry ->
-                val parentEntry = remember(navBackStackEntry) {
-                    navController.getBackStackEntry(DUPLICATES_GRAPH_ROUTE)
-                }
-                val viewModel = hiltViewModel<DuplicatesViewModel>(parentEntry)
-                val encodedGroupId = navBackStackEntry.arguments?.getString("groupId") ?: ""
-                val groupId = URLDecoder.decode(encodedGroupId, StandardCharsets.UTF_8.toString())
-
-                GroupDetailsScreen(
-                    viewModel = viewModel,
-                    groupId = groupId,
-                    onNavigateUp = { navController.navigateUp() }
-                )
-            }
         }
     }
 }

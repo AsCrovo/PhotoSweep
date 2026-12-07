@@ -30,7 +30,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -79,11 +78,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
-import com.cleansweep.data.repository.DuplicateScanScope
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.FolderSelectionMode
-import com.cleansweep.data.repository.SimilarityThresholdLevel
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
@@ -163,7 +160,6 @@ fun SettingsScreen(
     val debouncedSearchQuery by viewModel.debouncedSearchQuery.collectAsState()
     val scope = rememberCoroutineScope()
     val folderSearchState by viewModel.folderSearchManager.state.collectAsState()
-    val displayedUnindexedFiles by viewModel.displayedUnindexedFiles.collectAsState()
     val currentTheme by viewModel.currentTheme.collectAsState()
     val currentLocale by viewModel.currentLocale.collectAsState()
     val useDynamicColors by viewModel.useDynamicColors.collectAsState()
@@ -193,13 +189,9 @@ fun SettingsScreen(
     val defaultVideoSpeed by viewModel.defaultVideoSpeed.collectAsState()
     val screenshotDeletesVideo by viewModel.screenshotDeletesVideo.collectAsState()
     val screenshotJpegQuality by viewModel.screenshotJpegQuality.collectAsState()
-    val similarityThresholdLevel by viewModel.similarityThresholdLevel.collectAsState()
+    val showConfirmDangerous by viewModel.showConfirmDangerousOperations.collectAsState()
+    val showConfirmGeneral by viewModel.showConfirmGeneralOperations.collectAsState()
     val unselectAllInSearchScope by viewModel.unselectAllInSearchScope.collectAsState()
-
-    val duplicateScanScope by viewModel.duplicateScanScope.collectAsState()
-    val duplicateScanIncludeList by viewModel.duplicateScanIncludeList.collectAsState()
-    val duplicateScanExcludeList by viewModel.duplicateScanExcludeList.collectAsState()
-
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val configuration = LocalConfiguration.current
@@ -232,7 +224,6 @@ fun SettingsScreen(
     val focusRequester = remember { FocusRequester() }
 
     var showAboutSortMediaDialog by remember { mutableStateOf(false) }
-    var showFundingDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.isSearchActive) {
         if (uiState.isSearchActive) {
@@ -332,29 +323,12 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        SettingContent(titleRes = R.string.folder_name_position_title, keywords = listOf("above", "below", "hidden")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.folder_name_position_title,
-                                descriptionRes = R.string.folder_name_position_desc,
-                                options = FolderNameLayout.entries,
-                                selectedOption = folderNameLayout,
-                                onOptionSelected = { viewModel.setFolderNameLayout(it) },
-                                getDisplayName = { getFolderNameLayoutDisplayName(it) }
-                            )
-                        },
                         SettingContent(titleRes = R.string.compact_folder_view_title, keywords = listOf("list style")) {
                             SettingSwitch(
                                 titleRes = R.string.compact_folder_view_title,
                                 descriptionRes = R.string.compact_folder_view_desc,
                                 checked = compactFolderView,
                                 onCheckedChange = { viewModel.setCompactFolderView(it) })
-                        },
-                        SettingContent(titleRes = R.string.legacy_folder_icons_title, keywords = listOf("legacy", "letter icon")) {
-                            SettingSwitch(
-                                titleRes = R.string.legacy_folder_icons_title,
-                                descriptionRes = R.string.legacy_folder_icons_desc,
-                                checked = useLegacyFolderIcons,
-                                onCheckedChange = { viewModel.setUseLegacyFolderIcons(it) })
                         },
                         SettingContent(titleRes = R.string.hide_media_filename_title, keywords = listOf("overlay")) {
                             SettingSwitch(
@@ -377,20 +351,6 @@ fun SettingsScreen(
                                     }
                                 })
                         },
-                        SettingContent(titleRes = R.string.skip_partial_expansion_title, keywords = listOf("review changes sheet", "animation")) {
-                            SettingSwitch(
-                                titleRes = R.string.skip_partial_expansion_title,
-                                descriptionRes = R.string.skip_partial_expansion_desc,
-                                checked = skipPartialExpansion,
-                                onCheckedChange = { viewModel.onSkipPartialExpansionChanged(it) })
-                        },
-                        SettingContent(titleRes = R.string.use_full_screen_summary_title, keywords = listOf("maximize", "height")) {
-                            SettingSwitch(
-                                titleRes = R.string.use_full_screen_summary_title,
-                                descriptionRes = R.string.use_full_screen_summary_desc,
-                                checked = useFullScreenSummarySheet,
-                                onCheckedChange = { viewModel.onUseFullScreenSummarySheetChanged(it) })
-                        }
                     )
                 ),
                 SettingSection(
@@ -460,22 +420,6 @@ fun SettingsScreen(
                                 }
                             )
                         },
-                        SettingContent(titleRes = R.string.folder_selection_mode_title, keywords = listOf("all", "remember", "none")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.folder_selection_mode_title,
-                                descriptionRes = getFolderSelectionModeDescriptionRes(folderSelectionMode),
-                                options = FolderSelectionMode.entries,
-                                selectedOption = folderSelectionMode,
-                                onOptionSelected = { viewModel.setFolderSelectionMode(it) },
-                                getDisplayName = { getFolderSelectionModeDisplayName(it) })
-                        },
-                        SettingContent(titleRes = R.string.show_favorites_setup_title, keywords = listOf("show favorites in setup")) {
-                            SettingSwitch(
-                                titleRes = R.string.show_favorites_setup_title,
-                                descriptionRes = R.string.show_favorites_setup_desc,
-                                checked = showFavoritesInSetup,
-                                onCheckedChange = { viewModel.setShowFavoritesInSetup(it) })
-                        },
                         SettingContent(titleRes = R.string.invert_swipe_title, keywords = listOf("left", "right", "keep", "delete")) {
                             SettingSwitch(
                                 titleRes = R.string.invert_swipe_title,
@@ -483,120 +427,12 @@ fun SettingsScreen(
                                 checked = invertSwipe,
                                 onCheckedChange = { viewModel.setInvertSwipe(it) })
                         },
-                        SettingContent(titleRes = R.string.hide_skip_button_title, keywords = listOf("hide skip button")) {
-                            SettingSwitch(
-                                titleRes = R.string.hide_skip_button_title,
-                                descriptionRes = R.string.hide_skip_button_desc,
-                                checked = hideSkipButton,
-                                onCheckedChange = { viewModel.setHideSkipButton(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.add_fav_by_default_title, keywords = listOf("target folder")) {
-                            SettingSwitch(
-                                titleRes = R.string.add_fav_by_default_title,
-                                descriptionRes = R.string.add_fav_by_default_desc,
-                                checked = addFavoriteToTargetByDefault,
-                                onCheckedChange = { viewModel.setAddFavoriteToTargetByDefault(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.unfav_removes_from_bar_title, keywords = listOf("hide folder")) {
-                            SettingSwitch(
-                                titleRes = R.string.unfav_removes_from_bar_title,
-                                descriptionRes = R.string.unfav_removes_from_bar_desc,
-                                checked = unfavoriteRemovesFromBar,
-                                onCheckedChange = { viewModel.setUnfavoriteRemovesFromBar(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.hint_on_existing_folder_title, keywords = listOf("hint on existing folder name")) {
-                            SettingSwitch(
-                                titleRes = R.string.hint_on_existing_folder_title,
-                                descriptionRes = R.string.hint_on_existing_folder_desc,
-                                checked = hintOnExistingFolderName,
-                                onCheckedChange = { viewModel.setHintOnExistingFolderName(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.initial_dialog_focus_title, keywords = listOf("search path", "folder name")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.initial_dialog_focus_title,
-                                descriptionRes = R.string.initial_dialog_focus_desc,
-                                options = AddFolderFocusTarget.entries,
-                                selectedOption = addFolderFocusTarget,
-                                onOptionSelected = { viewModel.setAddFolderFocusTarget(it) },
-                                getDisplayName = { getAddFolderFocusTargetDisplayName(it) })
-                        },
                         SettingContent(titleRes = R.string.default_album_location_title, keywords = listOf("pictures", "dcim", "movies", "custom folder")) {
                             DefaultAlbumLocationSetting(viewModel, defaultPath, pathOptions)
                         },
                         SettingContent(titleRes = R.string.remember_organized_media_title, keywords = listOf("remember organized media", "skip media", "reset history")) {
                             RememberMediaSetting(viewModel, rememberProcessedMedia)
                         },
-                        SettingContent(titleRes = R.string.forget_sorted_media_folder_title, keywords = listOf("forget sorted media", "reappear")) {
-                            ForgetSortedMediaSetting(viewModel)
-                        },
-                        SettingContent(titleRes = R.string.search_autofocus_title, keywords = listOf("search bar")) {
-                            SettingSwitch(
-                                titleRes = R.string.search_autofocus_title,
-                                descriptionRes = R.string.search_autofocus_desc,
-                                checked = searchAutofocusEnabled,
-                                onCheckedChange = { viewModel.setSearchAutofocusEnabled(it) })
-                        },
-                        SettingContent(titleRes = R.string.unselect_all_behavior_title, keywords = listOf("global", "visible")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.unselect_all_behavior_title,
-                                descriptionRes = getUnselectAllScopeDescriptionRes(unselectAllInSearchScope),
-                                options = UnselectScanScope.entries,
-                                selectedOption = unselectAllInSearchScope,
-                                onOptionSelected = { viewModel.setUnselectAllInSearchScope(it) },
-                                getDisplayName = { getUnselectAllScopeDisplayName(it) })
-                        }
-                    )
-                ),
-                SettingSection(
-                    titleRes = R.string.duplicate_finder_section_title,
-                    items = listOf(
-                        SettingContent(titleRes = R.string.similarity_level_title, keywords = listOf("duplicates", "strict", "balanced", "loose")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.similarity_level_title,
-                                descriptionRes = getSimilarityLevelDescriptionRes(similarityThresholdLevel),
-                                options = SimilarityThresholdLevel.entries,
-                                selectedOption = similarityThresholdLevel,
-                                onOptionSelected = { viewModel.setSimilarityThresholdLevel(it) },
-                                getDisplayName = { getSimilarityLevelDisplayName(it) })
-                        },
-                        SettingContent(titleRes = R.string.scan_scope_title, keywords = listOf("whitelist", "blacklist")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.scan_scope_title,
-                                description = getScanScopeDescription(duplicateScanScope, duplicateScanIncludeList, duplicateScanExcludeList),
-                                options = DuplicateScanScope.entries,
-                                selectedOption = duplicateScanScope,
-                                onOptionSelected = { viewModel.setDuplicateScanScope(it) },
-                                getDisplayName = { getScanScopeDisplayName(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.manage_include_list, keywords = listOf("folders", "include", "exclude")) {
-                            AnimatedVisibility(
-                                visible = duplicateScanScope != DuplicateScanScope.ALL_FILES,
-                                enter = fadeIn(),
-                                exit = fadeOut()
-                            ) {
-                                val title = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) {
-                                    stringResource(R.string.manage_include_list)
-                                } else {
-                                    stringResource(R.string.manage_exclude_list)
-                                }
-                                val listSize = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) duplicateScanIncludeList.size else duplicateScanExcludeList.size
-
-                                Column {
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = { viewModel.showDuplicateScanScopeDialog() },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(stringResource(R.string.manage_list_format, title, listSize))
-                                    }
-                                }
-                            }
-                        }
                     )
                 ),
                 SettingSection(
@@ -608,8 +444,7 @@ fun SettingsScreen(
                                 isStatusLoading = uiState.isIndexingStatusLoading,
                                 isScanning = uiState.isIndexing,
                                 onRefresh = viewModel::refreshIndexingStatus,
-                                onScan = viewModel::triggerFullScan,
-                                onViewFiles = viewModel::showUnindexedFilesDialog
+                                onScan = viewModel::triggerFullScan
                             )
                         },
                         SettingContent(titleRes = R.string.export_target_favorites_title, keywords = listOf("save", "backup")) {
@@ -624,6 +459,22 @@ fun SettingsScreen(
                                 title = stringResource(R.string.import_target_favorites_title),
                                 summary = stringResource(R.string.import_target_favorites_desc),
                                 onClick = { importFavoritesLauncher.launch(arrayOf("application/json", "text/plain")) }
+                            )
+                        },
+                        SettingContent(titleRes = R.string.confirm_dangerous_operations_title, keywords = listOf("confirmation", "dangerous", "reset history")) {
+                            SettingSwitch(
+                                titleRes = R.string.confirm_dangerous_operations_title,
+                                descriptionRes = R.string.confirm_dangerous_operations_desc,
+                                checked = showConfirmDangerous,
+                                onCheckedChange = { viewModel.setShowConfirmDangerousOperations(it) }
+                            )
+                        },
+                        SettingContent(titleRes = R.string.confirm_general_operations_title, keywords = listOf("confirmation", "mark as sorted", "forget folder")) {
+                            SettingSwitch(
+                                titleRes = R.string.confirm_general_operations_title,
+                                descriptionRes = R.string.confirm_general_operations_desc,
+                                checked = showConfirmGeneral,
+                                onCheckedChange = { viewModel.setShowConfirmGeneralOperations(it) }
                             )
                         },
                         SettingContent(titleRes = R.string.reset_dialog_warnings_title, keywords = listOf("confirmation")) {
@@ -680,13 +531,6 @@ fun SettingsScreen(
                 SettingSection(
                     titleRes = R.string.about_section_title,
                     items = listOf(
-                        SettingContent(titleRes = R.string.support_development_title, keywords = listOf("donate", "funding", "crypto", "bitcoin")) {
-                            SettingsItem(
-                                title = stringResource(R.string.support_development_title),
-                                summary = stringResource(R.string.support_development_desc),
-                                onClick = { showFundingDialog = true }
-                            )
-                        },
                         SettingContent(titleRes = R.string.version_title, keywords = listOf("build")) {
                             val versionString = viewModel.appVersion
                             val copyMessage = stringResource(R.string.app_version_copied, versionString)
@@ -804,20 +648,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showFundingDialog) {
-        FundingDialog(onDismiss = { showFundingDialog = false })
-    }
-
-    if (uiState.showUnindexedFilesDialog) {
-        UnindexedFilesDialog(
-            filePaths = displayedUnindexedFiles,
-            totalUnindexedCount = uiState.unindexedFilePaths.size,
-            showHidden = uiState.showHiddenUnindexedFiles,
-            onToggleShowHidden = viewModel::toggleShowHiddenUnindexedFiles,
-            onDismiss = viewModel::dismissUnindexedFilesDialog
-        )
-    }
-
     if (uiState.showAccentColorDialog) {
         AccentColorDialog(
             currentAccentKey = accentColorKey,
@@ -838,42 +668,6 @@ fun SettingsScreen(
             }
         )
     }
-
-    if (uiState.showDuplicateScanScopeDialog) {
-        val title = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) stringResource(R.string.manage_include_list) else stringResource(R.string.manage_exclude_list)
-        val folderList = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) duplicateScanIncludeList else duplicateScanExcludeList
-        val isForInclude = duplicateScanScope == DuplicateScanScope.INCLUDE_LIST
-
-        DuplicateScanScopeManagementDialog(
-            title = title,
-            folderList = folderList.toList(),
-            onDismiss = viewModel::dismissDuplicateScanScopeDialog,
-            onAddFolder = { viewModel.showDuplicateScanScopeFolderSearch(isForInclude) },
-            onRemoveFolder = viewModel::removeFolderFromScanScopeList
-        )
-    }
-
-    if (uiState.showDuplicateScanScopeFolderSearch) {
-        FolderSearchDialog(
-            state = folderSearchState,
-            title = stringResource(R.string.add_folder),
-            searchLabel = stringResource(R.string.search_hint) + "…",
-            confirmButtonText = stringResource(R.string.confirm),
-            autoConfirmOnSelection = false,
-            onDismiss = viewModel::dismissFolderSearchDialog,
-            onQueryChanged = viewModel.folderSearchManager::updateSearchQuery,
-            onFolderSelected = viewModel::onPathSelected,
-            onConfirm = {
-                val selectedPath = folderSearchState.browsePath
-                if (selectedPath != null) {
-                    viewModel.addFolderToScanScopeList(selectedPath)
-                }
-            },
-            onSearch = { scope.launch { viewModel.folderSearchManager.selectSingleResultOrSelf() } },
-            formatListItemTitle = { formatPathForDisplay(it) }
-        )
-    }
-
     val missingFolders = uiState.missingImportedFolders
     if (missingFolders != null) {
         AppDialog(
@@ -1033,159 +827,13 @@ private fun formatPathForDisplay(path: String): Pair<String, String> {
     val displayParent = if (parentPath.length > 30) "...${parentPath.takeLast(27)}" else parentPath
     return Pair(name, displayParent)
 }
-
-@Composable
-private fun DuplicateScanScopeManagementDialog(
-    title: String,
-    folderList: List<String>,
-    onDismiss: () -> Unit,
-    onAddFolder: () -> Unit,
-    onRemoveFolder: (String) -> Unit
-) {
-    AppDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            if (folderList.isEmpty()) {
-                Text(stringResource(R.string.no_folders_added_to_list))
-            } else {
-                LazyColumn(modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 350.dp)) {
-                    items(folderList) { path ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = ".../${path.takeLast(35)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = { onRemoveFolder(path) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove folder")
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        buttons = {
-            OutlinedButton(onClick = onAddFolder) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.add_folder))
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.close))
-            }
-        }
-    )
-}
-
-@Composable
-private fun UnindexedFilesDialog(
-    filePaths: List<String>,
-    totalUnindexedCount: Int,
-    showHidden: Boolean,
-    onToggleShowHidden: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val groupedFiles = remember(filePaths) {
-        filePaths.groupBy { File(it).parent ?: "Unknown Location" }
-    }
-    val unknownLocation = stringResource(R.string.unknown_location)
-
-    AppDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.unindexed_files_dialog_title)) },
-        text = {
-            Column {
-                if (filePaths.isEmpty() && totalUnindexedCount > 0) {
-                    Text(
-                        text = stringResource(R.string.unindexed_files_ideal_state),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                } else if (filePaths.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.no_unindexed_files_found),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-
-                if (filePaths.isNotEmpty()) {
-                    LazyColumn(modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxWidth()
-                        .heightIn(max = 350.dp)) {
-                        item {
-                            val descriptionText = if (showHidden) {
-                                stringResource(R.string.unindexed_files_system_desc)
-                            } else {
-                                stringResource(R.string.unindexed_files_user_desc)
-                            }
-                            Text(
-                                text = descriptionText,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                        }
-                        groupedFiles.forEach { (directory, files) ->
-                            val dirName = if (directory == "Unknown Location") unknownLocation else directory
-                            item {
-                                Text(
-                                    text = dirName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                                )
-                                HorizontalDivider()
-                            }
-                            items(files) { filePath ->
-                                val file = File(filePath)
-                                val formattedPath = "${file.parentFile?.name ?: "..."}/${file.name}"
-                                Text(
-                                    text = formattedPath,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onToggleShowHidden)
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = showHidden, onCheckedChange = { onToggleShowHidden() })
-                    Text(stringResource(R.string.show_hidden_temp_files))
-                }
-            }
-        },
-        buttons = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.close))
-            }
-        }
-    )
-}
-
 @Composable
 private fun MediaIndexingStatusItem(
     status: DetailedIndexingStatus?,
     isStatusLoading: Boolean,
     isScanning: Boolean,
     onRefresh: () -> Unit,
-    onScan: () -> Unit,
-    onViewFiles: () -> Unit
+    onScan: () -> Unit
 ) {
     val statusText = when {
         isScanning -> stringResource(R.string.indexing_status_scanning)
@@ -1216,20 +864,14 @@ private fun MediaIndexingStatusItem(
             Column {
                 Text(statusText)
                 if (supportingText != null) {
-                    val hasUnindexedFiles = status != null && status.total > status.indexed
-                    val clickableModifier = if (hasUnindexedFiles) {
-                        Modifier.clickable { onViewFiles() }
-                    } else {
-                        Modifier
-                    }
-                    val textColor = if(hasUnindexedFiles) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-
                     Spacer(Modifier.height(4.dp))
                     Text(
                         supportingText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = textColor,
-                        modifier = clickableModifier
+                        color = if (status != null && status.total > status.indexed)
+                            MaterialTheme.colorScheme.primary
+                        else
+                            MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1666,46 +1308,6 @@ private fun getSwipeDownActionDisplayName(action: SwipeDownAction): String {
 }
 
 @Composable
-private fun getSimilarityLevelDisplayName(level: SimilarityThresholdLevel): String {
-    return when (level) {
-        SimilarityThresholdLevel.STRICT -> stringResource(R.string.similarity_level_strict)
-        SimilarityThresholdLevel.BALANCED -> stringResource(R.string.similarity_level_balanced)
-        SimilarityThresholdLevel.LOOSE -> stringResource(R.string.similarity_level_loose)
-    }
-}
-
-@Composable
-private fun getSimilarityLevelDescriptionRes(level: SimilarityThresholdLevel): Int {
-    return when (level) {
-        SimilarityThresholdLevel.STRICT -> R.string.similarity_level_strict_desc
-        SimilarityThresholdLevel.BALANCED -> R.string.similarity_level_balanced_desc
-        SimilarityThresholdLevel.LOOSE -> R.string.similarity_level_loose_desc
-    }
-}
-
-@Composable
-private fun getScanScopeDisplayName(scope: DuplicateScanScope): String {
-    return when (scope) {
-        DuplicateScanScope.ALL_FILES -> stringResource(R.string.scan_scope_all)
-        DuplicateScanScope.INCLUDE_LIST -> stringResource(R.string.scan_scope_include)
-        DuplicateScanScope.EXCLUDE_LIST -> stringResource(R.string.scan_scope_exclude)
-    }
-}
-
-@Composable
-private fun getScanScopeDescription(
-    scope: DuplicateScanScope,
-    includeList: Set<String>,
-    excludeList: Set<String>
-): String {
-    return when (scope) {
-        DuplicateScanScope.ALL_FILES -> stringResource(R.string.scan_scope_all_desc)
-        DuplicateScanScope.INCLUDE_LIST -> pluralStringResource(R.plurals.scan_scope_include_desc, includeList.size, includeList.size)
-        DuplicateScanScope.EXCLUDE_LIST -> pluralStringResource(R.plurals.scan_scope_exclude_desc, excludeList.size, excludeList.size)
-    }
-}
-
-@Composable
 private fun getFolderNameLayoutDisplayName(layout: FolderNameLayout): String {
     return when (layout) {
         FolderNameLayout.ABOVE -> stringResource(R.string.folder_name_layout_above)
@@ -1777,77 +1379,4 @@ private fun getUnselectAllScopeDescriptionRes(scope: UnselectScanScope): Int {
         UnselectScanScope.GLOBAL -> R.string.desc_unselect_global
         UnselectScanScope.VISIBLE_ONLY -> R.string.desc_unselect_visible
     }
-}
-
-@Composable
-private fun FundingDialog(onDismiss: () -> Unit) {
-    val clipboard = LocalClipboard.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    data class CryptoOption(val name: String, val network: String, val address: String)
-
-    val options = remember {
-        listOf(
-            CryptoOption("Bitcoin", "BTC", "bc1qmzse7fuatzjws5a0n4evm9pjnj9sqmy0y6epu6"),
-            CryptoOption("Ethereum", "ETH (ERC20)", "0xb4e7a72a06b606fecb1deb965573da07fcd86107"),
-            CryptoOption("Solana", "SOL", "4sXJt424WjL3zcazC7mAccZAzeEpNreg2cpQQ8r7wMWr"),
-            CryptoOption("BNB", "BSC (BEP20)", "0xb4e7a72a06b606fecb1deb965573da07fcd86107"),
-            CryptoOption("USDT", "ETH/BSC", "0xb4e7a72a06b606fecb1deb965573da07fcd86107"),
-            CryptoOption("XRP", "Ripple", "rp6jyrwvSrkKghyqXznZZuqM9TedrKiKEb"),
-            CryptoOption("Litecoin", "LTC", "ltc1q8ey9y66frmlqg800m266vucjjux2672f6v2ffl"),
-            CryptoOption("Tron", "TRC20", "TFSu7BfSjaiV1CioQgLaVAJsmNtPq4Cv1J"),
-            CryptoOption("Monero", "XMR", "42Bh2WEy8LG6D4US4wCJ9aRKtuaKWgUM3Y35xBeCDgmvhWYhoJG9MbPPkW7o3GAGF1MNskK3jwXcGjByFDNrugZhEkqBrMT")
-        )
-    }
-
-    AppDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.funding_dialog_title)) },
-        text = {
-            Column {
-                Text(
-                    text = stringResource(R.string.funding_dialog_body),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(16.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
-                    items(options) { option ->
-                        val copyMsg = stringResource(R.string.address_copied)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    scope.launch {
-                                        val clipData = ClipData.newPlainText("label", option.address)
-                                        val clipEntry = ClipEntry(clipData)
-                                        clipboard.setClipEntry(clipEntry)
-                                        android.widget.Toast.makeText(context, copyMsg, android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = option.name, style = MaterialTheme.typography.titleSmall)
-                                Text(text = option.network, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = option.address, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_address_icon_desc), tint = MaterialTheme.colorScheme.primary)
-                        }
-                        HorizontalDivider()
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = stringResource(R.string.funding_dialog_footer),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
-                )
-            }
-        },
-        buttons = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
-        }
-    )
 }
