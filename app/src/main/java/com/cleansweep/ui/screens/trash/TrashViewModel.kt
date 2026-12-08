@@ -21,6 +21,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cleansweep.data.db.entity.TrashItemEntity
+import com.cleansweep.data.repository.DeleteMode
+import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.domain.trash.TrashPathHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,12 +63,23 @@ data class TrashUiState(
     val selectedIds: Set<Long> = emptySet(),
     val showEmptyTrashConfirm: Boolean = false,
     val showDeleteConfirm: Boolean = false,
-    val feedback: TrashFeedback? = null
+    val feedback: TrashFeedback? = null,
+    /**
+     * Fix 1(d): the delete mode the bin has to explain itself against.
+     *
+     * A photo deleted while the app is set to [DeleteMode.SYSTEM_TRASH] or
+     * [DeleteMode.PERMANENT] never reaches this table, so an empty bin is correct in those modes
+     * and the page has to say so instead of looking broken.
+     */
+    val deleteMode: DeleteMode = DeleteMode.APP_TRASH
 ) {
     val count: Int get() = items.size
     val isSelectionMode: Boolean get() = selectedIds.isNotEmpty()
     val allSelected: Boolean get() = items.isNotEmpty() && selectedIds.size == items.size
     val isEmpty: Boolean get() = !isLoading && items.isEmpty()
+
+    /** True when an empty bin is the expected outcome rather than a bug. */
+    val bypassesAppTrash: Boolean get() = deleteMode != DeleteMode.APP_TRASH
 }
 
 /**
@@ -78,7 +91,8 @@ data class TrashUiState(
  */
 @HiltViewModel
 class TrashViewModel @Inject constructor(
-    private val trashRepository: TrashRepository
+    private val trashRepository: TrashRepository,
+    private val preferencesRepository: PreferencesRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TrashUiState())
@@ -89,7 +103,20 @@ class TrashViewModel @Inject constructor(
     }
 
     init {
+        observeDeleteMode()
         purgeThenObserve()
+    }
+
+    /**
+     * Keeps the empty-state explanation in sync with the current delete mode. Without this the page
+     * cannot tell "nothing deleted yet" apart from "deletes never land here".
+     */
+    private fun observeDeleteMode() {
+        viewModelScope.launch {
+            preferencesRepository.deleteModeFlow.collect { mode ->
+                _uiState.update { it.copy(deleteMode = mode) }
+            }
+        }
     }
 
     /**

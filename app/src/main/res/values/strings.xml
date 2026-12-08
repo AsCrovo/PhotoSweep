@@ -134,6 +134,11 @@
     <string name="permission_close_message">PhotoSweep cannot function without All Files Access permission. Please grant it in your device settings to continue.</string>
     <string name="add_target_folder">Add Target Folder</string>
     <string name="skip_item">Skip Item</string>
+    <string name="keep_item">Keep</string>
+    <string name="video_frame_grab">Grab current frame</string>
+    <string name="delete_item">Delete</string>
+    <string name="pending_items_label">Pending (%1$d)</string>
+    <string name="quick_tools_label">Quick tools</string>
     <string name="undo_last_action">Undo Last Action</string>
     <string name="expand">Expand</string>
     <string name="collapse">Collapse</string>
@@ -397,6 +402,8 @@
     <string name="desc_mode_none">Don\'t select any folders by default</string>
     <string name="invert_swipe_title">Invert Swipe Actions</string>
     <string name="invert_swipe_desc">Invert the swipe actions: left to keep, right to delete</string>
+    <string name="merge_keep_skip_title">Merge Keep and Skip</string>
+    <string name="merge_keep_skip_desc">Hide the Skip button and treat skip gestures as Keep (counts toward progress)</string>
     <string name="focus_search_path">Search Path</string>
     <string name="focus_folder_name">New Folder Name</string>
     <string name="default_album_location_title">Default Album Location</string>
@@ -448,8 +455,13 @@
     <string name="app_version_copied">App version copied: %1$s</string>
     <string name="about_cleansweep_title">About PhotoSweep</string>
     <string name="about_cleansweep_desc">Learn more about PhotoSweep</string>
+    <string name="about_upstream_title">Upstream project</string>
+    <string name="about_upstream_summary">Forked from LoopOtto/CleanSweep</string>
+    <string name="about_license_title">License</string>
+    <string name="about_license_summary">GNU General Public License v3.0</string>
+    <string name="about_app_description">PhotoSweep is an Android album-organizing tool forked from CleanSweep. Swipe or tap to keep and delete photos, sort them into albums and track progress per task. Licensed under GPL-3.0; the original project is credited below.</string>
     <string name="github_title">GitHub</string>
-    <string name="github_summary">github.com/LoopOtto/CleanSweep</string>
+    <string name="github_summary">github.com/AsCrovo/PhotoSweep</string>
     <string name="gitlab_title">GitLab</string>
     <string name="gitlab_summary">gitlab.com/LoopOtto/CleanSweep (read-only mirror)</string>
     <string name="open_source_licenses_title">Open-Source Licenses</string>
@@ -515,6 +527,7 @@
     </plurals>
     <string name="indexing_status_breakdown" tools:ignore="PluralsCandidate">(%1$d user files, %2$d hidden/system files)</string>
     <string name="indexing_status_all_indexed">All media files are known to the MediaStore.</string>
+    <string name="indexing_status_checked_at">Last checked at %1$s</string>
     <string name="refresh_scan_icon_desc">Refresh Status / Scan Now</string>
 
     <!-- Phase 2: task list, sorting and task actions -->
@@ -623,6 +636,15 @@
     <string name="queue_jump_page_action">Go</string>
     <string name="queue_filter_new_only">Only new (%1$d)</string>
     <string name="queue_filter_date_chip">%1$s (%2$d)</string>
+    <string name="queue_filter_date_pill">Filter by date</string>
+    <string name="queue_filter_date_clear">Clear date filter</string>
+    <string name="date_picker_title">Filter by date</string>
+    <string name="date_picker_subtitle">%1$d photos · %2$d dates</string>
+    <string name="date_picker_day_count">%1$s · %2$d photos</string>
+    <string name="date_picker_month_count">%1$d photos</string>
+    <string name="date_picker_all_dates">All dates</string>
+    <string name="date_picker_empty">This task has no dates to filter yet.</string>
+    <string name="date_picker_selected">Selected %1$s</string>
     <string name="queue_results_current">Current</string>
     <string name="queue_results_empty">No photo in this queue matches.</string>
     <string name="queue_result_index">#%1$d / %2$d</string>
@@ -651,6 +673,8 @@
     <string name="trash_empty_action">Empty trash</string>
     <string name="trash_empty_title">Trash is empty</string>
     <string name="trash_empty_body">Photos you delete stay here for 30 days before they are cleaned up.</string>
+    <string name="trash_empty_mode_system">Your delete mode is the system recycle bin, so deleted photos never reach the in-app bin. Switch back to the in-app bin in Settings to use this page.</string>
+    <string name="trash_empty_mode_permanent">Your delete mode is permanent deletion, so deleted photos never reach the in-app bin. Switch back to the in-app bin in Settings to use this page.</string>
     <string name="trash_empty_confirm_title">Empty the trash?</string>
     <string name="trash_empty_confirm_body">Every photo in the trash will be permanently deleted. This cannot be undone.</string>
     <string name="trash_delete_confirm_title">Delete forever?</string>

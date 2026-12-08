@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -89,6 +90,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.cleansweep.R
+import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.domain.trash.TrashPathHelper
 import com.cleansweep.ui.components.AppDialog
 
@@ -180,7 +182,7 @@ fun TrashScreen(
             )
 
             if (uiState.isEmpty) {
-                EmptyTrashState(modifier = Modifier.fillMaxSize())
+                EmptyTrashState(modifier = Modifier.fillMaxSize(), deleteMode = uiState.deleteMode)
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 108.dp),
@@ -558,7 +560,7 @@ private fun SelectionActionBar(
 }
 
 @Composable
-private fun EmptyTrashState(modifier: Modifier = Modifier) {
+private fun EmptyTrashState(modifier: Modifier = Modifier, deleteMode: DeleteMode = DeleteMode.APP_TRASH) {
     Box(
         modifier = modifier.padding(32.dp),
         contentAlignment = Alignment.Center
@@ -599,6 +601,38 @@ private fun EmptyTrashState(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+            // Fix 1(d): with the system bin or permanent deletion the app bin is *supposed* to be
+            // empty, so say why instead of letting the page look broken.
+            val modeHint = when (deleteMode) {
+                DeleteMode.SYSTEM_TRASH -> R.string.trash_empty_mode_system
+                DeleteMode.PERMANENT -> R.string.trash_empty_mode_permanent
+                DeleteMode.APP_TRASH -> null
+            }
+            if (modeHint != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(modeHint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
         }
     }
 }

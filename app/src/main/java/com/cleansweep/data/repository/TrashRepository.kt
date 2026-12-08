@@ -27,6 +27,7 @@ import android.util.Log
 import com.cleansweep.data.db.entity.TrashItemEntity
 import com.cleansweep.data.db.dao.TrashDao
 import com.cleansweep.data.model.MediaItem
+import com.cleansweep.domain.trash.AppTrashMoveVerification
 import com.cleansweep.domain.trash.TrashPathHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -118,13 +119,26 @@ class TrashRepository @Inject constructor(
      * Moves [items] into the hidden bin.
      *
      * For each item: pick a collision-free name, move the bytes (`renameTo` when the bin is on the
-     * same volume, a sized, verified stream copy otherwise), drop the original MediaStore row so the
-     * album stops showing the photo immediately, and persist the [TrashItemEntity] that makes the
-     * delete reversible.
+     * same volume, a sized, verified stream copy otherwise), **verify the destination really
+     * exists**, refresh MediaStore for the old path so the album stops showing the photo, and only
+     * then persist the [TrashItemEntity] that makes the delete reversible.
+     *
+     * ## Why the order and the verification matter (Android 11+ FUSE)
+     *
+     * On Android 11+ `/sdcard` goes through MediaProvider's FUSE layer. Vendor ROMs (HyperOS/MIUI,
+     * ColorOS, One UI) react to a `renameTo` into `.PhotoSweepTrash/` by rewriting `_DATA` of the
+     * *existing* MediaStore row to the new path - the row keeps its `_ID`. A cleanup that then ran
+     * `resolver.delete(uri, "_ID = ?", …)` deleted that very row *together with the file we just
+     * moved*, so the bin filled up and was emptied again by the orphan purge: the user saw an
+     * empty recycle bin after every delete. [refreshMediaStoreForOriginals] therefore only
+     * re-scans the old paths and never deletes by id, and a row is only written once
+     * [AppTrashMoveVerification.check] confirmed the bytes arrived.
      */
     suspend fun moveToAppTrash(items: List<MediaItem>): TrashBatchResult = withContext(Dispatchers.IO) {
         if (items.isEmpty()) return@withContext TrashBatchResult(0, 0)
 
+        // `.nomedia` has to exist *before* the first file lands in the folder: otherwise a
+        // MediaProvider that indexes aggressively can pick the moved photo up in the same scan.
         val dir = ensureTrashDirectory()
         var succeeded = 0
         var failed = 0
@@ -147,6 +161,7 @@ class TrashRepository @Inject constructor(
                 displayName = item.displayName.ifBlank { source.name }
             )
             val destination = File(dir, trashName)
+            val expectedSize = source.length()
 
             val moved = moveFile(source, destination)
             if (!moved) {
@@ -155,9 +170,34 @@ class TrashRepository @Inject constructor(
                 return@forEach
             }
 
-            // MediaStore must forget the old path, otherwise the album keeps a broken thumbnail
-            // (and, on some ROMs, the row itself) visible.
-            removeMediaStoreEntries(listOf(item), listOf(source.absolutePath))
+            // A row is only ever written for a file that is provably in the bin: a row whose file
+            // is missing is deleted again by purgeExpiredAndOrphans() and the user is left with an
+            // empty recycle bin.
+            val check = AppTrashMoveVerification.check(
+                expectedSize = expectedSize,
+                destinationExists = destination.exists(),
+                destinationIsFile = destination.isFile,
+                destinationLength = destination.length()
+            )
+            if (!AppTrashMoveVerification.isRecordable(check)) {
+                Log.e(
+                    logTag,
+                    "Move to bin not verified for ${source.absolutePath} ($check); " +
+                        "restoring the original when possible."
+                )
+                // The bytes are still at the destination in the size-mismatch case and gone in the
+                // missing case; in both situations the original path must not be reported as
+                // trashed, so put the file back if the move left it reachable.
+                if (check != AppTrashMoveVerification.MoveCheck.MISSING) {
+                    moveFile(destination, source)
+                }
+                failed++
+                return@forEach
+            }
+
+            // Old paths only: a re-scan makes MediaProvider drop the stale row. Never delete by
+            // `_ID` here - see the KDoc of moveToAppTrash for the FUSE data-loss it causes.
+            refreshMediaStoreForOriginals(listOf(source.absolutePath))
 
             val now = System.currentTimeMillis()
             rows += TrashItemEntity(
@@ -435,46 +475,29 @@ class TrashRepository @Inject constructor(
         }
     }
 
-    /** Drops the MediaStore rows of the given items, by content URI when possible, by path otherwise. */
-    private fun removeMediaStoreEntries(items: List<MediaItem>, paths: List<String>) {
-        val resolver = context.contentResolver
-        val collections = listOf(
-            MediaStore.Files.getContentUri("external"),
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        )
-
-        val contentIds = items.filter { it.uri.scheme == "content" }.mapNotNull { item ->
-            try {
-                ContentUris.parseId(item.uri)
-            } catch (e: Exception) {
-                null
-            }
-        }
-        if (contentIds.isNotEmpty()) {
-            val placeholders = contentIds.joinToString { "?" }
-            val selection = "${MediaStore.Files.FileColumns._ID} IN ($placeholders)"
-            val args = contentIds.map { it.toString() }.toTypedArray()
-            collections.forEach { uri ->
-                try {
-                    resolver.delete(uri, selection, args)
-                } catch (e: Exception) {
-                    Log.w(logTag, "MediaStore delete by id failed on $uri", e)
-                }
-            }
-        }
-
-        paths.forEach { path ->
-            try {
-                resolver.delete(
-                    MediaStore.Files.getContentUri("external"),
-                    "${MediaStore.Files.FileColumns.DATA} = ?",
-                    arrayOf(path)
-                )
-            } catch (e: Exception) {
-                Log.w(logTag, "MediaStore delete by path failed for $path", e)
-            }
-        }
+    /**
+     * Makes MediaStore forget the photos we just moved into the bin.
+     *
+     * **Only ever re-scans the original paths.** It never deletes by `_ID` and never deletes by
+     * `_DATA` either:
+     *
+     *  - On Android 11+ the `/sdcard` FUSE layer reports our `renameTo` into `.PhotoSweepTrash/`
+     *    to MediaProvider, which rewrites `_DATA` of the *existing* row to the new path while
+     *    keeping `_ID`. `resolver.delete(uri, "_ID IN (?)", id)` therefore removed the row **and
+     *    its file** - the photo we had just hidden - so the recycle bin was always empty after
+     *    Android deleted the orphan rows again.
+     *  - `_DATA = ?` deletes are just as unsafe: a stale or differently normalised path can match
+     *    a live row of a *different* file on ROMs that rewrite paths, and the row we want gone is
+     *    the one the scanner drops by itself once the old path stops existing.
+     *
+     * A scan of a path that no longer exists is what asks MediaProvider to remove the stale row,
+     * and it is a no-op when the ROM already handled it.
+     */
+    private fun refreshMediaStoreForOriginals(paths: List<String>) {
+        val targets = AppTrashMoveVerification.mediaStoreCleanupPaths(paths)
+        if (targets.isEmpty()) return
+        // Request a scan without waiting for the callback: a missing file simply drops the row.
+        scanPathsQuietly(targets)
     }
 
     /**
@@ -530,6 +553,21 @@ class TrashRepository @Inject constructor(
             } catch (e: Exception) {
                 Log.e(logTag, "MediaScanner request failed", e)
             }
+        }
+    }
+
+    /**
+     * Fire-and-forget scan, used for the old paths of trashed files.
+     *
+     * No callback and no suspension: the move must not wait for MediaProvider, and nothing depends
+     * on the result (a missing path simply drops the row).
+     */
+    private fun scanPathsQuietly(paths: List<String>) {
+        if (paths.isEmpty()) return
+        try {
+            MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null)
+        } catch (e: Exception) {
+            Log.w(logTag, "Quiet MediaScanner request failed for ${paths.size} path(s)", e)
         }
     }
 }

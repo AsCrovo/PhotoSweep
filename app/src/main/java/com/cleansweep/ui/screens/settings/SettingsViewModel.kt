@@ -38,6 +38,8 @@ import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
+import com.cleansweep.domain.media.MediaIndexingSnapshot
+import com.cleansweep.domain.media.MediaIndexingStatusCache
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.util.HiddenFileFilter
 import com.cleansweep.ui.components.FolderSearchManager
@@ -79,6 +81,8 @@ data class SettingsUiState(
     val folderToForget: String? = null,
     val dontAskAgainForgetFolder: Boolean = false,
     val indexingStatus: DetailedIndexingStatus? = null,
+    /** When [indexingStatus] was measured, so the UI can say how old the cached value is. */
+    val indexingStatusCheckedAt: Long? = null,
     val isIndexingStatusLoading: Boolean = false, // To show spinner for quick refresh
     val isIndexing: Boolean = false, // For the long-running full scan
     val isSearchActive: Boolean = false,
@@ -95,6 +99,7 @@ class SettingsViewModel @Inject constructor(
     private val trashRepository: TrashRepository,
     private val appLifecycleEventBus: AppLifecycleEventBus,
     private val folderUpdateEventBus: FolderUpdateEventBus,
+    private val indexingStatusCache: MediaIndexingStatusCache,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
 
@@ -193,6 +198,15 @@ class SettingsViewModel @Inject constructor(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000),
                 initialValue = true
+            )
+
+    /** Fix 9: skip gestures become keeps, and the skip button disappears from the bar. */
+    val mergeKeepAndSkip: StateFlow<Boolean> =
+        preferencesRepository.mergeKeepAndSkipFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = false
             )
 
     val defaultAlbumCreationPath: StateFlow<String> =
@@ -641,6 +655,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Fix 9: turning this on also hides the skip button, so the two switches cannot contradict. */
+    fun setMergeKeepAndSkip(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setMergeKeepAndSkip(enabled)
+            if (enabled) {
+                preferencesRepository.setHideSkipButton(true)
+            }
+        }
+    }
+
     fun setShowFavoritesInSetup(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setShowFavoritesFirstInSetup(enabled)
@@ -972,24 +996,72 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshIndexingStatus() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isIndexingStatusLoading = true, indexingStatus = null, unindexedFilePaths = emptyList()) }
+            _uiState.update { it.copy(isIndexingStatusLoading = true) }
             val status = mediaRepository.getIndexingStatus()
             val unindexedPaths = mediaRepository.getUnindexedMediaPaths()
             val unindexedHidden = unindexedPaths.count { path -> HiddenFileFilter.isUiHidden(path) }
             val unindexedUser = unindexedPaths.size - unindexedHidden
 
+            // Written through the shared cache so the next visit to this page paints the value
+            // immediately instead of measuring again.
+            val snapshot = indexingStatusCache.put(
+                indexed = status.indexed,
+                total = status.total,
+                unindexedUserFiles = unindexedUser,
+                unindexedHiddenFiles = unindexedHidden,
+                unindexedFilePaths = unindexedPaths
+            )
+
             _uiState.update {
                 it.copy(
                     isIndexingStatusLoading = false,
-                    indexingStatus = DetailedIndexingStatus(
-                        indexed = status.indexed,
-                        total = status.total,
-                        unindexedUserFiles = unindexedUser,
-                        unindexedHiddenFiles = unindexedHidden
-                    ),
+                    indexingStatus = snapshot.toDetailedStatus(),
+                    indexingStatusCheckedAt = snapshot.lastCheckedAtMillis,
                     unindexedFilePaths = unindexedPaths
                 )
             }
+        }
+    }
+
+    /**
+     * Paints the cached indexing result, if any, without touching MediaStore.
+     *
+     * Opening Settings used to reset [SettingsUiState.indexingStatus] to null and re-run the whole
+     * measurement, so the page always flickered through a spinner to show numbers that had not
+     * moved. The cached value is shown with its timestamp instead, and re-measuring is left to the
+     * explicit refresh action ([refreshIndexingStatus]) or a finished scan ([triggerFullScan]).
+     */
+    fun loadCachedIndexingStatus() {
+        val cached = indexingStatusCache.get() ?: return
+        _uiState.update { state ->
+            if (state.indexingStatus != null) {
+                state
+            } else {
+                state.copy(
+                    indexingStatus = cached.toDetailedStatus(),
+                    indexingStatusCheckedAt = cached.lastCheckedAtMillis,
+                    unindexedFilePaths = cached.unindexedFilePaths
+                )
+            }
+        }
+    }
+
+    private fun MediaIndexingSnapshot.toDetailedStatus() = DetailedIndexingStatus(
+        indexed = indexed,
+        total = total,
+        unindexedUserFiles = unindexedUserFiles,
+        unindexedHiddenFiles = unindexedHiddenFiles
+    )
+
+    /**
+     * Entry point for the settings page: paint the cached numbers, and only measure when this
+     * process has never measured them. This is what stops the page from re-reading MediaStore on
+     * every single visit.
+     */
+    fun ensureIndexingStatusLoaded() {
+        loadCachedIndexingStatus()
+        if (_uiState.value.indexingStatus == null && !_uiState.value.isIndexingStatusLoading) {
+            refreshIndexingStatus()
         }
     }
 

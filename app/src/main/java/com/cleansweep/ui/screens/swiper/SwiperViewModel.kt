@@ -66,6 +66,7 @@ import com.cleansweep.domain.search.PendingStatusKind
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.domain.swiper.PendingChangePolicy
+import com.cleansweep.domain.swiper.SkipMergePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
 import com.cleansweep.ui.components.FolderSearchManager
@@ -191,6 +192,14 @@ data class SwiperUiState(
     val currentTheme: AppTheme = AppTheme.SYSTEM,
     val isCurrentItemPendingConversion: Boolean = false,
     val isSkipButtonHidden: Boolean = true,
+    /**
+     * Fix 9: "keep" and "skip" collapsed into one decision.
+     *
+     * When on, the skip button disappears from the bar and every skip - the button, the swipe-down
+     * gesture, the queue's "later" action - is treated as a keep, so it counts toward the progress
+     * instead of leaving the photo in the review bucket.
+     */
+    val mergeKeepAndSkip: Boolean = false,
     val sessionSkippedMediaIds: Set<String> = emptySet(),
     val useFullScreenSummarySheet: Boolean = false,
     val fullScreenSwipe: Boolean = false,
@@ -291,6 +300,14 @@ class SwiperViewModel @Inject constructor(
 
     private val newlyAddedTargetFolders = MutableStateFlow<Map<String, String>>(emptyMap())
     private val sessionHiddenTargetFolders = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * Fix 9: the last value of the standalone "hide skip button" switch.
+     *
+     * Kept separately because merged mode overrides the visible state; without it, turning merged
+     * mode back off would leave the button hidden until the preference flow emitted again.
+     */
+    private var hideSkipButtonPreference: Boolean = false
 
     val invertSwipe: StateFlow<Boolean> = preferencesRepository.invertSwipeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -581,7 +598,24 @@ class SwiperViewModel @Inject constructor(
         }
         viewModelScope.launch {
             preferencesRepository.hideSkipButtonFlow.collectLatest { isHidden ->
-                _uiState.update { it.copy(isSkipButtonHidden = isHidden) }
+                // Fix 9: merged mode wins over the dedicated switch, whichever one arrives last.
+                hideSkipButtonPreference = isHidden
+                _uiState.update {
+                    it.copy(isSkipButtonHidden = !SkipMergePolicy.isSkipButtonVisible(isHidden, it.mergeKeepAndSkip))
+                }
+            }
+        }
+        viewModelScope.launch {
+            // Fix 9: the merged mode also forces the skip button away, even if the older
+            // "hide skip button" switch is off, so the two settings can never disagree. Turning it
+            // back off restores whatever the dedicated switch said.
+            preferencesRepository.mergeKeepAndSkipFlow.collectLatest { merged ->
+                _uiState.update {
+                    it.copy(
+                        mergeKeepAndSkip = merged,
+                        isSkipButtonHidden = !SkipMergePolicy.isSkipButtonVisible(hideSkipButtonPreference, merged)
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -610,11 +644,14 @@ class SwiperViewModel @Inject constructor(
             combine(
                 preferencesRepository.targetFavoriteFoldersFlow,
                 newlyAddedTargetFolders,
-                sessionHiddenTargetFolders
-            ) { favorites, newlyAdded, sessionHidden ->
+                sessionHiddenTargetFolders,
+                // Fix 3: folders the user removed by hand stay gone across sessions.
+                preferencesRepository.hiddenQuickBarFoldersFlow
+            ) { favorites, newlyAdded, sessionHidden, persistedHidden ->
                 _uiState.update { it.copy(targetFavorites = favorites) }
 
-                val allVisiblePaths = (favorites + newlyAdded.keys).toSet() - sessionHidden
+                val hidden = sessionHidden + persistedHidden
+                val allVisiblePaths = (favorites + newlyAdded.keys).toSet() - hidden
                 val folderDetails = if (allVisiblePaths.isNotEmpty()) {
                     mediaRepository.getFoldersFromPaths(allVisiblePaths)
                 } else {
@@ -914,7 +951,10 @@ class SwiperViewModel @Inject constructor(
             }
 
             try {
-                val initialLayout = folderBarLayout.first()
+                // Fix 7: read the stored preference directly. `folderBarLayout` is a WhileSubscribed
+                // StateFlow, so `.first()` here only ever returned its HORIZONTAL initial value and
+                // the VERTICAL setting looked ignored.
+                val initialLayout = preferencesRepository.folderBarLayoutFlow.first()
                 val lastExpandedState = preferencesRepository.bottomBarExpandedFlow.first()
                 _uiState.update { it.copy(isFolderBarExpanded = initialLayout == FolderBarLayout.VERTICAL || lastExpandedState) }
 
@@ -1392,13 +1432,17 @@ class SwiperViewModel @Inject constructor(
         val reportedProcessed = if (status == TaskStatus.COMPLETED) maxOf(processed, total) else processed
 
         viewModelScope.launch {
-            taskRepository.updateProgress(
-                taskId = taskId,
-                anchorMediaPath = anchor,
-                processedCount = reportedProcessed,
-                totalCount = total,
-                status = status
-            )
+            // Fix 2: the write must survive the screen going away, otherwise leaving the swiper
+            // right after a swipe leaves the to-do list showing a stale counter.
+            withContext(NonCancellable) {
+                taskRepository.updateProgress(
+                    taskId = taskId,
+                    anchorMediaPath = anchor,
+                    processedCount = reportedProcessed,
+                    totalCount = total,
+                    status = status
+                )
+            }
             _uiState.update {
                 it.copy(
                     processedCount = reportedProcessed,
@@ -1595,8 +1639,43 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Fix 5: the explicit "keep" button.
+     *
+     * Swiping used to be the only way to decide a photo; the persistent bar now offers the same two
+     * outcomes as buttons, so the decision is queued exactly like the gesture would queue it.
+     */
+    fun keepCurrentItem() {
+        val currentItem = _uiState.value.currentItem ?: return
+        processAndAdvance(PendingChange(currentItem, SwiperAction.Keep(currentItem)))
+    }
+
+    /** Fix 5: the explicit "delete" button, mirroring the left-swipe. */
+    fun deleteCurrentItem() {
+        val currentItem = _uiState.value.currentItem ?: return
+        processAndAdvance(PendingChange(currentItem, SwiperAction.Delete(currentItem)))
+    }
+
+    /**
+     * Fix 5: frame grab straight from the quick tool row.
+     *
+     * The player position is mirrored into the UI state while a video plays, so this uses the same
+     * timestamp the long-press menu would pass, including when the video is paused.
+     */
+    fun captureCurrentVideoFrame() {
+        val currentItem = _uiState.value.currentItem ?: return
+        if (!currentItem.isVideo) return
+        addScreenshotChange(_uiState.value.videoPlaybackPosition * 1000)
+    }
+
     fun handleSkip() {
-        if (_uiState.value.currentItem == null) return
+        val currentItem = _uiState.value.currentItem ?: return
+        // Fix 9: with keep and skip merged there is no "later" bucket left, so a skip has to end
+        // up as a real keep - appended to the changes and counted toward the task progress.
+        if (SkipMergePolicy.skipActsAsKeep(_uiState.value.mergeKeepAndSkip)) {
+            processAndAdvance(PendingChange(currentItem, SwiperAction.Keep(currentItem)))
+            return
+        }
         processAndAdvance(skipCurrent = true)
     }
 
@@ -2288,6 +2367,8 @@ class SwiperViewModel @Inject constructor(
                 lastUsedTargetPath = parentPath
                 newlyAddedTargetFolders.update { it + (newFolderPath to newFolderName) }
                 sessionHiddenTargetFolders.update { it - newFolderPath }
+                // Fix 3: creating the folder again is an explicit "I want it here" signal.
+                preferencesRepository.unhideQuickBarFolder(newFolderPath)
                 folderUpdateEventBus.post(FolderUpdateEvent.FolderAdded(newFolderPath, newFolderName))
 
                 if (addToFavorites) {
@@ -2310,6 +2391,8 @@ class SwiperViewModel @Inject constructor(
             val name = mediaRepository.getFolderNames(setOf(path))[path] ?: path.substringAfterLast('/')
             newlyAddedTargetFolders.update { it + (path to name) }
             sessionHiddenTargetFolders.update { it - path }
+            // Fix 3: importing the folder again clears the persisted "removed by hand" mark.
+            preferencesRepository.unhideQuickBarFolder(path)
             folderUpdateEventBus.post(FolderUpdateEvent.FolderAdded(path, name))
 
             if (addToFavorites) {
@@ -2467,10 +2550,23 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Removes a folder from the quick bar for good.
+     *
+     * Fix 3: the old code only touched the in-memory [sessionHiddenTargetFolders] set, which both
+     * `onNavigateUp()` and `confirmExit()` reset - so the folder popped back the next time the task
+     * was opened. The removal is now written to the preferences: a favourite is un-favourited and
+     * the path is stored as hidden, which survives a restart and is undone as soon as the user adds
+     * or re-favourites the folder again.
+     */
     fun removeTargetFolder(folderPath: String) {
         viewModelScope.launch {
             sessionHiddenTargetFolders.update { it + folderPath }
             newlyAddedTargetFolders.update { it - folderPath }
+            if (folderPath in _uiState.value.targetFavorites) {
+                preferencesRepository.removeTargetFavoriteFolder(folderPath)
+            }
+            preferencesRepository.hideQuickBarFolder(folderPath)
             dismissFolderMenu()
         }
     }
@@ -2584,6 +2680,8 @@ class SwiperViewModel @Inject constructor(
             }
             finalState
         }
+        // Fix 2: undoing a decision lowers the counter, so the list must be told immediately.
+        persistTaskProgress()
         refreshQueueItemStatuses()
     }
 

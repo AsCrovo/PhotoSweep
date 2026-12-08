@@ -128,6 +128,11 @@
     <string name="permission_close_message">PhotoSweep 需要“所有文件访问权限”才能正常工作。请在系统设置中授予该权限后再继续。</string>
     <string name="add_target_folder">添加目标相册</string>
     <string name="skip_item">跳过此项</string>
+    <string name="keep_item">保留</string>
+    <string name="video_frame_grab">截取当前帧</string>
+    <string name="delete_item">删除</string>
+    <string name="pending_items_label">待处理（%1$d）</string>
+    <string name="quick_tools_label">快捷工具</string>
     <string name="undo_last_action">撤销上一步</string>
     <string name="expand">展开</string>
     <string name="collapse">收起</string>
@@ -372,6 +377,8 @@
     <string name="desc_mode_none">默认不选中任何相册</string>
     <string name="invert_swipe_title">反转滑动操作</string>
     <string name="invert_swipe_desc">反转滑动方向：左滑保留，右滑删除</string>
+    <string name="merge_keep_skip_title">合并“保留”与“跳过”</string>
+    <string name="merge_keep_skip_desc">开启后隐藏“跳过”按钮，跳过手势统一按“保留”处理并计入进度</string>
     <string name="focus_search_path">搜索路径</string>
     <string name="focus_folder_name">新文件夹名称</string>
     <string name="default_album_location_title">默认相册位置</string>
@@ -421,8 +428,13 @@
     <string name="app_version_copied">应用版本已复制：%1$s</string>
     <string name="about_cleansweep_title">关于 PhotoSweep</string>
     <string name="about_cleansweep_desc">进一步了解 PhotoSweep</string>
+    <string name="about_upstream_title">上游项目</string>
+    <string name="about_upstream_summary">源自 LoopOtto/CleanSweep</string>
+    <string name="about_license_title">开源协议</string>
+    <string name="about_license_summary">GNU 通用公共许可证 v3.0</string>
+    <string name="about_app_description">PhotoSweep 是一款 Android 相册整理工具，由 CleanSweep 派生而来。通过滑动或点按保留、删除照片，将其归类到相册，并按任务跟踪整理进度。本项目以 GPL-3.0 协议开源，原项目出处见下方。</string>
     <string name="github_title">GitHub</string>
-    <string name="github_summary">github.com/LoopOtto/CleanSweep</string>
+    <string name="github_summary">github.com/AsCrovo/PhotoSweep</string>
     <string name="gitlab_title">GitLab</string>
     <string name="gitlab_summary">gitlab.com/LoopOtto/CleanSweep（只读镜像）</string>
     <string name="open_source_licenses_title">开源许可</string>
@@ -482,6 +494,7 @@
     </plurals>
     <string name="indexing_status_breakdown" tools:ignore="PluralsCandidate">（%1$d 个用户文件，%2$d 个隐藏/系统文件）</string>
     <string name="indexing_status_all_indexed">所有媒体文件都已被媒体库识别。</string>
+    <string name="indexing_status_checked_at">上次检查：%1$s</string>
     <string name="refresh_scan_icon_desc">刷新状态 / 立即扫描</string>
 
     <!-- Phase 2: task list, sorting and task actions -->
@@ -590,6 +603,15 @@
     <string name="queue_jump_page_action">跳转</string>
     <string name="queue_filter_new_only">仅看新增 (%1$d)</string>
     <string name="queue_filter_date_chip">%1$s (%2$d)</string>
+    <string name="queue_filter_date_pill">按日期筛选</string>
+    <string name="queue_filter_date_clear">清除日期筛选</string>
+    <string name="date_picker_title">按日期筛选</string>
+    <string name="date_picker_subtitle">共 %1$d 张 · %2$d 个日期</string>
+    <string name="date_picker_day_count">%1$s · %2$d 张</string>
+    <string name="date_picker_month_count">%1$d 张</string>
+    <string name="date_picker_all_dates">全部日期</string>
+    <string name="date_picker_empty">这个任务里还没有可筛选的日期。</string>
+    <string name="date_picker_selected">已选 %1$s</string>
     <string name="queue_results_current">当前</string>
     <string name="queue_results_empty">队列中没有匹配的照片。</string>
     <string name="queue_result_index">#%1$d / %2$d</string>
@@ -618,6 +640,8 @@
     <string name="trash_empty_action">清空回收站</string>
     <string name="trash_empty_title">回收站是空的</string>
     <string name="trash_empty_body">删除的照片会在这里保留 30 天，之后自动清理。</string>
+    <string name="trash_empty_mode_system">当前删除方式为系统回收站，删除的照片不会进入应用内回收站。可在设置中改回“应用内回收站”。</string>
+    <string name="trash_empty_mode_permanent">当前删除方式为彻底删除，删除的照片不会进入应用内回收站。可在设置中改回“应用内回收站”。</string>
     <string name="trash_empty_confirm_title">要清空回收站吗？</string>
     <string name="trash_empty_confirm_body">回收站内的所有照片都会被彻底删除，此操作无法撤销。</string>
     <string name="trash_delete_confirm_title">要彻底删除吗？</string>

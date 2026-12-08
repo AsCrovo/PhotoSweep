@@ -175,6 +175,7 @@ fun SettingsScreen(
     val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
     val unfavoriteRemovesFromBar by viewModel.unfavoriteRemovesFromBar.collectAsState()
     val hideSkipButton by viewModel.hideSkipButton.collectAsState()
+    val mergeKeepAndSkip by viewModel.mergeKeepAndSkip.collectAsState()
     val defaultPath by viewModel.defaultAlbumCreationPath.collectAsState()
     val showFavoritesInSetup by viewModel.showFavoritesInSetup.collectAsState()
     val searchAutofocusEnabled by viewModel.searchAutofocusEnabled.collectAsState()
@@ -201,6 +202,11 @@ fun SettingsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val configuration = LocalConfiguration.current
+
+    // Fix 4: paint the cached indexing numbers on entry; measuring only happens on demand.
+    LaunchedEffect(Unit) {
+        viewModel.ensureIndexingStatusLoaded()
+    }
 
     LaunchedEffect(uiState.toastMessage) {
         uiState.toastMessage?.let { message ->
@@ -439,6 +445,13 @@ fun SettingsScreen(
                                 checked = invertSwipe,
                                 onCheckedChange = { viewModel.setInvertSwipe(it) })
                         },
+                        SettingContent(titleRes = R.string.merge_keep_skip_title, keywords = listOf("skip", "keep", "merge", "combined", "progress")) {
+                            SettingSwitch(
+                                titleRes = R.string.merge_keep_skip_title,
+                                descriptionRes = R.string.merge_keep_skip_desc,
+                                checked = mergeKeepAndSkip,
+                                onCheckedChange = { viewModel.setMergeKeepAndSkip(it) })
+                        },
                         SettingContent(titleRes = R.string.default_album_location_title, keywords = listOf("pictures", "dcim", "movies", "custom folder")) {
                             DefaultAlbumLocationSetting(viewModel, defaultPath, pathOptions)
                         },
@@ -477,6 +490,7 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.media_indexing_status_title, keywords = listOf("mediastore", "scan")) {
                             MediaIndexingStatusItem(
                                 status = uiState.indexingStatus,
+                                checkedAtMillis = uiState.indexingStatusCheckedAt,
                                 isStatusLoading = uiState.isIndexingStatusLoading,
                                 isScanning = uiState.isIndexing,
                                 onRefresh = viewModel::refreshIndexingStatus,
@@ -602,14 +616,19 @@ fun SettingsScreen(
                                 onClick = { uriHandler.openUri("https://$url") }
                             )
                         },
-                        SettingContent(titleRes = R.string.gitlab_summary, keywords = listOf("mirror")) {
+                        SettingContent(titleRes = R.string.about_upstream_title, keywords = listOf("upstream", "cleansweep", "credit")) {
                             val uriHandler = LocalUriHandler.current
-                            // Removing "(read-only mirror)" suffix for URL
-                            val url = stringResource(R.string.gitlab_summary).substringBefore(" ")
                             SettingsItem(
-                                title = stringResource(R.string.gitlab_title),
-                                summary = stringResource(R.string.gitlab_summary),
-                                onClick = { uriHandler.openUri("https://$url") }
+                                title = stringResource(R.string.about_upstream_title),
+                                summary = stringResource(R.string.about_upstream_summary),
+                                onClick = { uriHandler.openUri("https://github.com/LoopOtto/CleanSweep") }
+                            )
+                        },
+                        SettingContent(titleRes = R.string.about_license_title, keywords = listOf("gpl", "license")) {
+                            SettingsItem(
+                                title = stringResource(R.string.about_license_title),
+                                summary = stringResource(R.string.about_license_summary),
+                                onClick = onNavigateToLibraries
                             )
                         },
                         SettingContent(titleRes = R.string.open_source_licenses_title, keywords = listOf("libraries")) {
@@ -718,7 +737,17 @@ fun SettingsScreen(
         AppDialog(
             onDismissRequest = { showAboutSortMediaDialog = false },
             title = { Text(stringResource(R.string.about_cleansweep_title), style = MaterialTheme.typography.headlineSmall) },
-            text = { Text(stringResource(R.string.version_title) + ": ${viewModel.appVersion}", style = MaterialTheme.typography.bodyLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.version_title) + ": ${viewModel.appVersion}", style = MaterialTheme.typography.bodyLarge)
+                    // Fix 8: state what the app is, where it came from and under which licence.
+                    Text(
+                        text = stringResource(R.string.about_app_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
             buttons = {
                 TextButton(onClick = { showAboutSortMediaDialog = false }) {
                     Text(stringResource(R.string.close))
@@ -885,9 +914,25 @@ private fun formatPathForDisplay(path: String): Pair<String, String> {
     val displayParent = if (parentPath.length > 30) "...${parentPath.takeLast(27)}" else parentPath
     return Pair(name, displayParent)
 }
+/**
+ * Fix 4: "last checked" is only informative to the minute, so a compact local time is enough and
+ * avoids pulling in a date formatter for the rare cross-day case, which still reads correctly.
+ */
+private fun formatCheckedAt(millis: Long): String {
+    val calendar = java.util.Calendar.getInstance()
+    calendar.timeInMillis = millis
+    return String.format(
+        java.util.Locale.US,
+        "%02d:%02d",
+        calendar.get(java.util.Calendar.HOUR_OF_DAY),
+        calendar.get(java.util.Calendar.MINUTE)
+    )
+}
+
 @Composable
 private fun MediaIndexingStatusItem(
     status: DetailedIndexingStatus?,
+    checkedAtMillis: Long?,
     isStatusLoading: Boolean,
     isScanning: Boolean,
     onRefresh: () -> Unit,
@@ -933,6 +978,19 @@ private fun MediaIndexingStatusItem(
                             MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                // Fix 4: the numbers may come from a cached scan, so show how old they are instead
+                // of silently re-reading MediaStore every time the page opens.
+                if (checkedAtMillis != null && !isStatusLoading && !isScanning) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.indexing_status_checked_at,
+                            formatCheckedAt(checkedAtMillis)
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         leadingContent = {
@@ -960,8 +1018,7 @@ private fun MediaIndexingStatusItem(
 }
 
 @Composable
-private fun AccentColorSetting(
-    currentAccentKey: String,
+private fun AccentColorSetting(    currentAccentKey: String,
     onClick: () -> Unit
 ) {
     val currentAccent = predefinedAccentColors.find { it.key == currentAccentKey }

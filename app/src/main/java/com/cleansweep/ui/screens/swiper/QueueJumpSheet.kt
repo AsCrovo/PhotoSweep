@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.*
@@ -55,6 +56,7 @@ import com.cleansweep.R
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.search.QueueDateBucket
+import com.cleansweep.domain.search.QueueDateGrouping
 import com.cleansweep.domain.search.QueueItemMatch
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
@@ -124,6 +126,12 @@ fun QueueJumpSheet(
     val statusByPath = uiState.itemStatusByPath
 
     var showSortMenu by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    // Year/month/day tree for the picker, rebuilt only when the queue changes - not on every
+    // keystroke or selection change, which is what kept the old chip strip re-laying out.
+    val dateGroups = remember(buckets) {
+        if (buckets.isEmpty()) emptyList() else QueueDateGrouping.group(buckets)
+    }
 
     // The slider starts on the card the user is looking at and follows the queue if it moves.
     var sliderPosition by remember { mutableFloatStateOf(uiState.currentIndex.toFloat()) }
@@ -401,21 +409,51 @@ fun QueueJumpSheet(
                     )
                 }
             }
-            items(buckets, key = { it.dateLabel }) { bucket: QueueDateBucket ->
-                FilterChip(
-                    selected = uiState.queueJumpSelectedDate == bucket.dateLabel,
-                    onClick = { onToggleDate(bucket.dateLabel) },
-                    shape = CircleShape,
-                    label = {
-                        Text(
-                            stringResource(
-                                R.string.queue_filter_date_chip,
-                                bucket.dateLabel,
-                                bucket.count
+            // One pill instead of thousands of chips: the sheet used to render a chip per day, so a
+            // large album produced a chip strip nobody could navigate. The pill opens a two-level
+            // year/month/day picker where the days actually fit on screen.
+            if (buckets.isNotEmpty()) {
+                item(key = "date") {
+                    val selectedBucket = uiState.queueJumpSelectedDate
+                        ?.let { date -> buckets.firstOrNull { it.dateLabel == date } }
+                    AssistChip(
+                        onClick = { showDatePicker = true },
+                        shape = CircleShape,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
-                        )
-                    }
-                )
+                        },
+                        trailingIcon = if (selectedBucket != null) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(
+                                        R.string.queue_filter_date_clear
+                                    ),
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { onToggleDate(null) }
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        label = {
+                            Text(
+                                text = QueueDateGrouping.pillLabel(
+                                    selectedDate = selectedBucket?.dateLabel,
+                                    selectedCount = selectedBucket?.count ?: 0,
+                                    unselectedText = stringResource(R.string.queue_filter_date_pill)
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
             }
         }
 
@@ -459,6 +497,24 @@ fun QueueJumpSheet(
                 }
             }
         }
+    }
+
+    if (showDatePicker) {
+        DateBucketPickerDialog(
+            groups = dateGroups,
+            selectedDate = uiState.queueJumpSelectedDate,
+            totalCount = total,
+            dateCount = buckets.size,
+            onSelect = { date ->
+                showDatePicker = false
+                onToggleDate(date)
+            },
+            onClear = {
+                showDatePicker = false
+                onToggleDate(null)
+            },
+            onDismiss = { showDatePicker = false }
+        )
     }
 }
 

@@ -474,6 +474,7 @@ fun SwiperScreen(
                                     currentItem = uiState.currentItem,
                                     targetFavorites = uiState.targetFavorites,
                                     isSkipButtonHidden = uiState.isSkipButtonHidden,
+                                    isCurrentItemPendingConversion = uiState.isCurrentItemPendingConversion,
                                     onSelectFolder = viewModel::moveToFolder,
                                     onLongPressFolder = viewModel::showFolderMenu,
                                     onCreateNewAlbum = viewModel::showAddTargetFolderDialog,
@@ -481,7 +482,15 @@ fun SwiperScreen(
                                     onShowSummary = viewModel::showSummarySheet,
                                     onUndo = viewModel::revertLastChange,
                                     onSkip = viewModel::handleSkip,
-                                    layout = FolderBarLayout.VERTICAL,
+                                    onKeep = viewModel::keepCurrentItem,
+                                    onDelete = viewModel::deleteCurrentItem,
+                                    onShare = viewModel::shareCurrentItem,
+                                    onOpen = viewModel::openCurrentItem,
+                                    onMoveToEdit = viewModel::moveToEditFolder,
+                                    onScreenshot = { viewModel.addScreenshotChange(exoPlayer.currentPosition * 1000) },
+                                    // Fix 7: follow the stored preference instead of forcing a layout,
+                                    // so the horizontal/vertical setting finally does something here.
+                                    layout = folderBarLayout,
                                     folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
                                 )
                             }
@@ -533,6 +542,7 @@ fun SwiperScreen(
                                 currentItem = uiState.currentItem,
                                 targetFavorites = uiState.targetFavorites,
                                 isSkipButtonHidden = uiState.isSkipButtonHidden,
+                                isCurrentItemPendingConversion = uiState.isCurrentItemPendingConversion,
                                 onSelectFolder = viewModel::moveToFolder,
                                 onLongPressFolder = viewModel::showFolderMenu,
                                 onCreateNewAlbum = viewModel::showAddTargetFolderDialog,
@@ -540,6 +550,12 @@ fun SwiperScreen(
                                 onShowSummary = viewModel::showSummarySheet,
                                 onUndo = viewModel::revertLastChange,
                                 onSkip = viewModel::handleSkip,
+                                onKeep = viewModel::keepCurrentItem,
+                                onDelete = viewModel::deleteCurrentItem,
+                                onShare = viewModel::shareCurrentItem,
+                                onOpen = viewModel::openCurrentItem,
+                                onMoveToEdit = viewModel::moveToEditFolder,
+                                onScreenshot = { viewModel.addScreenshotChange(exoPlayer.currentPosition * 1000) },
                                 layout = folderBarLayout,
                                 folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
                             )
@@ -1063,67 +1079,70 @@ private fun ControlBar(
     isExpanded: Boolean,
     showExpandButton: Boolean,
     hasPendingChanges: Boolean,
+    pendingChangesCount: Int,
     isSkipButtonHidden: Boolean,
+    isVideo: Boolean,
+    isPendingConversion: Boolean,
     onToggleExpansion: () -> Unit,
     onCreateNewAlbum: () -> Unit,
     onShowSummary: () -> Unit,
     onUndo: () -> Unit,
-    onSkip: () -> Unit
+    onSkip: () -> Unit,
+    onKeep: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onMoveToEdit: () -> Unit,
+    onScreenshot: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                positioning = TooltipAnchorPosition.Above,
-                spacingBetweenTooltipAndAnchor = 4.dp
-            ),
-            tooltip = { PlainTooltip { Text(stringResource(R.string.add_target_folder)) } },
-            state = rememberTooltipState()
-        ) {
-            IconButton(onClick = onCreateNewAlbum) {
-                Icon(Icons.Default.CreateNewFolder, stringResource(R.string.add_target_folder))
-            }
-        }
-
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // ----- Row 1: the decision row, always visible -----
         Row(
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            AnimatedVisibility(visible = hasPendingChanges) {
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        positioning = TooltipAnchorPosition.Above,
-                        spacingBetweenTooltipAndAnchor = 4.dp
-                    ),
-                    tooltip = { PlainTooltip { Text(stringResource(R.string.review_changes)) } },
-                    state = rememberTooltipState()
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                    positioning = TooltipAnchorPosition.Above,
+                    spacingBetweenTooltipAndAnchor = 4.dp
+                ),
+                tooltip = { PlainTooltip { Text(stringResource(R.string.delete_item)) } },
+                state = rememberTooltipState()
+            ) {
+                FilledIconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(44.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
                 ) {
-                    IconButton(onClick = onShowSummary) {
-                        Icon(Icons.Default.Preview, stringResource(R.string.review_changes))
-                    }
+                    Icon(Icons.Default.Delete, stringResource(R.string.delete_item))
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            AnimatedVisibility(visible = !isSkipButtonHidden) {
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        positioning = TooltipAnchorPosition.Above,
-                        spacingBetweenTooltipAndAnchor = 4.dp
-                    ),
-                    tooltip = { PlainTooltip { Text(stringResource(R.string.skip_item)) } },
-                    state = rememberTooltipState()
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                    positioning = TooltipAnchorPosition.Above,
+                    spacingBetweenTooltipAndAnchor = 4.dp
+                ),
+                tooltip = { PlainTooltip { Text(stringResource(R.string.keep_item)) } },
+                state = rememberTooltipState()
+            ) {
+                FilledIconButton(
+                    onClick = onKeep,
+                    modifier = Modifier.size(44.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
-                    IconButton(onClick = onSkip) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, stringResource(R.string.skip_item))
-                    }
+                    Icon(Icons.Default.Check, stringResource(R.string.keep_item))
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
             AnimatedVisibility(visible = hasPendingChanges) {
                 TooltipBox(
                     positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
@@ -1138,32 +1157,115 @@ private fun ControlBar(
                     }
                 }
             }
-        }
-
-        if (showExpandButton) {
-            val rotationAngle by animateFloatAsState(
-                targetValue = if (isExpanded) 180f else 0f,
-                label = "expand_icon_rotation"
-            )
-            val contentDesc = if (isExpanded) stringResource(R.string.collapse) else stringResource(R.string.expand)
+            // Fix 9: "merge keep and skip" removes this button entirely - the skip gesture then
+            // counts as a keep, so offering a separate "later" button would be misleading.
+            AnimatedVisibility(visible = !isSkipButtonHidden) {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                        positioning = TooltipAnchorPosition.Above,
+                        spacingBetweenTooltipAndAnchor = 4.dp
+                    ),
+                    tooltip = { PlainTooltip { Text(stringResource(R.string.skip_item)) } },
+                    state = rememberTooltipState()
+                ) {
+                    IconButton(onClick = onSkip) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, stringResource(R.string.skip_item))
+                    }
+                }
+            }
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
                     positioning = TooltipAnchorPosition.Above,
                     spacingBetweenTooltipAndAnchor = 4.dp
                 ),
-                tooltip = { PlainTooltip { Text(contentDesc) } },
+                tooltip = { PlainTooltip { Text(stringResource(R.string.review_changes)) } },
                 state = rememberTooltipState()
             ) {
-                IconButton(onClick = onToggleExpansion) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowUp,
-                        contentDescription = contentDesc,
-                        modifier = Modifier.rotate(rotationAngle)
-                    )
+                BadgedBox(
+                    badge = {
+                        if (pendingChangesCount > 0) {
+                            Badge { Text(pendingChangesCount.toString()) }
+                        }
+                    }
+                ) {
+                    IconButton(onClick = onShowSummary) {
+                        Icon(Icons.Default.Preview, stringResource(R.string.pending_items_label, pendingChangesCount))
+                    }
                 }
             }
-        } else {
-            Spacer(modifier = Modifier.width(48.dp))
+        }
+
+        // ----- Row 2: compact quick tools, previously buried in the long-press menu -----
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            CompactToolButton(
+                icon = { Icon(Icons.Default.CreateNewFolder, null) },
+                label = stringResource(R.string.add_target_folder),
+                onClick = onCreateNewAlbum
+            )
+            CompactToolButton(
+                icon = { Icon(Icons.Default.Share, null) },
+                label = stringResource(R.string.share),
+                onClick = onShare
+            )
+            CompactToolButton(
+                icon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                label = stringResource(R.string.open_with),
+                onClick = onOpen
+            )
+            CompactToolButton(
+                icon = { Icon(Icons.Default.Edit, null) },
+                label = stringResource(R.string.move_to_to_edit),
+                onClick = onMoveToEdit
+            )
+            if (isVideo) {
+                CompactToolButton(
+                    icon = { Icon(Icons.Default.Image, null) },
+                    label = stringResource(R.string.video_frame_grab),
+                    onClick = onScreenshot,
+                    enabled = !isPendingConversion
+                )
+            }
+            if (showExpandButton) {
+                val rotationAngle by animateFloatAsState(
+                    targetValue = if (isExpanded) 180f else 0f,
+                    label = "expand_icon_rotation"
+                )
+                val contentDesc = if (isExpanded) stringResource(R.string.collapse) else stringResource(R.string.expand)
+                CompactToolButton(
+                    icon = { Icon(Icons.Default.KeyboardArrowUp, null, modifier = Modifier.rotate(rotationAngle)) },
+                    label = contentDesc,
+                    onClick = onToggleExpansion
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompactToolButton(
+    icon: @Composable () -> Unit,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Above,
+            spacingBetweenTooltipAndAnchor = 4.dp
+        ),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState()
+    ) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
+            icon()
         }
     }
 }
@@ -1181,6 +1283,7 @@ private fun BottomFolderBar(
     currentItem: MediaItem?,
     targetFavorites: Set<String>,
     isSkipButtonHidden: Boolean,
+    isCurrentItemPendingConversion: Boolean,
     onSelectFolder: (String) -> Unit,
     onLongPressFolder: (String, DpOffset) -> Unit,
     onCreateNewAlbum: () -> Unit,
@@ -1188,6 +1291,12 @@ private fun BottomFolderBar(
     onShowSummary: () -> Unit,
     onUndo: () -> Unit,
     onSkip: () -> Unit,
+    onKeep: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onMoveToEdit: () -> Unit,
+    onScreenshot: () -> Unit,
     layout: FolderBarLayout,
     folderName: String?
 ) {
@@ -1241,12 +1350,21 @@ private fun BottomFolderBar(
                     isExpanded = isFolderBarExpanded,
                     showExpandButton = showExpandButton,
                     hasPendingChanges = pendingChangesCount > 0,
+                    pendingChangesCount = pendingChangesCount,
                     isSkipButtonHidden = isSkipButtonHidden,
+                    isVideo = currentItem?.isVideo == true,
+                    isPendingConversion = isCurrentItemPendingConversion,
                     onToggleExpansion = onToggleExpansion,
                     onCreateNewAlbum = onCreateNewAlbum,
                     onShowSummary = onShowSummary,
                     onUndo = onUndo,
-                    onSkip = onSkip
+                    onSkip = onSkip,
+                    onKeep = onKeep,
+                    onDelete = onDelete,
+                    onShare = onShare,
+                    onOpen = onOpen,
+                    onMoveToEdit = onMoveToEdit,
+                    onScreenshot = onScreenshot
                 )
 
                 if (targetFolders.isNotEmpty()) {
@@ -1301,10 +1419,16 @@ private fun BottomFolderBar(
                             }
                         }
                         FolderBarLayout.VERTICAL -> {
+                            // Fix 7: collapsed used to lock the bar to exactly one chip row, which
+                            // clipped every extra row of the grid. It now starts at one row and grows
+                            // up to a share of the container before the grid scrolls; expanding gives
+                            // it the larger share.
+                            val verticalMaxHeight = containerHeight *
+                                if (isFolderBarExpanded) 0.45f else 0.28f
                             if (!isFolderBarExpanded) {
                                 Box(
                                     modifier = Modifier
-                                        .height(singleRowHeight)
+                                        .heightIn(min = singleRowHeight, max = verticalMaxHeight)
                                         .fillMaxWidth()
                                         .verticalScroll(rememberScrollState())
                                 ) {
@@ -1325,7 +1449,7 @@ private fun BottomFolderBar(
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(minColumnsInExpandedGrid),
                                     modifier = Modifier
-                                        .heightIn(min = singleRowHeight, max = maxContainerHeight)
+                                        .heightIn(min = singleRowHeight, max = verticalMaxHeight)
                                         .fillMaxWidth(),
                                     contentPadding = contentPadding,
                                     horizontalArrangement = Arrangement.spacedBy(chipSpacingHorizontal, Alignment.CenterHorizontally),

@@ -171,6 +171,8 @@ class PreferencesRepository @Inject constructor(
         val SCREENSHOT_DELETES_VIDEO = booleanPreferencesKey("screenshot_deletes_video")
         val SCREENSHOT_JPEG_QUALITY = stringPreferencesKey("screenshot_jpeg_quality")
         val HIDE_SWIPER_SKIP_BUTTON = booleanPreferencesKey("hide_swiper_skip_button")
+        val MERGE_KEEP_AND_SKIP = booleanPreferencesKey("merge_keep_and_skip_flow")
+        val HIDDEN_QUICK_BAR_FOLDERS = stringPreferencesKey("hidden_quick_bar_folders")
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
         val EXTERNAL_NEW_MEDIA_STRATEGY = stringPreferencesKey("external_new_media_strategy")
         val DELETE_MODE = stringPreferencesKey("delete_mode")
@@ -278,6 +280,32 @@ class PreferencesRepository @Inject constructor(
     val hideSkipButtonFlow: Flow<Boolean> = context.dataStore.data
         .map { preferences ->
             preferences[PreferencesKeys.HIDE_SWIPER_SKIP_BUTTON] ?: false
+        }
+
+    /**
+     * Drops the separate "skip" affordance: the skip button disappears from the bar and every skip
+     * gesture is turned into a keep, so a skipped photo still counts as processed.
+     */
+    val mergeKeepAndSkipFlow: Flow<Boolean> = context.dataStore.data
+        .map { preferences ->
+            preferences[PreferencesKeys.MERGE_KEEP_AND_SKIP] ?: false
+        }
+
+    /**
+     * Folders the user removed from the quick bar by hand.
+     *
+     * Persisted (unlike the old in-memory set, which died with the session) so the removal survives
+     * leaving the sort screen, and kept separate from [targetFavoriteFoldersFlow] so the favourite
+     * itself is not destroyed: re-favouriting or re-adding the folder clears the hidden entry.
+     */
+    val hiddenQuickBarFoldersFlow: Flow<Set<String>> = context.dataStore.data
+        .map { preferences ->
+            val pathsString = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
+            if (pathsString.isEmpty()) {
+                emptySet()
+            } else {
+                pathsString.split(",").filter { it.isNotBlank() }.toSet()
+            }
         }
 
     val processedMediaPathsFlow: Flow<Set<String>> = context.dataStore.data
@@ -562,6 +590,38 @@ class PreferencesRepository @Inject constructor(
         }
     }
 
+    /** Fix 9: merges "keep" and "skip" into one decision. */
+    suspend fun setMergeKeepAndSkip(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MERGE_KEEP_AND_SKIP] = enabled
+        }
+    }
+
+    /** Fix 3: a folder removed by hand from the quick bar stays gone across sessions. */
+    suspend fun hideQuickBarFolder(folderPath: String) {
+        if (folderPath.isBlank()) return
+        context.dataStore.edit { preferences ->
+            val current = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
+            val hidden = if (current.isEmpty()) {
+                mutableSetOf(folderPath)
+            } else {
+                current.split(",").filter { it.isNotBlank() }.toMutableSet().apply { add(folderPath) }
+            }
+            preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = hidden.joinToString(",")
+        }
+    }
+
+    /** Called whenever the folder is re-added or re-favourited, so it comes back to the bar. */
+    suspend fun unhideQuickBarFolder(folderPath: String) {
+        if (folderPath.isBlank()) return
+        context.dataStore.edit { preferences ->
+            val current = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
+            if (current.isEmpty()) return@edit
+            val hidden = current.split(",").filter { it.isNotBlank() && it != folderPath }
+            preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = hidden.joinToString(",")
+        }
+    }
+
     suspend fun addProcessedMediaPaths(mediaPaths: Set<String>) {
         if (mediaPaths.isEmpty()) return
         context.dataStore.edit { preferences ->
@@ -631,6 +691,13 @@ class PreferencesRepository @Inject constructor(
                 }
             }
             preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            // Fix 3: favouriting a folder always brings it back to the quick bar, otherwise a
+            // manual removal would silently override the favourite forever.
+            val hidden = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
+            if (hidden.isNotEmpty()) {
+                val remaining = hidden.split(",").filter { it.isNotBlank() && it != folderPath }
+                preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = remaining.joinToString(",")
+            }
         }
     }
 
@@ -646,6 +713,13 @@ class PreferencesRepository @Inject constructor(
                 }
             }
             preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            // Fix 3: batch favouriting also clears the manual "hidden from bar" marks.
+            val hidden = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
+            if (hidden.isNotEmpty()) {
+                val remaining = hidden.split(",")
+                    .filter { it.isNotBlank() && it !in folderPaths }
+                preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = remaining.joinToString(",")
+            }
         }
     }
 

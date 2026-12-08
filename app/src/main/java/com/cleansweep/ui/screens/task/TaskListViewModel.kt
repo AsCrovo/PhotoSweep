@@ -20,6 +20,7 @@ package com.cleansweep.ui.screens.task
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cleansweep.data.db.entity.MediaDecision
 import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.data.media.MediaStoreChangeObserver
@@ -28,6 +29,7 @@ import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
+import com.cleansweep.domain.task.TaskProgressReconciler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -137,22 +139,64 @@ class TaskListViewModel @Inject constructor(
                 var currentTotal = 0
                 mediaRepository.getMediaFromBuckets(buckets, task.sortOrderValue)
                     .collect { batch -> currentTotal += batch.size }
-                if (currentTotal == task.totalCount) return@forEach
-                // Photos that vanished can no longer be counted as processed.
-                val processed = task.processedCount.coerceIn(0, currentTotal)
+                val decided = taskRepository.getStates(task.id)
+                    .count { MediaDecision.isFinal(it.decision) }
+                val counts = TaskProgressReconciler.reconcile(
+                    storedProcessed = task.processedCount,
+                    storedTotal = task.totalCount,
+                    decidedCount = decided,
+                    liveTotal = currentTotal
+                )
+                if (!TaskProgressReconciler.needsWrite(counts, task.processedCount, task.totalCount)) {
+                    return@forEach
+                }
                 taskRepository.updateProgress(
                     taskId = task.id,
                     anchorMediaPath = task.anchorMediaPath,
-                    processedCount = processed,
-                    totalCount = currentTotal,
+                    processedCount = counts.processed,
+                    totalCount = counts.total,
                     status = task.status
                 )
-                Log.d(logTag, "Recounted task ${task.id}: $currentTotal photos after an external change.")
+                Log.d(logTag, "Recounted task ${task.id}: ${counts.processed}/${counts.total} after an external change.")
             }
         } catch (e: Exception) {
             Log.e(logTag, "Failed to recount tasks after a MediaStore change.", e)
         } finally {
             recountInFlight = false
+        }
+    }
+
+    /**
+     * Cheap refresh used when the list comes back to the foreground.
+     *
+     * Room already streams counter changes from the swipe screen, but a task edited while this
+     * screen was stopped (restored photos, an interrupted write from a killed process) may leave
+     * the row stale. This only reads `organization_task` + `task_media_state` - no album scan, so
+     * it stays fast with tens of thousands of photos - and writes only when a number moved.
+     */
+    fun refreshTaskProgress() {
+        viewModelScope.launch {
+            _uiState.value.let { it.activeTasks + it.finishedTasks }
+                .forEach { card ->
+                    val task = taskRepository.getTask(card.taskId) ?: return@forEach
+                    val decided = taskRepository.getStates(task.id)
+                        .count { MediaDecision.isFinal(it.decision) }
+                    val counts = TaskProgressReconciler.reconcile(
+                        storedProcessed = task.processedCount,
+                        storedTotal = task.totalCount,
+                        decidedCount = decided
+                    )
+                    if (TaskProgressReconciler.needsWrite(counts, task.processedCount, task.totalCount)) {
+                        taskRepository.updateProgress(
+                            taskId = task.id,
+                            anchorMediaPath = task.anchorMediaPath,
+                            processedCount = counts.processed,
+                            totalCount = counts.total,
+                            status = task.status
+                        )
+                        Log.d(logTag, "Resumed refresh of task ${task.id}: ${counts.processed}/${counts.total}.")
+                    }
+                }
         }
     }
 
