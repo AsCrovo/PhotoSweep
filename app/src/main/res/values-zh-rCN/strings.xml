@@ -344,7 +344,6 @@
     <string name="reset_action_bar_layout_title">重置按钮布局</string>
     <string name="reset_action_bar_layout_desc">将操作栏按钮恢复为初始顺序</string>
     <string name="action_bar_layout_reset_toast">已重置按钮布局</string>
-    <string name="action_bar_layout_saved_toast">已保存按钮布局</string>
     <string name="layout_horizontal">横向</string>
     <string name="layout_vertical">纵向</string>
 

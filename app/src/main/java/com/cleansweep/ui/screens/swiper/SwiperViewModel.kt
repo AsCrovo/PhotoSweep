@@ -2721,15 +2721,13 @@ class SwiperViewModel @Inject constructor(
     /**
      * Persists a new button arrangement after a long-press drag.
      *
-     * Both the "moved" and the "dropped" call sites land here, so the DataStore write happens once
-     * per finished gesture rather than once per hovered slot.
+     * Deliberately silent: the drag itself already gives haptic feedback on every slot it crosses,
+     * and a toast per finished gesture covered the very buttons the user was arranging. Reset - a
+     * discrete, one-off action - keeps its toast.
      */
     fun setActionBarLayout(config: ActionBarConfig) {
         viewModelScope.launch {
             preferencesRepository.setActionBarLayout(config)
-            // One short confirmation per finished gesture; the caller only reaches here when the
-            // arrangement really changed, so a drag that lands back on its own slot stays quiet.
-            showToast(context.getString(R.string.action_bar_layout_saved_toast))
         }
     }
 

@@ -1198,26 +1198,38 @@ private fun ControlBar(
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             visiblePrimary.forEach { action ->
-                DraggableActionSlot(
-                    action = action,
-                    isDragging = draggingAction == action,
-                    pointerRoot = pointerRoot,
-                    dragDownInNode = dragDownInNode,
-                    slotBounds = slotBounds,
-                    onBoundsChange = { slotAction, bounds -> slotBounds[slotAction] = bounds },
-                    onDragStart = startDrag,
-                    onDragDelta = dragBy,
-                    onDragEnd = endDrag
-                ) {
-                    PrimaryActionButton(
+                // key(action) is load-bearing: without it a reorder re-uses the composition slot for
+                // a neighbouring action and the in-flight pointerInput(action) restarts, which
+                // cancels the drag mid-gesture and reports a finished drag on every hover.
+                key(action) {
+                    DraggableActionSlot(
                         action = action,
-                        pendingChangesCount = pendingChangesCount,
-                        onDelete = onDelete,
-                        onKeep = onKeep,
-                        onUndo = onUndo,
-                        onSkip = onSkip,
-                        onShowSummary = onShowSummary
-                    )
+                        isDragging = draggingAction == action,
+                        pointerRoot = pointerRoot,
+                        dragDownInNode = dragDownInNode,
+                        slotBounds = slotBounds,
+                        onBoundsChange = { slotAction, bounds -> slotBounds[slotAction] = bounds },
+                        onDragStart = startDrag,
+                        onDragDelta = dragBy,
+                        onDragEnd = endDrag
+                    ) {
+                        ActionBarItemButton(
+                            action = action,
+                            compact = false,
+                            enabled = true,
+                            pendingChangesCount = pendingChangesCount,
+                            onCreateNewAlbum = onCreateNewAlbum,
+                            onShowSummary = onShowSummary,
+                            onUndo = onUndo,
+                            onSkip = onSkip,
+                            onKeep = onKeep,
+                            onDelete = onDelete,
+                            onShare = onShare,
+                            onOpen = onOpen,
+                            onMoveToEdit = onMoveToEdit,
+                            onScreenshot = onScreenshot
+                        )
+                    }
                 }
             }
         }
@@ -1232,26 +1244,37 @@ private fun ControlBar(
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             visibleTools.forEach { action ->
-                DraggableActionSlot(
-                    action = action,
-                    isDragging = draggingAction == action,
-                    pointerRoot = pointerRoot,
-                    dragDownInNode = dragDownInNode,
-                    slotBounds = slotBounds,
-                    onBoundsChange = { slotAction, bounds -> slotBounds[slotAction] = bounds },
-                    onDragStart = startDrag,
-                    onDragDelta = dragBy,
-                    onDragEnd = endDrag
-                ) {
-                    ToolActionButton(
+                // See the decision row above: the key keeps the dragged slot's pointerInput alive
+                // while its position in the list changes.
+                key(action) {
+                    DraggableActionSlot(
                         action = action,
-                        enabled = !(action == SwiperBarAction.SCREENSHOT && isPendingConversion),
-                        onCreateNewAlbum = onCreateNewAlbum,
-                        onShare = onShare,
-                        onOpen = onOpen,
-                        onMoveToEdit = onMoveToEdit,
-                        onScreenshot = onScreenshot
-                    )
+                        isDragging = draggingAction == action,
+                        pointerRoot = pointerRoot,
+                        dragDownInNode = dragDownInNode,
+                        slotBounds = slotBounds,
+                        onBoundsChange = { slotAction, bounds -> slotBounds[slotAction] = bounds },
+                        onDragStart = startDrag,
+                        onDragDelta = dragBy,
+                        onDragEnd = endDrag
+                    ) {
+                        ActionBarItemButton(
+                            action = action,
+                            compact = true,
+                            enabled = !(action == SwiperBarAction.SCREENSHOT && isPendingConversion),
+                            pendingChangesCount = pendingChangesCount,
+                            onCreateNewAlbum = onCreateNewAlbum,
+                            onShowSummary = onShowSummary,
+                            onUndo = onUndo,
+                            onSkip = onSkip,
+                            onKeep = onKeep,
+                            onDelete = onDelete,
+                            onShare = onShare,
+                            onOpen = onOpen,
+                            onMoveToEdit = onMoveToEdit,
+                            onScreenshot = onScreenshot
+                        )
+                    }
                 }
             }
             if (showExpandButton) {
@@ -1338,25 +1361,93 @@ private fun DraggableActionSlot(
     }
 }
 
-/** The decision-row button for [action], with its tooltip and badge behaviour. */
+/**
+ * The one and only button renderer for a [SwiperBarAction].
+ *
+ * The `when` blocks below are fully exhaustive on purpose. The bar used to have two renderers -
+ * one for the decision row and one for the tool row - each ending in an `else` that fell back to
+ * "Review Changes" or "Add Target Folder". That is fine only while every action stays in the row it
+ * was designed for, and the whole point of the draggable bar is that it does not: dragging "Open
+ * with" up to the decision row used to paint a second, identical "Review Changes" button in its
+ * place. Every action now renders its own icon, label and click behaviour in either row; the row
+ * only decides the icon size through [compact].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PrimaryActionButton(
+private fun ActionBarItemButton(
     action: SwiperBarAction,
+    compact: Boolean,
+    enabled: Boolean,
     pendingChangesCount: Int,
-    onDelete: () -> Unit,
-    onKeep: () -> Unit,
+    onCreateNewAlbum: () -> Unit,
+    onShowSummary: () -> Unit,
     onUndo: () -> Unit,
     onSkip: () -> Unit,
-    onShowSummary: () -> Unit
+    onKeep: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onMoveToEdit: () -> Unit,
+    onScreenshot: () -> Unit
 ) {
     val labelRes = when (action) {
         SwiperBarAction.DELETE -> R.string.delete_item
         SwiperBarAction.UNDO -> R.string.undo_last_action
         SwiperBarAction.KEEP -> R.string.keep_item
         SwiperBarAction.SKIP -> R.string.skip_item
-        else -> R.string.review_changes
+        SwiperBarAction.SUMMARY -> R.string.review_changes
+        SwiperBarAction.SHARE -> R.string.share
+        SwiperBarAction.OPEN -> R.string.open_with
+        SwiperBarAction.MOVE_TO_EDIT -> R.string.move_to_to_edit
+        SwiperBarAction.SCREENSHOT -> R.string.video_frame_grab
+        SwiperBarAction.ADD_FOLDER -> R.string.add_target_folder
     }
+    val onClick: () -> Unit = when (action) {
+        SwiperBarAction.DELETE -> onDelete
+        SwiperBarAction.UNDO -> onUndo
+        SwiperBarAction.KEEP -> onKeep
+        SwiperBarAction.SKIP -> onSkip
+        SwiperBarAction.SUMMARY -> onShowSummary
+        SwiperBarAction.SHARE -> onShare
+        SwiperBarAction.OPEN -> onOpen
+        SwiperBarAction.MOVE_TO_EDIT -> onMoveToEdit
+        SwiperBarAction.SCREENSHOT -> onScreenshot
+        SwiperBarAction.ADD_FOLDER -> onCreateNewAlbum
+    }
+    // Summary carries its live pending count in the accessibility label, exactly as before.
+    val contentDescription = if (action == SwiperBarAction.SUMMARY) {
+        stringResource(R.string.pending_items_label, pendingChangesCount)
+    } else {
+        stringResource(labelRes)
+    }
+    val icon: @Composable () -> Unit = {
+        when (action) {
+            SwiperBarAction.DELETE -> Icon(Icons.Default.Delete, contentDescription)
+            SwiperBarAction.UNDO -> Icon(Icons.AutoMirrored.Filled.Undo, contentDescription)
+            SwiperBarAction.KEEP -> Icon(Icons.Default.Check, contentDescription)
+            SwiperBarAction.SKIP -> Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription)
+            SwiperBarAction.SUMMARY -> Icon(Icons.Default.Preview, contentDescription)
+            SwiperBarAction.SHARE -> Icon(Icons.Default.Share, contentDescription)
+            SwiperBarAction.OPEN -> Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription)
+            SwiperBarAction.MOVE_TO_EDIT -> Icon(Icons.Default.Edit, contentDescription)
+            SwiperBarAction.SCREENSHOT -> Icon(Icons.Default.Image, contentDescription)
+            SwiperBarAction.ADD_FOLDER -> Icon(Icons.Default.CreateNewFolder, contentDescription)
+        }
+    }
+    // Destructive and confirming decisions keep their filled weight wherever they are dropped; the
+    // rest stay quiet icon buttons so a tool dragged into the decision row does not shout.
+    val containerColor = when (action) {
+        SwiperBarAction.DELETE -> MaterialTheme.colorScheme.errorContainer
+        SwiperBarAction.KEEP -> MaterialTheme.colorScheme.primary
+        else -> null
+    }
+    val contentColor = when (action) {
+        SwiperBarAction.DELETE -> MaterialTheme.colorScheme.onErrorContainer
+        SwiperBarAction.KEEP -> MaterialTheme.colorScheme.onPrimary
+        else -> null
+    }
+    val buttonSize = if (compact) 36.dp else 44.dp
+
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
             positioning = TooltipAnchorPosition.Above,
@@ -1365,100 +1456,42 @@ private fun PrimaryActionButton(
         tooltip = { PlainTooltip { Text(stringResource(labelRes)) } },
         state = rememberTooltipState()
     ) {
-        when (action) {
-            SwiperBarAction.DELETE -> FilledIconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(44.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                )
-            ) {
-                Icon(Icons.Default.Delete, stringResource(R.string.delete_item))
+        val button: @Composable () -> Unit = {
+            if (containerColor != null && contentColor != null) {
+                FilledIconButton(
+                    onClick = onClick,
+                    enabled = enabled,
+                    modifier = Modifier.size(buttonSize),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = containerColor,
+                        contentColor = contentColor
+                    )
+                ) {
+                    icon()
+                }
+            } else {
+                IconButton(
+                    onClick = onClick,
+                    enabled = enabled,
+                    modifier = Modifier.size(buttonSize)
+                ) {
+                    icon()
+                }
             }
-
-            SwiperBarAction.KEEP -> FilledIconButton(
-                onClick = onKeep,
-                modifier = Modifier.size(44.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            ) {
-                Icon(Icons.Default.Check, stringResource(R.string.keep_item))
-            }
-
-            SwiperBarAction.UNDO -> IconButton(onClick = onUndo) {
-                Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.undo_last_action))
-            }
-
-            // Fix 9: "merge keep and skip" removes this button entirely - the skip gesture then
-            // counts as a keep, so offering a separate "later" button would be misleading.
-            SwiperBarAction.SKIP -> IconButton(onClick = onSkip) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, stringResource(R.string.skip_item))
-            }
-
-            else -> BadgedBox(
+        }
+        if (action == SwiperBarAction.SUMMARY) {
+            // The pending-count badge belongs to the action, not to the row it happens to sit in.
+            BadgedBox(
                 badge = {
                     if (pendingChangesCount > 0) {
                         Badge { Text(pendingChangesCount.toString()) }
                     }
                 }
             ) {
-                IconButton(onClick = onShowSummary) {
-                    Icon(Icons.Default.Preview, stringResource(R.string.pending_items_label, pendingChangesCount))
-                }
+                button()
             }
-        }
-    }
-}
-
-/** The compact quick-tool button for [action]. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ToolActionButton(
-    action: SwiperBarAction,
-    enabled: Boolean,
-    onCreateNewAlbum: () -> Unit,
-    onShare: () -> Unit,
-    onOpen: () -> Unit,
-    onMoveToEdit: () -> Unit,
-    onScreenshot: () -> Unit
-) {
-    val labelRes = when (action) {
-        SwiperBarAction.SHARE -> R.string.share
-        SwiperBarAction.OPEN -> R.string.open_with
-        SwiperBarAction.MOVE_TO_EDIT -> R.string.move_to_to_edit
-        SwiperBarAction.SCREENSHOT -> R.string.video_frame_grab
-        else -> R.string.add_target_folder
-    }
-    val label = stringResource(labelRes)
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Above,
-            spacingBetweenTooltipAndAnchor = 4.dp
-        ),
-        tooltip = { PlainTooltip { Text(label) } },
-        state = rememberTooltipState()
-    ) {
-        IconButton(
-            onClick = when (action) {
-                SwiperBarAction.SHARE -> onShare
-                SwiperBarAction.OPEN -> onOpen
-                SwiperBarAction.MOVE_TO_EDIT -> onMoveToEdit
-                SwiperBarAction.SCREENSHOT -> onScreenshot
-                else -> onCreateNewAlbum
-            },
-            enabled = enabled,
-            modifier = Modifier.size(36.dp)
-        ) {
-            when (action) {
-                SwiperBarAction.SHARE -> Icon(Icons.Default.Share, null)
-                SwiperBarAction.OPEN -> Icon(Icons.AutoMirrored.Filled.OpenInNew, null)
-                SwiperBarAction.MOVE_TO_EDIT -> Icon(Icons.Default.Edit, null)
-                SwiperBarAction.SCREENSHOT -> Icon(Icons.Default.Image, null)
-                else -> Icon(Icons.Default.CreateNewFolder, null)
-            }
+        } else {
+            button()
         }
     }
 }

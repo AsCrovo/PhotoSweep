@@ -369,7 +369,6 @@
     <string name="reset_action_bar_layout_title">Reset Button Layout</string>
     <string name="reset_action_bar_layout_desc">Restore the action bar buttons to their original order</string>
     <string name="action_bar_layout_reset_toast">Button layout reset</string>
-    <string name="action_bar_layout_saved_toast">Button layout saved</string>
     <string name="layout_horizontal">Horizontal</string>
     <string name="layout_vertical">Vertical</string>
 
