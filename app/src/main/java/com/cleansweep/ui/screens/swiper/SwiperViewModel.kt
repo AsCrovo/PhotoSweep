@@ -65,7 +65,11 @@ import com.cleansweep.domain.search.PendingStatus
 import com.cleansweep.domain.search.PendingStatusKind
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.domain.swiper.ActionBarConfig
+import com.cleansweep.domain.swiper.ActionBarLayout
+import com.cleansweep.domain.swiper.ExternalRemovalFilter
 import com.cleansweep.domain.swiper.PendingChangePolicy
+import com.cleansweep.domain.swiper.ProgressSourcePolicy
 import com.cleansweep.domain.swiper.SkipMergePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
@@ -325,6 +329,11 @@ class SwiperViewModel @Inject constructor(
         preferencesRepository.folderBarLayoutFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FolderBarLayout.HORIZONTAL)
 
+    /** The user's custom bottom action bar arrangement (long-press drag in [SwiperScreen]). */
+    val actionBarLayout: StateFlow<ActionBarConfig> =
+        preferencesRepository.actionBarLayoutFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ActionBarLayout.DEFAULT_CONFIG)
+
     val folderNameLayout: StateFlow<FolderNameLayout> =
         preferencesRepository.folderNameLayoutFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FolderNameLayout.ABOVE)
@@ -376,6 +385,20 @@ class SwiperViewModel @Inject constructor(
     /** Target album of already decided moves, keyed by media path, for the "moved to ..." pill. */
     private var taskMoveTargetByPath: Map<String, String> = emptyMap()
     private var processedMediaIds = emptySet<String>()
+    /**
+     * The legacy, global "already organized" list - but only where it is allowed to speak.
+     *
+     * A task (taskId > 0) keeps its own per-photo state in Room, and that is the only truth for it.
+     * Mixing the global list in used to resurrect progress the user had just reset: every photo sat
+     * in task_media_state as undecided, yet the global list still remembered them, so re-entering
+     * the task jumped straight to the old position instead of starting at the first photo.
+     */
+    private val legacyProcessedIds: Set<String>
+        get() = ProgressSourcePolicy.legacyPathsForMode(
+            taskId = currentTaskId,
+            rememberProcessedMediaEnabled = _rememberProcessedMediaEnabled,
+            legacyProcessedPaths = processedMediaIds
+        )
     private var sessionProcessedMediaIds = mutableSetOf<String>()
     private var _rememberProcessedMediaEnabled = true
     private var _defaultVideoSpeed = 1.0f
@@ -392,6 +415,13 @@ class SwiperViewModel @Inject constructor(
     private var syncInFlight = false
     /** Paths that must carry the "NEW" badge; mirrored from and written back to the task state. */
     private var restoredNewExternalPaths: Set<String> = emptySet()
+    /**
+     * Paths this app removed itself during the session (deleted, trashed, or moved to another album).
+     *
+     * MediaStore reports our own changes back to us a few hundred milliseconds later; without this
+     * set the queue saw the photos "vanish" and told the user another app had removed them.
+     */
+    private val appRemovedPaths = mutableSetOf<String>()
     /** Anchor persisted with the task, used when a sync has to rebuild the queue from scratch. */
     private var restoredAnchorPath: String? = null
 
@@ -697,7 +727,7 @@ class SwiperViewModel @Inject constructor(
                             prewarmNextImages()
                             // Current item was deleted, need to find the next one
                             val allProcessedIds = sessionProcessedMediaIds +
-                                    (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet()) +
+                                    legacyProcessedIds +
                                     newPendingChanges.map { it.item.id }.toSet() +
                                     currentState.sessionSkippedMediaIds
 
@@ -794,7 +824,7 @@ class SwiperViewModel @Inject constructor(
                 state.sessionSkippedMediaIds +
                 sessionProcessedMediaIds +
                 state.pendingChanges.map { it.item.id } +
-                (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet())
+                legacyProcessedIds
 
             val result = TaskQueueSyncEngine.sync(
                 QueueSyncInput(
@@ -837,13 +867,54 @@ class SwiperViewModel @Inject constructor(
             prewarmNextImages()
 
             if (result.removedPaths.isNotEmpty()) {
-                showToast(
-                    context.resources.getQuantityString(
-                        R.plurals.external_removed_toast,
-                        result.removedPaths.size,
-                        result.removedPaths.size
-                    )
+                // Split "we did this" from "someone else did this". Without the split, every photo
+                // the app had just trashed or moved came back as a scary external-removal toast
+                // when MediaStore reported our own change a few hundred milliseconds later.
+                val locallyDecidedPaths = state.pendingChanges
+                    .filter { change ->
+                        when (change.action) {
+                            is SwiperAction.Delete, is SwiperAction.Move,
+                            is SwiperAction.ScreenshotAndDelete -> true
+                            else -> false
+                        }
+                    }
+                    .map { it.item.id } + taskDecisionByPath
+                    .filterValues { it == MediaDecision.DELETE || it == MediaDecision.MOVE }
+                    .keys
+                val trashedPaths = try {
+                    trashRepository.getTrashedOriginalPaths()
+                } catch (e: Exception) {
+                    Log.w(logTag, "Could not read trashed paths while filtering removals.", e)
+                    emptySet()
+                }
+                val trulyExternalRemoved = ExternalRemovalFilter.filterTrulyExternal(
+                    vanishedPaths = result.removedPaths,
+                    appRemovedPaths = appRemovedPaths,
+                    locallyDecidedPaths = locallyDecidedPaths,
+                    trashedPaths = trashedPaths
                 )
+                val silentlyDropped = ExternalRemovalFilter.filterSilentlyDropped(
+                    vanishedPaths = result.removedPaths,
+                    appRemovedPaths = appRemovedPaths,
+                    locallyDecidedPaths = locallyDecidedPaths,
+                    trashedPaths = trashedPaths
+                )
+
+                if (trulyExternalRemoved.isNotEmpty()) {
+                    showToast(
+                        context.resources.getQuantityString(
+                            R.plurals.external_removed_toast,
+                            trulyExternalRemoved.size,
+                            trulyExternalRemoved.size
+                        )
+                    )
+                } else {
+                    Log.d(
+                        logTag,
+                        "Suppressed the external-removal toast for ${silentlyDropped.size} " +
+                            "paths this app removed itself."
+                    )
+                }
                 // Decisions on photos that no longer exist can never be applied, so drop them from
                 // the pending batch as well and let the summary lists catch up.
                 val removedSet = result.removedPaths.toSet()
@@ -1023,7 +1094,19 @@ class SwiperViewModel @Inject constructor(
                 fun committedPaths(): Set<String> =
                     taskDecidedPaths + _uiState.value.sessionSkippedMediaIds +
                         sessionProcessedMediaIds +
-                        _uiState.value.pendingChanges.map { it.item.id }
+                        _uiState.value.pendingChanges.map { it.item.id } +
+                        legacyProcessedIds
+
+                // Same rule as committedPaths(), fed through the tested pure helper so the
+                // "what is left to review" question has exactly one implementation.
+                fun firstUnprocessedIndex(): Int = ProgressSourcePolicy.firstUnprocessedIndex(
+                    mediaIds = allItems.map { it.id },
+                    taskDecidedPaths = taskDecidedPaths,
+                    sessionProcessedPaths = sessionProcessedMediaIds,
+                    pendingPaths = _uiState.value.pendingChanges.map { it.item.id }.toSet(),
+                    sessionSkippedPaths = _uiState.value.sessionSkippedMediaIds,
+                    legacyProcessedPaths = legacyProcessedIds
+                )
 
                 fun showItem(index: Int) {
                     initialItemFound = true
@@ -1050,7 +1133,7 @@ class SwiperViewModel @Inject constructor(
                         if (!initialItemFound) {
                             val committed = committedPaths()
                             val queued = allItems.toList()
-                            val fallbackIndex = queued.indexOfFirst { it.id !in committed }
+                            val fallbackIndex = firstUnprocessedIndex()
                             if (fallbackIndex != -1) {
                                 showItem(fallbackIndex)
                             } else {
@@ -1239,7 +1322,7 @@ class SwiperViewModel @Inject constructor(
 
                 // Step 2: Find the next item to display
                 val allProcessedIds = sessionProcessedMediaIds +
-                        (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet()) +
+                        legacyProcessedIds +
                         newPendingChanges.map { it.item.id }.toSet() +
                         newSkippedIds
 
@@ -1407,13 +1490,14 @@ class SwiperViewModel @Inject constructor(
         val anchor = state.currentItem?.id ?: state.allMediaItems.lastOrNull()?.id
         val total = state.allMediaItems.size.takeIf { it > 0 } ?: state.totalCount
         // Count only what was decided for good: persisted task decisions, this session's swipes and
-        // the legacy "remember organized media" set, which also hides items from the queue.
+        // (in taskless mode only) the legacy "remember organized media" set, which also hides items
+        // from the queue.
         // Photos skipped for later review stay out of the counter on purpose - they are still
         // waiting for a decision, so showing them as "processed" would overstate the progress and
         // would leave a misleading number behind after the app is closed.
         val settled = taskDecidedPaths +
             state.pendingChanges.map { it.item.id } +
-            (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet())
+            legacyProcessedIds
         val processed = if (state.allMediaItems.isNotEmpty()) {
             state.allMediaItems.count { it.id in settled }
         } else {
@@ -2041,6 +2125,8 @@ class SwiperViewModel @Inject constructor(
             Log.d(logTag, "Executing move for ${finalMoveMap.size} files.")
             moveResults = mediaRepository.moveMedia(finalMoveMap.keys.toList(), finalMoveMap.values.toList())
             if (moveResults.size != finalMoveMap.size) success = false
+            // Every source path that actually left its album is our own doing.
+            appRemovedPaths.addAll(moveResults.keys)
         }
 
         if (itemsToDelete.isNotEmpty()) {
@@ -2060,10 +2146,15 @@ class SwiperViewModel @Inject constructor(
             }
             if (!deleteSuccess) {
                 success = false
-            } else if (effectiveMode != DeleteMode.PERMANENT) {
-                // `deleteMedia` repairs the album cache itself; the trash paths bypass it, so the
-                // cached album has to forget the photos explicitly or the next open shows ghosts.
-                mediaRepository.invalidateMediaCache(itemsToDelete.map { it.id }.toSet())
+            } else {
+                // We deleted these ourselves; MediaStore will report them as "gone" a moment later
+                // and the queue must not read that as another app touching the album.
+                appRemovedPaths.addAll(itemsToDelete.map { it.id })
+                if (effectiveMode != DeleteMode.PERMANENT) {
+                    // `deleteMedia` repairs the album cache itself; the trash paths bypass it, so the
+                    // cached album has to forget the photos explicitly or the next open shows ghosts.
+                    mediaRepository.invalidateMediaCache(itemsToDelete.map { it.id }.toSet())
+                }
             }
         }
 
@@ -2097,6 +2188,7 @@ class SwiperViewModel @Inject constructor(
             if (batch.moveMap.isNotEmpty()) {
                 moveResults = mediaRepository.moveMedia(batch.moveMap.keys.toList(), batch.moveMap.values.toList())
                 if (moveResults.size != batch.moveMap.size) success = false
+                appRemovedPaths.addAll(moveResults.keys)
             }
 
             // Items without a MediaStore URI never reached the system bin; they still need a home.
@@ -2110,6 +2202,7 @@ class SwiperViewModel @Inject constructor(
             // The photos left their albums without going through `deleteMedia`, so the cached
             // snapshot has to drop them here.
             mediaRepository.invalidateMediaCache(batch.itemsToDelete.map { it.id }.toSet())
+            appRemovedPaths.addAll(batch.itemsToDelete.map { it.id })
 
             completeChanges(success, batch.validatedChanges, moveResults, batch.isSingle)
         }
@@ -2215,7 +2308,11 @@ class SwiperViewModel @Inject constructor(
                         }
                     }
                 }
-                if (_rememberProcessedMediaEnabled && permanentPathsToStore.isNotEmpty()) {
+                // Task mode never writes the legacy global set: the task's Room state is the only
+                // record. Writing here is what made a reset task jump back to its old position.
+                if (ProgressSourcePolicy.shouldWriteLegacyStore(currentTaskId, _rememberProcessedMediaEnabled) &&
+                    permanentPathsToStore.isNotEmpty()
+                ) {
                     withContext(NonCancellable) { preferencesRepository.addProcessedMediaPaths(permanentPathsToStore) }
                 }
 
@@ -2621,7 +2718,31 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Persists a new button arrangement after a long-press drag.
+     *
+     * Both the "moved" and the "dropped" call sites land here, so the DataStore write happens once
+     * per finished gesture rather than once per hovered slot.
+     */
+    fun setActionBarLayout(config: ActionBarConfig) {
+        viewModelScope.launch {
+            preferencesRepository.setActionBarLayout(config)
+            // One short confirmation per finished gesture; the caller only reaches here when the
+            // arrangement really changed, so a drag that lands back on its own slot stays quiet.
+            showToast(context.getString(R.string.action_bar_layout_saved_toast))
+        }
+    }
+
+    /** Restores the shipped button order, from the top bar menu or the settings screen. */
+    fun resetActionBarLayout() {
+        viewModelScope.launch {
+            preferencesRepository.resetActionBarLayout()
+            showToast(context.getString(R.string.action_bar_layout_reset_toast))
+        }
+    }
+
     fun showSummarySheet() { _uiState.update { it.copy(showSummarySheet = true) } }
+
     fun dismissSummarySheet() { _uiState.update { it.copy(showSummarySheet = false) } }
 
     fun revertLastChange() {
@@ -2694,7 +2815,7 @@ class SwiperViewModel @Inject constructor(
             savedStateHandle["pendingChanges"] = null
 
             val allProcessedIds = sessionProcessedMediaIds +
-                    (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet())
+                    legacyProcessedIds
             val firstUnprocessedIndex = currentState.allMediaItems.indexOfFirst { it.id !in allProcessedIds }
 
             val (newCurrentItem, newCurrentIndex, newIsSortingComplete) = if (firstUnprocessedIndex != -1) {
@@ -2753,6 +2874,7 @@ class SwiperViewModel @Inject constructor(
             preferencesRepository.clearProcessedMediaPaths()
             preferencesRepository.clearPermanentlySortedFolders()
             sessionProcessedMediaIds.clear()
+            appRemovedPaths.clear()
             _uiState.update { it.copy(
                 toastMessage = context.getString(R.string.sorted_media_reset_toast),
                 sessionSkippedMediaIds = emptySet()
@@ -2807,7 +2929,7 @@ class SwiperViewModel @Inject constructor(
             if (state.allMediaItems.isEmpty() || state.isSortingComplete) return@launch
 
             val allProcessedIds = sessionProcessedMediaIds +
-                    (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet()) +
+                    legacyProcessedIds +
                     state.pendingChanges.map { it.item.id }.toSet() +
                     state.sessionSkippedMediaIds
 

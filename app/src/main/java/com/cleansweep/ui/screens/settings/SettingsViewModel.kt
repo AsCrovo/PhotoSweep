@@ -695,6 +695,14 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Puts the swiper's bottom action bar back into the shipped order. */
+    fun resetActionBarLayout() {
+        viewModelScope.launch {
+            preferencesRepository.resetActionBarLayout()
+            showToast(context.getString(R.string.action_bar_layout_reset_toast))
+        }
+    }
+
     fun setFolderNameLayout(layout: FolderNameLayout) {
         viewModelScope.launch {
             preferencesRepository.setFolderNameLayout(layout)

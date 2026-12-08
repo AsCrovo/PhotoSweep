@@ -397,6 +397,21 @@ class TrashRepository @Inject constructor(
     // ------------------------------------------------------- system trash
 
     /**
+     * The original paths of everything currently in the bin.
+     *
+     * The swiper diffs vanishing queue paths against this set, so photos the app trashed itself are
+     * dropped silently instead of being reported as "removed by another app".
+     */
+    suspend fun getTrashedOriginalPaths(): Set<String> = withContext(Dispatchers.IO) {
+        try {
+            trashDao.getAllOriginalPaths().toSet()
+        } catch (e: Exception) {
+            Log.w(logTag, "Could not read the trashed paths.", e)
+            emptySet()
+        }
+    }
+
+    /**
      * Content URIs for the given items, used to build the batch `createTrashRequest` on API 30+.
      *
      * Items that only carry a `file://` URI (unindexed files) are looked up in MediaStore by path;

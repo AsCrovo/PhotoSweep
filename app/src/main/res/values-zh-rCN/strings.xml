@@ -339,8 +339,12 @@
     <string name="compact_folder_view_desc">以更紧凑的列表样式显示相册</string>
     <string name="hide_media_filename_title">隐藏文件名</string>
     <string name="hide_media_filename_desc">隐藏媒体卡片上的文件名浮层</string>
-    <string name="folder_bar_layout_title">快捷栏布局</string>
-    <string name="folder_bar_layout_desc">选择“移动到”快捷栏的滚动方向。</string>
+    <string name="folder_bar_layout_title">目标相册栏布局</string>
+    <string name="folder_bar_layout_desc">控制底部“移动到”目标相册超过一行时的排布：横向为单行左右滑动，纵向为多行换行上下滚动</string>
+    <string name="reset_action_bar_layout_title">重置按钮布局</string>
+    <string name="reset_action_bar_layout_desc">将操作栏按钮恢复为初始顺序</string>
+    <string name="action_bar_layout_reset_toast">已重置按钮布局</string>
+    <string name="action_bar_layout_saved_toast">已保存按钮布局</string>
     <string name="layout_horizontal">横向</string>
     <string name="layout_vertical">纵向</string>
 

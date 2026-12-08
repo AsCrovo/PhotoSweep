@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -368,6 +369,9 @@ fun SettingsScreen(
                                         FolderBarLayout.VERTICAL -> stringResource(R.string.layout_vertical)
                                     }
                                 })
+                        },
+                        SettingContent(titleRes = R.string.reset_action_bar_layout_title, keywords = listOf("button", "order", "action bar", "restore")) {
+                            ResetActionBarLayoutSetting(viewModel)
                         },
                     )
                 ),
@@ -1374,6 +1378,28 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
             ) {
                 Text(stringResource(R.string.reset_organized_media_history))
             }
+        }
+    }
+}
+
+@Composable
+private fun ResetActionBarLayoutSetting(viewModel: SettingsViewModel) {
+    Column {
+        Text(stringResource(R.string.reset_action_bar_layout_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.reset_action_bar_layout_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { viewModel.resetActionBarLayout() },
+            shape = CircleShape,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.reset_action_bar_layout_title))
         }
     }
 }

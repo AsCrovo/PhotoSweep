@@ -26,6 +26,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cleansweep.domain.swiper.ActionBarConfig
+import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.predefinedAccentColors
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -157,6 +159,7 @@ class PreferencesRepository @Inject constructor(
         val SKIP_PARTIAL_EXPANSION = booleanPreferencesKey("expand_summary_sheet") // Renamed, key kept for migration
         val USE_FULL_SCREEN_SUMMARY_SHEET = booleanPreferencesKey("use_full_screen_summary_sheet")
         val FOLDER_BAR_LAYOUT = stringPreferencesKey("folder_bar_layout")
+        val ACTION_BAR_LAYOUT = stringPreferencesKey("action_bar_layout")
         val FOLDER_NAME_LAYOUT = stringPreferencesKey("folder_name_layout")
         val USE_LEGACY_FOLDER_ICONS = booleanPreferencesKey("use_legacy_folder_icons")
         val ADD_FOLDER_FOCUS_TARGET = stringPreferencesKey("add_folder_focus_target")
@@ -392,6 +395,17 @@ class PreferencesRepository @Inject constructor(
             } catch (e: IllegalArgumentException) {
                 FolderBarLayout.HORIZONTAL
             }
+        }
+
+    /**
+     * The user's custom bottom action bar arrangement.
+     *
+     * Decoded through [ActionBarLayout.decode], which repairs unknown, duplicate or missing actions
+     * instead of throwing - a bad preference value must never cost the user a button.
+     */
+    val actionBarLayoutFlow: Flow<ActionBarConfig> = context.dataStore.data
+        .map { preferences ->
+            ActionBarLayout.decode(preferences[PreferencesKeys.ACTION_BAR_LAYOUT])
         }
 
     val folderNameLayoutFlow: Flow<FolderNameLayout> = context.dataStore.data
@@ -793,6 +807,17 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.FOLDER_BAR_LAYOUT] = layout.name
         }
+    }
+
+    suspend fun setActionBarLayout(config: ActionBarConfig) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.ACTION_BAR_LAYOUT] = ActionBarLayout.encode(config)
+        }
+    }
+
+    /** Puts the bottom action bar back into the shipped order. */
+    suspend fun resetActionBarLayout() {
+        setActionBarLayout(ActionBarLayout.DEFAULT_CONFIG)
     }
 
     suspend fun setFolderNameLayout(layout: FolderNameLayout) {

@@ -38,6 +38,15 @@ interface TrashDao {
     @Query("SELECT * FROM trash_items WHERE id = :id")
     suspend fun getById(id: Long): TrashItemEntity?
 
+    /**
+     * The original paths of everything currently in the bin.
+     *
+     * Used by the swiper to tell "we trashed this" apart from "another app deleted this" without
+     * loading whole rows for a glance at the paths.
+     */
+    @Query("SELECT originalPath FROM trash_items")
+    suspend fun getAllOriginalPaths(): List<String>
+
     @Query("SELECT * FROM trash_items WHERE trashPath = :trashPath LIMIT 1")
     suspend fun getByTrashPath(trashPath: String): TrashItemEntity?
 

@@ -24,6 +24,7 @@ import com.cleansweep.data.db.entity.MediaDecision
 import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.data.media.MediaStoreChangeObserver
+import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.TaskBucketPathsCodec
 import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.domain.model.MediaSortOrder
@@ -95,6 +96,7 @@ class TaskListViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
     private val mediaRepository: MediaRepository,
     private val mediaStoreChangeObserver: MediaStoreChangeObserver,
+    private val preferencesRepository: PreferencesRepository,
     trashRepository: TrashRepository
 ) : ViewModel() {
 
@@ -276,6 +278,16 @@ class TaskListViewModel @Inject constructor(
 
     fun resetTask(taskId: Long, totalCount: Int) {
         viewModelScope.launch {
+            // The task's own Room state is what the swiper reads, and resetTask clears it below.
+            // The legacy global "remember organized media" list is not consulted in task mode any
+            // more, but it can still hold stale paths from older versions; clearing the task's
+            // albums here keeps that old data from ever resurfacing.
+            val task = taskRepository.getTask(taskId)
+            if (task != null) {
+                TaskBucketPathsCodec.decode(task.bucketPathsJson).forEach { bucketPath ->
+                    preferencesRepository.removeProcessedMediaPathsInFolder(bucketPath)
+                }
+            }
             taskRepository.resetTask(taskId, totalCount)
             dismissResetDialog()
         }

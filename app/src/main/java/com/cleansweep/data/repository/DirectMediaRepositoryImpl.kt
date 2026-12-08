@@ -313,8 +313,23 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
         // Step 3: Resolve every ordering key exactly once, then sort on those plain values. The previous
         // comparator called lastModified()/length() inside compareBy, i.e. once per comparison.
+        //
+        // `fileSystemPaths` is the live disk snapshot, so it is the source of truth. MediaStore keys
+        // are merged in only when the file is still on disk: right after we move a photo into
+        // `.PhotoSweepTrash`, MediaStore keeps reporting it for a few hundred milliseconds, and
+        // trusting that stale row resurrected the just-deleted photo into the queue - which the
+        // external-change sync then reported as "removed by another app".
         val sortedPaths = withContext(Dispatchers.Default) {
-            val uniquePaths = (fileSystemPaths + mediaStoreDataMap.keys).distinct()
+            val staleMediaStorePaths = mediaStoreDataMap.keys.filterNot { it in fileSystemPaths }
+            val resurrected = if (staleMediaStorePaths.isEmpty()) {
+                emptyList<String>()
+            } else {
+                staleMediaStorePaths.filter { path -> File(path).exists() }
+            }
+            if (resurrected.isNotEmpty()) {
+                Log.d(logTag, "Keeping ${resurrected.size} MediaStore rows whose file is still on disk.")
+            }
+            val uniquePaths = (fileSystemPaths + resurrected).distinct()
             val keys = uniquePaths.mapNotNull { path -> buildSortKey(path, mediaStoreDataMap) }
             keys.sortedWith(FileSortKey.comparatorFor(sortOrder)).map { it.path }
         }
