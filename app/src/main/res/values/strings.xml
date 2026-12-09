@@ -65,6 +65,11 @@
     <string name="no_app_to_share">No app to share this file to.</string>
     <string name="no_app_to_open">No app can open this file.</string>
     <string name="error_creating_uri">Error preparing file for sharing.</string>
+
+    <!-- ACG Image Tracer hand-off -->
+    <string name="trace_source">Trace source</string>
+    <string name="trace_app_not_installed">ACG Image Tracer is not installed. Its package is com.ascrovo.acgtracer.</string>
+    <string name="trace_images_only">Only still images can be traced. Videos are not supported.</string>
     <string name="file_size_label">Size: %1$s</string>
     <string name="export_filename_default">target_favorites.json</string>
 

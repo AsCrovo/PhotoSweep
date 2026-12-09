@@ -80,9 +80,12 @@ class ActionBarLayoutTest {
 
     @Test
     fun `encode decode round trips a custom layout`() {
+        // A layout has to mention every action the current build knows: decode() re-inserts any
+        // action the stored string forgot (that is the upgrade path), so a round-trip fixture
+        // that omitted one would legitimately come back with it appended.
         val custom = ActionBarConfig(
             primaryRow = listOf(SwiperBarAction.UNDO, SwiperBarAction.DELETE, SwiperBarAction.KEEP, SwiperBarAction.SKIP, SwiperBarAction.SUMMARY),
-            toolRow = listOf(SwiperBarAction.ADD_FOLDER, SwiperBarAction.SHARE, SwiperBarAction.OPEN, SwiperBarAction.MOVE_TO_EDIT, SwiperBarAction.SCREENSHOT)
+            toolRow = listOf(SwiperBarAction.ADD_FOLDER, SwiperBarAction.SHARE, SwiperBarAction.OPEN, SwiperBarAction.MOVE_TO_EDIT, SwiperBarAction.SCREENSHOT, SwiperBarAction.TRACE_SOURCE)
         )
 
         assertEquals(custom, ActionBarLayout.decode(ActionBarLayout.encode(custom)))
@@ -130,6 +133,30 @@ class ActionBarLayoutTest {
     fun `screenshot only shows for videos`() {
         assertTrue(ActionBarLayout.isActionVisible(SwiperBarAction.SCREENSHOT, hideSkipButton = false, isVideo = true))
         assertFalse(ActionBarLayout.isActionVisible(SwiperBarAction.SCREENSHOT, hideSkipButton = false, isVideo = false))
+    }
+
+    @Test
+    fun `trace source only shows for still images`() {
+        assertTrue(ActionBarLayout.isActionVisible(SwiperBarAction.TRACE_SOURCE, hideSkipButton = false, isVideo = false))
+        assertFalse(ActionBarLayout.isActionVisible(SwiperBarAction.TRACE_SOURCE, hideSkipButton = false, isVideo = true))
+        // Hidden, but its slot survives: the button comes back on the next photo.
+        assertTrue(SwiperBarAction.TRACE_SOURCE in ActionBarLayout.DEFAULT_CONFIG.toolRow)
+    }
+
+    @Test
+    fun `trace source is appended last so an existing layout keeps its order`() {
+        // A user who never touched the bar gets the new tool at the end of the tool row.
+        assertEquals(SwiperBarAction.TRACE_SOURCE, ActionBarLayout.DEFAULT_TOOL_ROW.last())
+        assertFalse(SwiperBarAction.TRACE_SOURCE in ActionBarLayout.DEFAULT_PRIMARY_ROW)
+        assertEquals(SwiperBarAction.TRACE_SOURCE, SwiperBarAction.entries.last())
+    }
+
+    @Test
+    fun `a layout stored before trace source existed gains the button`() {
+        val legacy = ActionBarLayout.decode("DELETE,UNDO,KEEP,SKIP,SUMMARY|SHARE,OPEN,MOVE_TO_EDIT,SCREENSHOT,ADD_FOLDER")
+
+        assertTrue(SwiperBarAction.TRACE_SOURCE in legacy.toolRow)
+        assertEquals(SwiperBarAction.entries.size, legacy.allActions.size)
     }
 
     @Test

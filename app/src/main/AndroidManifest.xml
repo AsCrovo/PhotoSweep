@@ -59,6 +59,21 @@
     <!-- Required for Android 13 (API 33) and above to post notifications, primarily for the foreground service progress. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!--
+    PACKAGE VISIBILITY
+    Android 11 (API 30) started hiding installed apps unless they are declared here, which made
+    PackageManager report them as "not installed". The only app this one needs to see is the
+    optional companion tracer: the "Trace source" button probes it before starting an intent so the
+    user gets a clear message instead of an ActivityNotFoundException.
+
+    This is deliberately the entire visibility list: no <intent> queries, and above all no INTERNET
+    permission - PhotoSweep stays 100% offline and only ever hands a single photo to another local
+    app through a content URI with a read grant.
+    -->
+    <queries>
+        <package android:name="com.ascrovo.acgtracer" />
+    </queries>
+
 
     <!-- ===================================================================================== -->
     <!-- APPLICATION DEFINITION                                                              -->

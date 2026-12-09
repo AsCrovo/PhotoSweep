@@ -531,6 +531,7 @@ fun SwiperScreen(
                                     onOpen = viewModel::openCurrentItem,
                                     onMoveToEdit = viewModel::moveToEditFolder,
                                     onScreenshot = { viewModel.addScreenshotChange(exoPlayer.currentPosition * 1000) },
+                                    onTrace = viewModel::traceCurrentItem,
                                     actionBarLayout = actionBarLayout,
                                     onMoveActionBarItem = { from, to -> actionBarLayout = ActionBarLayout.moveAction(actionBarLayout, from, to) },
                                     onActionBarDragFinished = { if (actionBarLayout != storedActionBarLayout) viewModel.setActionBarLayout(actionBarLayout) },
@@ -602,6 +603,7 @@ fun SwiperScreen(
                                 onOpen = viewModel::openCurrentItem,
                                 onMoveToEdit = viewModel::moveToEditFolder,
                                 onScreenshot = { viewModel.addScreenshotChange(exoPlayer.currentPosition * 1000) },
+                                onTrace = viewModel::traceCurrentItem,
                                 actionBarLayout = actionBarLayout,
                                 onMoveActionBarItem = { from, to -> actionBarLayout = ActionBarLayout.moveAction(actionBarLayout, from, to) },
                                 onActionBarDragFinished = { if (actionBarLayout != storedActionBarLayout) viewModel.setActionBarLayout(actionBarLayout) },
@@ -726,7 +728,8 @@ fun SwiperScreen(
                 onScreenshot = viewModel::addScreenshotChange,
                 onMoveToEdit = viewModel::moveToEditFolder,
                 onShare = viewModel::shareCurrentItem,
-                onOpen = viewModel::openCurrentItem
+                onOpen = viewModel::openCurrentItem,
+                onTrace = viewModel::traceCurrentItem
             )
         }
         if (uiState.showSummarySheet) {
@@ -1053,7 +1056,8 @@ private fun MediaItemContextMenu(
     onScreenshot: (Long) -> Unit,
     onMoveToEdit: () -> Unit,
     onShare: () -> Unit,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onTrace: () -> Unit
 ) {
     val appContext = LocalContext.current
     val copiedString = stringResource(R.string.filename_copied)
@@ -1118,6 +1122,14 @@ private fun MediaItemContextMenu(
                 onClick = onOpen,
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) }
             )
+            // Image-only, like the action-bar button: the tracer indexes still pictures.
+            if (!currentItem.isVideo) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.trace_source)) },
+                    onClick = onTrace,
+                    leadingIcon = { Icon(Icons.Default.TravelExplore, null) }
+                )
+            }
         }
     }
 }
@@ -1145,7 +1157,8 @@ private fun ControlBar(
     onMoveToEdit: () -> Unit,
     onScreenshot: () -> Unit,
     onMoveActionBarItem: (SwiperBarAction, SwiperBarAction) -> Unit,
-    onActionBarDragFinished: () -> Unit
+    onActionBarDragFinished: () -> Unit,
+    onTrace: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val slotBounds = remember { mutableStateMapOf<SwiperBarAction, Rect>() }
@@ -1227,7 +1240,8 @@ private fun ControlBar(
                             onShare = onShare,
                             onOpen = onOpen,
                             onMoveToEdit = onMoveToEdit,
-                            onScreenshot = onScreenshot
+                            onScreenshot = onScreenshot,
+                            onTrace = onTrace
                         )
                     }
                 }
@@ -1272,7 +1286,8 @@ private fun ControlBar(
                             onShare = onShare,
                             onOpen = onOpen,
                             onMoveToEdit = onMoveToEdit,
-                            onScreenshot = onScreenshot
+                            onScreenshot = onScreenshot,
+                            onTrace = onTrace
                         )
                     }
                 }
@@ -1388,7 +1403,8 @@ private fun ActionBarItemButton(
     onShare: () -> Unit,
     onOpen: () -> Unit,
     onMoveToEdit: () -> Unit,
-    onScreenshot: () -> Unit
+    onScreenshot: () -> Unit,
+    onTrace: () -> Unit
 ) {
     val labelRes = when (action) {
         SwiperBarAction.DELETE -> R.string.delete_item
@@ -1401,6 +1417,7 @@ private fun ActionBarItemButton(
         SwiperBarAction.MOVE_TO_EDIT -> R.string.move_to_to_edit
         SwiperBarAction.SCREENSHOT -> R.string.video_frame_grab
         SwiperBarAction.ADD_FOLDER -> R.string.add_target_folder
+        SwiperBarAction.TRACE_SOURCE -> R.string.trace_source
     }
     val onClick: () -> Unit = when (action) {
         SwiperBarAction.DELETE -> onDelete
@@ -1413,6 +1430,7 @@ private fun ActionBarItemButton(
         SwiperBarAction.MOVE_TO_EDIT -> onMoveToEdit
         SwiperBarAction.SCREENSHOT -> onScreenshot
         SwiperBarAction.ADD_FOLDER -> onCreateNewAlbum
+        SwiperBarAction.TRACE_SOURCE -> onTrace
     }
     // Summary carries its live pending count in the accessibility label, exactly as before.
     val contentDescription = if (action == SwiperBarAction.SUMMARY) {
@@ -1432,6 +1450,7 @@ private fun ActionBarItemButton(
             SwiperBarAction.MOVE_TO_EDIT -> Icon(Icons.Default.Edit, contentDescription)
             SwiperBarAction.SCREENSHOT -> Icon(Icons.Default.Image, contentDescription)
             SwiperBarAction.ADD_FOLDER -> Icon(Icons.Default.CreateNewFolder, contentDescription)
+            SwiperBarAction.TRACE_SOURCE -> Icon(Icons.Default.TravelExplore, contentDescription)
         }
     }
     // Destructive and confirming decisions keep their filled weight wherever they are dropped; the
@@ -1549,7 +1568,8 @@ private fun BottomFolderBar(
     onMoveActionBarItem: (SwiperBarAction, SwiperBarAction) -> Unit,
     onActionBarDragFinished: () -> Unit,
     layout: FolderBarLayout,
-    folderName: String?
+    folderName: String?,
+    onTrace: () -> Unit
 ) {
     BoxWithConstraints {
         val containerWidth = this.maxWidth
@@ -1618,7 +1638,8 @@ private fun BottomFolderBar(
                     onShare = onShare,
                     onOpen = onOpen,
                     onMoveToEdit = onMoveToEdit,
-                    onScreenshot = onScreenshot
+                    onScreenshot = onScreenshot,
+                    onTrace = onTrace
                 )
 
                 if (targetFolders.isNotEmpty()) {

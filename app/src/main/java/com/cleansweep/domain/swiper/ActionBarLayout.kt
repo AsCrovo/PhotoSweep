@@ -36,7 +36,14 @@ enum class SwiperBarAction {
     OPEN,
     MOVE_TO_EDIT,
     SCREENSHOT,
-    ADD_FOLDER
+    ADD_FOLDER,
+    /**
+     * Hand the current photo to ACG Image Tracer.
+     *
+     * Appended last on purpose: [ActionBarLayout.decode] rebuilds a stored layout by walking the
+     * enum, so a new entry costs existing users nothing and lands at the end of the tool row.
+     */
+    TRACE_SOURCE
 }
 
 /**
@@ -79,7 +86,8 @@ object ActionBarLayout {
         SwiperBarAction.OPEN,
         SwiperBarAction.MOVE_TO_EDIT,
         SwiperBarAction.SCREENSHOT,
-        SwiperBarAction.ADD_FOLDER
+        SwiperBarAction.ADD_FOLDER,
+        SwiperBarAction.TRACE_SOURCE
     )
 
     val DEFAULT_CONFIG: ActionBarConfig = ActionBarConfig(DEFAULT_PRIMARY_ROW, DEFAULT_TOOL_ROW)
@@ -208,6 +216,9 @@ object ActionBarLayout {
      *
      * Hiding is a render-time decision only: the action keeps its slot in the config, so turning
      * "merge keep and skip" back off (or opening a video) puts it back where the user left it.
+     *
+     * [SwiperBarAction.TRACE_SOURCE] is image-only: the tracer indexes still pictures, so showing
+     * the button on a video would offer something that can never work.
      */
     fun isActionVisible(
         action: SwiperBarAction,
@@ -216,6 +227,7 @@ object ActionBarLayout {
     ): Boolean = when (action) {
         SwiperBarAction.SKIP -> !hideSkipButton
         SwiperBarAction.SCREENSHOT -> isVideo
+        SwiperBarAction.TRACE_SOURCE -> !isVideo
         else -> true
     }
 

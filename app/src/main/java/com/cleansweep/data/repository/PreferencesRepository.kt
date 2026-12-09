@@ -81,7 +81,9 @@ enum class SwipeDownAction {
     SKIP_ITEM,
     ADD_TARGET_FOLDER,
     SHARE,
-    OPEN_WITH
+    OPEN_WITH,
+    /** Hand the photo to ACG Image Tracer; opt-in, so the old default behaviour is untouched. */
+    TRACE_SOURCE
 }
 
 enum class UnselectScanScope {

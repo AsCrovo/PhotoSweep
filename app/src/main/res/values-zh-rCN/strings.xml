@@ -63,6 +63,11 @@
     <string name="no_app_to_share">没有可分享该文件的应用。</string>
     <string name="no_app_to_open">没有可打开该文件的应用。</string>
     <string name="error_creating_uri">准备分享文件时出错。</string>
+
+    <!-- ACG 图片溯源联动 -->
+    <string name="trace_source">图片溯源</string>
+    <string name="trace_app_not_installed">未安装 ACG Image Tracer（图片溯源），包名为 com.ascrovo.acgtracer。</string>
+    <string name="trace_images_only">仅静态图片支持溯源，视频暂不支持。</string>
     <string name="file_size_label">大小：%1$s</string>
     <string name="export_filename_default">target_favorites.json</string>
 

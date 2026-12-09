@@ -1453,6 +1453,7 @@ private fun getSwipeDownActionDisplayName(action: SwipeDownAction): String {
         SwipeDownAction.ADD_TARGET_FOLDER -> stringResource(R.string.add_target_folder)
         SwipeDownAction.SHARE -> stringResource(R.string.share)
         SwipeDownAction.OPEN_WITH -> stringResource(R.string.open_with)
+        SwipeDownAction.TRACE_SOURCE -> stringResource(R.string.trace_source)
     }
 }
 

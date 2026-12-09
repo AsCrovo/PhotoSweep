@@ -76,6 +76,9 @@ import com.cleansweep.domain.swiper.ProgressSourcePolicy
 import com.cleansweep.domain.swiper.SkipMergePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
+import com.cleansweep.domain.trace.AcgTraceIntentContract
+import com.cleansweep.domain.trace.AcgTraceIntentFactory
+import com.cleansweep.domain.trace.AcgTraceTargetResolver
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -1722,6 +1725,7 @@ class SwiperViewModel @Inject constructor(
                 SwipeDownAction.ADD_TARGET_FOLDER -> showAddTargetFolderDialog()
                 SwipeDownAction.SHARE -> shareCurrentItem()
                 SwipeDownAction.OPEN_WITH -> openCurrentItem()
+                SwipeDownAction.TRACE_SOURCE -> traceCurrentItem()
             }
         }
     }
@@ -2610,6 +2614,62 @@ class SwiperViewModel @Inject constructor(
         } catch (e: Exception) {
             Log.e(logTag, "No activity accepted the open intent", e)
             Toast.makeText(context, context.getString(R.string.no_app_to_open), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Hands the photo in front of the user straight to *ACG Image Tracer*.
+     *
+     * Deliberately not a share-sheet flow: the receiving app is named by package, so a tap on the
+     * "trace" button lands in the tracer without the user picking it from a list every time - the
+     * whole point of the two-app contract. Everything that can fail is answered with a spoken
+     * reason instead of a crash:
+     *
+     * - videos are refused before any URI work happens;
+     * - a photo without a shareable URI says so;
+     * - an uninstalled tracer says so, and the ordinary share entry keeps working untouched.
+     *
+     * Starting the intent from the *Activity* context (which the ViewModel holds as the
+     * application context, so `FLAG_ACTIVITY_NEW_TASK` is required) is what keeps the return stack
+     * sane: the tracer opens on top and `back` returns to the swiper where the user left it.
+     */
+    fun traceCurrentItem() {
+        val currentItem = _uiState.value.currentItem ?: return
+        dismissMediaItemMenu()
+
+        if (!AcgTraceIntentContract.isTraceableImage(currentItem.isVideo, currentItem.mimeType)) {
+            showToast(context.getString(R.string.trace_images_only))
+            return
+        }
+
+        // requireShareableUri already showed the reason (or a URI that cannot be built) itself, so
+        // there is nothing to add here and a second toast would only repeat the first one.
+        val shareUri = requireShareableUri(currentItem) ?: return
+        val plan = AcgTraceIntentContract.planTrace(
+            displayName = currentItem.displayName,
+            streamUri = shareUri.toString(),
+            mimeType = mimeTypeFor(currentItem, shareUri),
+            isVideo = currentItem.isVideo
+        )
+        val spec = (plan as? AcgTraceIntentContract.Plan.Ready)?.spec ?: return
+
+        // The button is only drawn for a resolvable target, but the tracer can be uninstalled
+        // between the render and the tap - and `setPackage` would then throw instead of explaining.
+        if (AcgTraceIntentContract.failureFor(plan, AcgTraceTargetResolver.isTracerAvailable(context, spec))
+            == AcgTraceIntentContract.Failure.TARGET_NOT_INSTALLED
+        ) {
+            showToast(context.getString(R.string.trace_app_not_installed))
+            return
+        }
+
+        try {
+            val intent = AcgTraceIntentFactory.buildSendIntent(spec).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(logTag, "Could not start the trace intent", e)
+            showToast(context.getString(R.string.trace_app_not_installed))
         }
     }
 
