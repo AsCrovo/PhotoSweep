@@ -17,8 +17,10 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Parcelable
 import android.provider.MediaStore
@@ -57,6 +59,7 @@ import com.cleansweep.domain.bus.FileModificationEventBus
 import com.cleansweep.domain.bus.FolderDelta
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
+import com.cleansweep.domain.media.MediaShareUriResolver
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
 import com.cleansweep.domain.repository.MediaRepository
@@ -2569,22 +2572,14 @@ class SwiperViewModel @Inject constructor(
         val currentItem = _uiState.value.currentItem ?: return
         dismissMediaItemMenu()
 
-        val shareUri = if (currentItem.uri.scheme == "file") {
-            try {
-                val file = File(currentItem.id)
-                FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-            } catch (e: Exception) {
-                Log.e(logTag, "Error creating content URI for sharing", e)
-                Toast.makeText(context, context.getString(R.string.error_creating_uri), Toast.LENGTH_LONG).show()
-                return
-            }
-        } else {
-            currentItem.uri
-        }
+        val shareUri = requireShareableUri(currentItem) ?: return
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = context.contentResolver.getType(shareUri) ?: "*/*"
+            type = mimeTypeFor(currentItem, shareUri)
             putExtra(Intent.EXTRA_STREAM, shareUri)
+            // The URI has to travel in clipData as well: some receivers read only that, and
+            // FLAG_GRANT_READ_URI_PERMISSION alone then leaves them with a URI they cannot open.
+            clipData = ClipData.newRawUri(currentItem.displayName, shareUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
@@ -2593,6 +2588,7 @@ class SwiperViewModel @Inject constructor(
             }
             context.startActivity(chooser)
         } catch (e: Exception) {
+            Log.e(logTag, "No activity accepted the share intent", e)
             Toast.makeText(context, context.getString(R.string.no_app_to_share), Toast.LENGTH_LONG).show()
         }
     }
@@ -2600,27 +2596,63 @@ class SwiperViewModel @Inject constructor(
     fun openCurrentItem() {
         val currentItem = _uiState.value.currentItem ?: return
         dismissMediaItemMenu()
-        val viewUri = if (currentItem.uri.scheme == "file") {
-            try {
-                val file = File(currentItem.id)
-                FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-            } catch (e: Exception) {
-                currentItem.uri // fallback
-            }
-        } else {
-            currentItem.uri
-        }
+
+        val viewUri = requireShareableUri(currentItem) ?: return
 
         val openIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(viewUri, context.contentResolver.getType(viewUri))
+            setDataAndType(viewUri, mimeTypeFor(currentItem, viewUri))
+            clipData = ClipData.newRawUri(currentItem.displayName, viewUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
             context.startActivity(openIntent)
         } catch (e: Exception) {
+            Log.e(logTag, "No activity accepted the open intent", e)
             Toast.makeText(context, context.getString(R.string.no_app_to_open), Toast.LENGTH_LONG).show()
         }
+    }
+
+    /**
+     * The URI another app can actually resolve for [item], or `null` after explaining why not.
+     *
+     * MediaStore hands the app the *generic* `content://media/external/file/<id>` row, which
+     * galleries such as MIUI / HyperOS Gallery cannot find in their own table - they silently open
+     * some other picture instead. [MediaShareUriResolver] rewrites that into the concrete
+     * `images/media` or `video/media` collection, and everything that is not a MediaStore row
+     * (`file://`, a SAF document) goes through FileProvider so the receiver still gets a grantable
+     * handle.
+     */
+    private fun requireShareableUri(item: MediaItem): Uri? {
+        MediaShareUriResolver.resolveConcreteUri(item.uri.toString(), item.isVideo)?.let { concrete ->
+            return Uri.parse(concrete)
+        }
+
+        val path = MediaShareUriResolver.localFilePath(item.uri.toString())
+            ?: item.id.takeIf { it.startsWith("/") }
+        if (path == null) {
+            Log.e(logTag, "Cannot derive a shareable URI from ${item.uri}")
+            Toast.makeText(context, context.getString(R.string.error_creating_uri), Toast.LENGTH_LONG).show()
+            return null
+        }
+        return try {
+            FileProvider.getUriForFile(context, "${context.packageName}.provider", File(path))
+        } catch (e: Exception) {
+            Log.e(logTag, "Error creating content URI for $path", e)
+            Toast.makeText(context, context.getString(R.string.error_creating_uri), Toast.LENGTH_LONG).show()
+            null
+        }
+    }
+
+    /** Declared type first, resolver second, the image or video wildcard last - never null. */
+    private fun mimeTypeFor(item: MediaItem, uri: Uri): String {
+        val resolved = try {
+            context.contentResolver.getType(uri)
+        } catch (e: Exception) {
+            Log.w(logTag, "Could not resolve the MIME type of $uri", e)
+            null
+        }
+        return MediaShareUriResolver.normalizeMimeType(item.mimeType, resolved, item.isVideo)
     }
 
     fun toggleTargetFavorite(folderPath: String) {

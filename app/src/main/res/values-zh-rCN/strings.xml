@@ -648,6 +648,12 @@
     <string name="trash_empty_confirm_title">要清空回收站吗？</string>
     <string name="trash_empty_confirm_body">回收站内的所有照片都会被彻底删除，此操作无法撤销。</string>
     <string name="trash_delete_confirm_title">要彻底删除吗？</string>
+    <string name="trash_delete_confirm_single_body">要彻底删除这张照片吗？此操作无法撤销。</string>
+    <string name="trash_preview_album">原相册</string>
+    <string name="trash_preview_album_unknown">未知相册</string>
+    <string name="trash_preview_original_path">原路径</string>
+    <string name="trash_preview_size">大小</string>
+    <string name="trash_preview_retention">剩余时间</string>
     <string name="trash_restored_toast">已还原照片</string>
     <string name="trash_restore_failed_toast">这些照片无法还原</string>
     <string name="trash_deleted_toast">已彻底删除照片</string>

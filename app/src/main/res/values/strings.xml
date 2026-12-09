@@ -681,6 +681,12 @@
     <string name="trash_empty_confirm_title">Empty the trash?</string>
     <string name="trash_empty_confirm_body">Every photo in the trash will be permanently deleted. This cannot be undone.</string>
     <string name="trash_delete_confirm_title">Delete forever?</string>
+    <string name="trash_delete_confirm_single_body">Permanently delete this photo? This cannot be undone.</string>
+    <string name="trash_preview_album">Album</string>
+    <string name="trash_preview_album_unknown">Unknown album</string>
+    <string name="trash_preview_original_path">Original path</string>
+    <string name="trash_preview_size">Size</string>
+    <string name="trash_preview_retention">Time left</string>
     <string name="trash_restored_toast">Photos restored</string>
     <string name="trash_restore_failed_toast">These photos could not be restored</string>
     <string name="trash_deleted_toast">Photos deleted permanently</string>

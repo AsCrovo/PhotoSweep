@@ -22,30 +22,36 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoDelete
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.PlayArrow
@@ -68,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,14 +84,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.activity.compose.BackHandler
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -93,6 +105,7 @@ import com.cleansweep.R
 import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.domain.trash.TrashPathHelper
 import com.cleansweep.ui.components.AppDialog
+import java.io.File
 
 /**
  * The in-app recycle bin.
@@ -100,6 +113,10 @@ import com.cleansweep.ui.components.AppDialog
  * Everything here is restorable for 30 days: the header states how many photos are waiting, how
  * much room they take and when they vanish; the grid lets the user pick one, several or all of
  * them; and the bottom bar offers the only two outcomes - put them back, or really delete them.
+ *
+ * Taps follow gallery convention: a tap opens the photo full screen, a long press starts a
+ * selection (and buzzes once, so the mode change is felt without looking). Back always undoes the
+ * most recent layer - preview, then selection, then the page.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,7 +126,7 @@ fun TrashScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
 
     val restoredMessage = stringResource(R.string.trash_restored_toast)
     val restoreFailedMessage = stringResource(R.string.trash_restore_failed_toast)
@@ -140,33 +157,54 @@ fun TrashScreen(
         viewModel.feedbackShown()
     }
 
+    // Back peels one layer at a time: preview first, then multi-select, and only then the page.
+    // Without this a back press would leave the bin entirely, losing the selection the user built.
+    BackHandler(enabled = uiState.isPreviewing || uiState.isSelectionMode) {
+        when {
+            uiState.isPreviewing -> viewModel.closePreview()
+            else -> viewModel.clearSelection()
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.trash_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateUp) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                },
-                actions = {
-                    if (uiState.items.isNotEmpty()) {
-                        IconButton(onClick = viewModel::requestEmptyTrash) {
+            if (uiState.isSelectionMode) {
+                SelectionTopBar(
+                    selectedCount = uiState.selectedIds.size,
+                    allSelected = uiState.allSelected,
+                    onClose = viewModel::clearSelection,
+                    onToggleAll = viewModel::selectAll
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.trash_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateUp) {
                             Icon(
-                                Icons.Default.DeleteSweep,
-                                contentDescription = stringResource(R.string.trash_empty_action)
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back)
                             )
                         }
+                    },
+                    actions = {
+                        if (uiState.items.isNotEmpty()) {
+                            IconButton(onClick = viewModel::requestEmptyTrash) {
+                                Icon(
+                                    Icons.Default.DeleteSweep,
+                                    contentDescription = stringResource(R.string.trash_empty_action)
+                                )
+                            }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { padding ->
         Column(
@@ -178,6 +216,9 @@ fun TrashScreen(
                 count = uiState.count,
                 totalBytes = uiState.totalBytes,
                 allSelected = uiState.allSelected,
+                // In selection mode the top bar already owns "select all / deselect all"; two of
+                // them on screen would let the user undo their own tap twice over.
+                showSelectAll = !uiState.isSelectionMode,
                 onSelectAll = viewModel::selectAll
             )
 
@@ -203,7 +244,13 @@ fun TrashScreen(
                         TrashGridItem(
                             row = row,
                             isSelected = uiState.selectedIds.contains(row.id),
-                            onClick = { viewModel.toggleSelection(row.id) }
+                            onClick = { viewModel.onItemTapped(row.id) },
+                            onLongClick = {
+                                // The mode change is invisible while the eye is on the photo, so
+                                // the long press has to be felt as well as seen.
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.enterSelection(row.id)
+                            }
                         )
                     }
                 }
@@ -218,6 +265,15 @@ fun TrashScreen(
                 )
             }
         }
+    }
+
+    uiState.previewItem?.let { row ->
+        TrashPreviewDialog(
+            row = row,
+            onDismiss = viewModel::closePreview,
+            onRestore = { viewModel.restoreSingle(row.id) },
+            onDelete = { viewModel.requestDeleteSingle(row) }
+        )
     }
 
     if (uiState.showEmptyTrashConfirm) {
@@ -241,12 +297,18 @@ fun TrashScreen(
             onDismissRequest = viewModel::dismissDeleteConfirm,
             title = { Text(stringResource(R.string.trash_delete_confirm_title), style = MaterialTheme.typography.headlineSmall) },
             text = {
+                // One photo reads as a sentence, several read as a count: the preview deletes a
+                // single row, the selection bar deletes a set, and both share this dialog.
                 Text(
-                    pluralStringResource(
-                        R.plurals.trash_delete_confirm_body,
-                        uiState.selectedIds.size,
-                        uiState.selectedIds.size
-                    )
+                    if (uiState.pendingDeleteCount <= 1 && uiState.pendingDeleteFromPreview) {
+                        stringResource(R.string.trash_delete_confirm_single_body)
+                    } else {
+                        pluralStringResource(
+                            R.plurals.trash_delete_confirm_body,
+                            uiState.pendingDeleteCount,
+                            uiState.pendingDeleteCount
+                        )
+                    }
                 )
             },
             buttons = {
@@ -261,12 +323,260 @@ fun TrashScreen(
     }
 }
 
+/** The multi-select top bar: close, count, select-all toggle. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionTopBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onClose: () -> Unit,
+    onToggleAll: () -> Unit
+) {
+    TopAppBar(
+        title = {
+            Text(
+                text = pluralStringResource(R.plurals.trash_selected_count, selectedCount, selectedCount),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = stringResource(R.string.trash_clear_selection)
+                )
+            }
+        },
+        actions = {
+            TextButton(onClick = onToggleAll) {
+                Text(
+                    text = if (allSelected) {
+                        stringResource(R.string.trash_deselect_all)
+                    } else {
+                        stringResource(R.string.select_all)
+                    },
+                    maxLines = 1
+                )
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            titleContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            navigationIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            actionIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    )
+}
+
+/**
+ * Full-screen-ish preview of one trashed photo.
+ *
+ * Uses its own [Dialog] instead of [AppDialog] because the image needs the full width; the photo is
+ * shown with [ContentScale.Fit] so nothing is cropped, and underneath it sits everything the user
+ * needs to decide: where it came from, how big it is, how long it still has, and the two actions.
+ */
+@Composable
+private fun TrashPreviewDialog(
+    row: TrashRowUi,
+    onDismiss: () -> Unit,
+    onRestore: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                // usePlatformDefaultWidth = false hands the dialog the whole window, so the card
+                // has to keep clear of the status and navigation bars itself.
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            // The whole card scrolls: on a short screen the meta block is what gives way, never
+            // the image, and the two actions stay reachable either way.
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                // Image area: the close button floats over it, the media stays uncropped.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .background(Color.Black)
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(File(row.trashPath))
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = row.displayName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (row.isVideo) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(56.dp)
+                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(36.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = stringResource(R.string.close),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        text = row.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    PreviewMetaLine(
+                        label = stringResource(R.string.trash_preview_album),
+                        value = row.albumName.ifBlank { stringResource(R.string.trash_preview_album_unknown) }
+                    )
+                    PreviewMetaLine(
+                        label = stringResource(R.string.trash_preview_original_path),
+                        value = row.originalPath
+                    )
+                    PreviewMetaLine(
+                        label = stringResource(R.string.trash_preview_size),
+                        value = row.formattedSize
+                    )
+                    PreviewMetaLine(
+                        label = stringResource(R.string.trash_preview_retention),
+                        value = if (row.expiresToday) {
+                            stringResource(R.string.trash_expires_today)
+                        } else {
+                            pluralStringResource(
+                                R.plurals.trash_expires_in_days,
+                                row.remainingDays,
+                                row.remainingDays
+                            )
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onRestore,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.trash_restore_action),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = onDelete,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteForever,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.trash_delete_forever),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One `label / value` row of the preview; the value wraps instead of being cut. */
+@Composable
+private fun PreviewMetaLine(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(88.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
 /** `12 items · 24.3 MB · cleaned up automatically after 30 days`, plus the select-all toggle. */
 @Composable
 private fun TrashHeader(
     count: Int,
     totalBytes: Long,
     allSelected: Boolean,
+    showSelectAll: Boolean = true,
     onSelectAll: () -> Unit
 ) {
     Surface(
@@ -316,7 +626,7 @@ private fun TrashHeader(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (count > 0) {
+            if (count > 0 && showSelectAll) {
                 Spacer(modifier = Modifier.width(8.dp))
                 FilledTonalButton(
                     onClick = onSelectAll,
@@ -342,7 +652,8 @@ private fun TrashHeader(
 private fun TrashGridItem(
     row: TrashRowUi,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
     val scale by animateFloatAsState(
@@ -374,7 +685,9 @@ private fun TrashGridItem(
                 scaleY = scale
             }
             .clip(shape)
-            .clickable(onClick = onClick)
+            // Tap opens the photo, long press selects it - the same vocabulary as the gallery the
+            // user came from, so nobody ticks a photo by accident while trying to look at it.
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column {
             Box(
@@ -385,7 +698,7 @@ private fun TrashGridItem(
                 // The file lives in the hidden bin, so Coil must load it straight from disk.
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(java.io.File(row.trashPath))
+                        .data(File(row.trashPath))
                         .crossfade(true)
                         .build(),
                     contentDescription = null,
@@ -448,7 +761,7 @@ private fun TrashGridItem(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (row.remainingDays <= 0) {
+                    text = if (row.expiresToday) {
                         stringResource(R.string.trash_expires_today)
                     } else {
                         pluralStringResource(
