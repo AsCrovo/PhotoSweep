@@ -30,6 +30,7 @@ import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.FolderSelectionMode
+import com.cleansweep.data.repository.MoveMode
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
@@ -40,6 +41,7 @@ import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.MediaIndexingSnapshot
 import com.cleansweep.domain.media.MediaIndexingStatusCache
+import com.cleansweep.domain.mover.MoveModeCodec
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.util.HiddenFileFilter
 import com.cleansweep.ui.components.FolderSearchManager
@@ -316,6 +318,20 @@ class SettingsViewModel @Inject constructor(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000),
                 initialValue = DeleteMode.APP_TRASH
+            )
+
+    /**
+     * How a move reaches the disk (plan C-1).
+     *
+     * Defaults to [MoveModeCodec.defaultMode] so the switch shows the value a fresh install actually
+     * uses, rather than a second hard-coded default that could drift from the repository's.
+     */
+    val moveMode: StateFlow<MoveMode> =
+        preferencesRepository.moveModeFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = MoveModeCodec.defaultMode
             )
 
     /** Number of photos waiting in the app recycle bin; drives the settings entry subtitle. */
@@ -742,6 +758,13 @@ class SettingsViewModel @Inject constructor(
     fun setDeleteMode(mode: DeleteMode) {
         viewModelScope.launch {
             preferencesRepository.setDeleteMode(mode)
+        }
+    }
+
+    /** Plan C-1: switches between the cloud-safe atomic move and the silent file-level move. */
+    fun setMoveMode(mode: MoveMode) {
+        viewModelScope.launch {
+            preferencesRepository.setMoveMode(mode)
         }
     }
 

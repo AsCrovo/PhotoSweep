@@ -48,8 +48,24 @@ interface MediaRepository {
      */
     fun invalidateMediaCache(mediaPaths: Set<String>? = null)
     suspend fun createNewFolder(folderName: String, parentDirectory: String?): Result<String>
-    suspend fun moveMediaToFolder(mediaId: String, targetFolderId: String): MediaItem?
+    /**
+     * Moves one file at the file-system level.
+     *
+     * @param scanNow whether this call asks MediaScanner about the old and the new path itself. Batch
+     *   callers pass `false` and issue a single scan for the whole batch instead (see [moveMedia]),
+     *   which is what removed the duplicate scan per moved photo.
+     */
+    suspend fun moveMediaToFolder(
+        mediaId: String,
+        targetFolderId: String,
+        scanNow: Boolean = true
+    ): MediaItem?
     suspend fun deleteMedia(items: List<MediaItem>): Boolean
+    /**
+     * File-level batch move; scans once at the end and only for the items that actually moved.
+     *
+     * @return source path -> the item's new identity, for the items that moved successfully.
+     */
     suspend fun moveMedia(mediaIds: List<String>, targetFolders: List<String>): Map<String, MediaItem>
     suspend fun getFolderExistence(folderIds: Set<String>): Map<String, Boolean>
     suspend fun getFolderNames(folderIds: Set<String>): Map<String, String>

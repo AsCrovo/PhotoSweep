@@ -46,6 +46,8 @@ import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
+import com.cleansweep.data.repository.MediaMoveRepository
+import com.cleansweep.data.repository.MoveMode
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.SummaryViewMode
 import com.cleansweep.data.repository.SwipeDownAction
@@ -62,6 +64,9 @@ import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.MediaShareUriResolver
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
+import com.cleansweep.domain.mover.ApplyPipelinePolicy
+import com.cleansweep.domain.mover.BatchSettlementPolicy
+import com.cleansweep.domain.mover.MoveModeCodec
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.domain.search.PendingStatus
@@ -299,6 +304,7 @@ class SwiperViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
     private val mediaStoreChangeObserver: MediaStoreChangeObserver,
     private val trashRepository: TrashRepository,
+    private val mediaMoveRepository: MediaMoveRepository,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
 
@@ -373,6 +379,21 @@ class SwiperViewModel @Inject constructor(
         preferencesRepository.deleteModeFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeleteMode.APP_TRASH)
 
+    /**
+     * Plan C-1: how a move reaches the disk.
+     *
+     * Read live from DataStore inside the pipeline as well (a WhileSubscribed StateFlow has no
+     * collector in a background apply and would report this initial value), so this property is only
+     * for the UI.
+     */
+    val moveMode: StateFlow<MoveMode> =
+        preferencesRepository.moveModeFlow
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                MoveModeCodec.defaultMode
+            )
+
 
     private var bucketIds: List<String> = emptyList()
     private var _invertSwipe = false
@@ -435,10 +456,30 @@ class SwiperViewModel @Inject constructor(
     /** Batch frozen while the system recycle-bin dialog is open; null when nothing is pending. */
     private var pendingSystemTrashBatch: PendingSystemTrashBatch? = null
 
+    /**
+     * Batch frozen while the Android 11+ media write-request dialog is open (plan A).
+     *
+     * Holds the already validated changes and the plan, because nothing may be written before the
+     * user answers the platform dialog; a cancelled dialog leaves the queue exactly as it was.
+     */
+    private var pendingMoveWriteBatch: PendingMoveWriteBatch? = null
+
     private val _systemTrashRequest = MutableSharedFlow<androidx.activity.result.IntentSenderRequest>()
     /** Emits the `MediaStore.createTrashRequest` sender the screen hands to its launcher. */
     val systemTrashRequest: SharedFlow<androidx.activity.result.IntentSenderRequest> =
         _systemTrashRequest.asSharedFlow()
+
+    private val _moveWriteRequest = MutableSharedFlow<androidx.activity.result.IntentSenderRequest>()
+
+    /**
+     * Emits the `MediaStore.createWriteRequest` sender (plan A) the screen hands to its launcher.
+     *
+     * Deliberately the same `StartIntentSenderForResult` contract the system recycle bin uses, so one
+     * batch shows at most one platform dialog per operation kind and the screen has a single, uniform
+     * way of answering.
+     */
+    val moveWriteRequest: SharedFlow<androidx.activity.result.IntentSenderRequest> =
+        _moveWriteRequest.asSharedFlow()
 
     companion object {
         private const val logTag ="SwiperViewModel_DEBUG"
@@ -2077,9 +2118,6 @@ class SwiperViewModel @Inject constructor(
             }
         }
 
-        var success = true
-        var moveResults: Map<String, MediaItem> = emptyMap()
-
         // API 29 has no system recycle bin, so the requested mode degrades to the app bin.
         // Read the DataStore value directly: a WhileSubscribed StateFlow has no collector here
         // and would silently report its initial value instead of the user's choice.
@@ -2093,95 +2131,427 @@ class SwiperViewModel @Inject constructor(
             requestedMode
         }
 
-        // `createTrashRequest` only exists from API 30 on; the SDK check is redundant with
-        // `effectiveMode` above but it is the form lint understands, and it keeps the call site
-        // honest if the mode resolution ever changes.
-        if (
-            effectiveMode == DeleteMode.SYSTEM_TRASH &&
-            itemsToDelete.isNotEmpty() &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        ) {
-            // The system bin needs one batch confirmation for the whole set. Nothing has been
-            // applied yet: moves wait for the user's answer too, so cancelling really cancels.
-            val uris = trashRepository.resolveMediaStoreUris(itemsToDelete)
-            if (uris.isNotEmpty()) {
-                try {
-                    val request = MediaStore.createTrashRequest(context.contentResolver, uris, true)
-                    pendingSystemTrashBatch = PendingSystemTrashBatch(
-                        validatedChanges = validatedChanges,
-                        moveMap = finalMoveMap,
-                        itemsToDelete = itemsToDelete,
-                        uriCount = uris.size,
-                        isSingle = isSingle
-                    )
-                    Log.d(logTag, "applyChanges: requesting system trash for ${uris.size} items.")
-                    _systemTrashRequest.emit(
-                        androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build()
-                    )
-                    // Hand-off complete: onSystemTrashConfirmed/Cancelled finishes this batch.
-                    return
-                } catch (e: Exception) {
-                    Log.e(logTag, "applyChanges: system trash request failed, falling back to the app bin.", e)
-                }
-            } else {
-                Log.w(logTag, "applyChanges: no MediaStore URIs resolvable, falling back to the app bin.")
-            }
+        // Plan C-1: read the move mode the same way, for the same reason.
+        val moveMode = preferencesRepository.moveModeFlow.first()
+
+        val moveRequests = finalMoveMap.map { (sourcePath, targetFolder) ->
+            MediaMoveRepository.MoveItem(
+                item = validatedChanges.firstOrNull { it.item.id == sourcePath }?.item
+                    ?: fallbackMediaItem(sourcePath),
+                targetFolderPath = targetFolder
+            )
         }
 
-        if (finalMoveMap.isNotEmpty()) {
-            Log.d(logTag, "Executing move for ${finalMoveMap.size} files.")
-            moveResults = mediaRepository.moveMedia(finalMoveMap.keys.toList(), finalMoveMap.values.toList())
-            if (moveResults.size != finalMoveMap.size) success = false
-            // Every source path that actually left its album is our own doing.
-            appRemovedPaths.addAll(moveResults.keys)
+        // Plan A: decide which moves can keep their MediaStore row. Resolving the rows costs one
+        // query per item, so it only happens when a move is actually queued.
+        val prepared = if (moveRequests.isEmpty()) {
+            MediaMoveRepository.PreparedMoves(emptyList(), emptyList(), emptyList(), emptyMap(), emptyList())
+        } else {
+            mediaMoveRepository.prepareMoves(
+                moves = moveRequests,
+                atomic = moveMode == MoveMode.MEDIA_STORE_ATOMIC
+            )
         }
 
-        if (itemsToDelete.isNotEmpty()) {
-            Log.d(logTag, "Executing delete for ${itemsToDelete.size} files in mode $effectiveMode.")
-            val deleteSuccess = when (effectiveMode) {
-                DeleteMode.APP_TRASH -> {
-                    // Zero dialogs: the file goes to the hidden bin and the gallery forgets it.
-                    val result = trashRepository.moveToAppTrash(itemsToDelete)
-                    if (!result.allSucceeded) {
-                        Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
+        val pipelineInput = ApplyPipelinePolicy.Input(
+            moveMode = moveMode,
+            deleteMode = effectiveMode,
+            sdkInt = Build.VERSION.SDK_INT,
+            atomicMoveCount = prepared.atomicMoves.size,
+            degradedMoveCount = prepared.degradedMoves.size,
+            deleteCount = itemsToDelete.size
+        )
+
+        val plan = BatchPlan(
+            validatedChanges = validatedChanges,
+            moveRequests = moveRequests,
+            itemsToDelete = itemsToDelete,
+            preparedMoves = prepared,
+            effectiveDeleteMode = effectiveMode,
+            isSingle = isSingle
+        )
+
+        advancePipeline(plan, pipelineInput)
+    }
+
+    /**
+     * Walks one batch through the platform dialogs in the order [ApplyPipelinePolicy] prescribes.
+     *
+     * Each branch either hands the batch back to the screen and returns (a dialog is now on screen),
+     * or reaches the execution step and returns. Called again from every dialog callback, so the
+     * sequencing lives in exactly one place.
+     */
+    private suspend fun CoroutineScope.advancePipeline(
+        plan: BatchPlan,
+        input: ApplyPipelinePolicy.Input
+    ) {
+        when (ApplyPipelinePolicy.firstStep(input)) {
+            ApplyPipelinePolicy.Step.REQUEST_MOVE_WRITE -> {
+                // One `createWriteRequest` for the whole batch. Nothing has been written yet: a
+                // cancelled dialog leaves the queue and both albums exactly as they are.
+                val sender = mediaMoveRepository.createWriteRequest(plan.preparedMoves.atomicUris)
+                if (sender == null) {
+                    // The platform refused to build the request (no grantable URIs). Falling back to
+                    // the file path here would be the silent degradation the fix forbids, so the
+                    // batch stops and the user is told.
+                    Log.e(
+                        logTag,
+                        "advancePipeline: createWriteRequest failed for " +
+                            "${plan.preparedMoves.atomicUris.size} URIs."
+                    )
+                    _uiState.update {
+                        it.copy(
+                            isApplyingChanges = false,
+                            showSummarySheet = it.pendingChanges.isNotEmpty(),
+                            toastMessage = context.getString(R.string.move_write_request_failed_toast)
+                        )
                     }
-                    result.allSucceeded
+                    return
                 }
-                DeleteMode.PERMANENT -> mediaRepository.deleteMedia(itemsToDelete)
-                // Only reachable when the batch above already bailed out to the app bin.
-                DeleteMode.SYSTEM_TRASH -> trashRepository.moveToAppTrash(itemsToDelete).allSucceeded
+                pendingMoveWriteBatch = PendingMoveWriteBatch(plan = plan)
+                Log.d(
+                    logTag,
+                    "advancePipeline: requesting move write access for " +
+                        "${plan.preparedMoves.atomicUris.size} row(s) " +
+                        "(${plan.preparedMoves.degradedMoves.size} degraded)."
+                )
+                _moveWriteRequest.emit(
+                    androidx.activity.result.IntentSenderRequest.Builder(sender).build()
+                )
+                // Hand-off complete: onMoveWriteConfirmed/Cancelled continues this batch.
+                return
             }
-            if (!deleteSuccess) {
-                success = false
+
+            ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH -> {
+                if (!requestSystemTrash(plan, input, moveOutcomes = null)) {
+                    // The request could not be built. Moves and deletes then run directly, with the
+                    // delete half through the app bin as before this change.
+                    executeAndSettle(plan, applyMoves = true, moveOutcomes = null, systemTrashUrisGranted = false)
+                }
+                return
+            }
+
+            ApplyPipelinePolicy.Step.EXECUTE -> {
+                executeAndSettle(plan, applyMoves = true, moveOutcomes = null, systemTrashUrisGranted = false)
+                return
+            }
+
+            ApplyPipelinePolicy.Step.NOTHING_TO_DO -> {
+                Log.d(logTag, "advancePipeline: nothing to move and nothing to delete.")
+                _uiState.update { it.copy(isApplyingChanges = false) }
+                return
+            }
+        }
+    }
+
+    /** A placeholder item for a path the queue no longer holds (e.g. a converted screenshot). */
+    private fun fallbackMediaItem(path: String): MediaItem {
+        val parent = File(path).parent.orEmpty()
+        return MediaItem(
+            id = path,
+            uri = Uri.fromFile(File(path)),
+            displayName = File(path).name,
+            mimeType = "application/octet-stream",
+            dateAdded = 0L,
+            dateModified = 0L,
+            size = runCatching { File(path).length() }.getOrDefault(0L),
+            bucketId = parent,
+            bucketName = File(parent).name.orEmpty(),
+            isVideo = false,
+            width = 0,
+            height = 0
+        )
+    }
+
+    /**
+     * Everything one apply pass decided, carried across the platform dialogs.
+     */
+    private data class BatchPlan(
+        val validatedChanges: List<PendingChange>,
+        val moveRequests: List<MediaMoveRepository.MoveItem>,
+        val itemsToDelete: List<MediaItem>,
+        val preparedMoves: MediaMoveRepository.PreparedMoves,
+        val effectiveDeleteMode: DeleteMode,
+        val isSingle: Boolean
+    )
+
+    /**
+     * Batch held back while the Android 11+ media write-request dialog is open (plan A).
+     *
+     * It carries the already validated changes and the computed plan, because none of it may be
+     * applied before the user answers the platform dialog.
+     */
+    private data class PendingMoveWriteBatch(
+        val plan: BatchPlan
+    )
+
+    /** Set when the user confirms the Android media write-request dialog (plan A). */
+    fun onMoveWriteConfirmed() {
+        val batch = pendingMoveWriteBatch ?: return
+        pendingMoveWriteBatch = null
+        viewModelScope.launch {
+            Log.d(
+                logTag,
+                "onMoveWriteConfirmed: executing ${batch.plan.preparedMoves.atomicMoves.size} atomic move(s)."
+            )
+            executeAndSettle(batch.plan, applyMoves = true, moveOutcomes = null, systemTrashUrisGranted = false)
+        }
+    }
+
+    /**
+     * Set when the user dismisses the media write-request dialog.
+     *
+     * Nothing is moved and nothing is deleted: the queue keeps every item so the user can retry. This
+     * is deliberately **not** a fallback to `renameTo` - a file-level move is what makes a
+     * cloud-synced album pull a duplicate back, which is the very bug being fixed.
+     */
+    fun onMoveWriteCancelled() {
+        if (pendingMoveWriteBatch == null) return
+        pendingMoveWriteBatch = null
+        Log.d(logTag, "onMoveWriteCancelled: keeping the pending changes, no file-level fallback.")
+        _uiState.update {
+            it.copy(
+                isApplyingChanges = false,
+                showSummarySheet = it.pendingChanges.isNotEmpty(),
+                toastMessage = context.getString(R.string.move_write_cancelled_toast)
+            )
+        }
+    }
+
+    /**
+     * Raises the single `createTrashRequest` dialog for the delete half of [plan].
+     *
+     * @param input the batch's dialog policy input, so this call stays consistent with the order
+     *   [ApplyPipelinePolicy] picked.
+     * @param moveOutcomes the moves that already ran, or `null` when they still have to run after the
+     *   dialog. Passing them along is what makes a mixed batch order-safe: the grant dialog comes
+     *   first, the moves execute, then the trash dialog, and no state is lost in between.
+     * @return `false` when the request could not be built, so the caller runs the delete half through
+     *   the app bin instead.
+     */
+    private suspend fun requestSystemTrash(
+        plan: BatchPlan,
+        input: ApplyPipelinePolicy.Input,
+        moveOutcomes: List<MediaMoveRepository.MoveOutcome>?
+    ): Boolean {
+        if (plan.itemsToDelete.isEmpty()) return false
+        if (input.sdkInt < ApplyPipelinePolicy.ANDROID_11) return false
+        val uris = trashRepository.resolveMediaStoreUris(plan.itemsToDelete)
+        if (uris.isEmpty()) {
+            Log.w(logTag, "requestSystemTrash: no MediaStore URIs resolvable, falling back to the app bin.")
+            return false
+        }
+        return try {
+            val request = MediaStore.createTrashRequest(context.contentResolver, uris, true)
+            pendingSystemTrashBatch = PendingSystemTrashBatch(
+                plan = plan,
+                moveOutcomes = moveOutcomes,
+                uriCount = uris.size
+            )
+            Log.d(logTag, "requestSystemTrash: requesting system trash for ${uris.size} items.")
+            _systemTrashRequest.emit(
+                androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build()
+            )
+            true
+        } catch (e: Exception) {
+            Log.e(logTag, "requestSystemTrash: request failed, falling back to the app bin.", e)
+            false
+        }
+    }
+
+    /**
+     * Moves, deletes and settles one batch.
+     *
+     * @param applyMoves `true` when this call has to execute the moves; `false` when they already ran
+     *   before a platform dialog (a mixed batch whose write request came back granted).
+     * @param moveOutcomes the moves that already ran, when [applyMoves] is `false`.
+     * @param systemTrashUrisGranted when true the deletes already happened inside the platform dialog.
+     */
+    private suspend fun CoroutineScope.executeAndSettle(
+        plan: BatchPlan,
+        applyMoves: Boolean,
+        moveOutcomes: List<MediaMoveRepository.MoveOutcome>?,
+        systemTrashUrisGranted: Boolean
+    ) {
+        val movesJustRan = applyMoves && plan.moveRequests.isNotEmpty()
+        val appliedOutcomes = when {
+            !applyMoves -> moveOutcomes.orEmpty()
+            movesJustRan -> {
+                Log.d(logTag, "executeAndSettle: executing move for ${plan.moveRequests.size} files.")
+                mediaMoveRepository.executeMoves(plan.preparedMoves).outcomes
+            }
+            else -> emptyList()
+        }
+
+        if (movesJustRan) {
+            // Scanning, row repair and the "we did this ourselves" bookkeeping all belong to the
+            // invocation that actually moved the bytes. A mixed batch that hands its delete half to
+            // the trash dialog comes back here a second time, and re-running them would be exactly
+            // the duplicate scan this change set out to remove.
+            appliedOutcomes.filter { it.successful }.forEach { appRemovedPaths.add(it.sourcePath) }
+            scanAndRepairMovedRows(plan, appliedOutcomes)
+        }
+        var deleteOutcomes: List<MediaMoveRepository.MoveOutcome> = emptyList()
+
+        if (plan.itemsToDelete.isNotEmpty()) {
+            if (systemTrashUrisGranted) {
+                // The photos left their albums inside the platform dialog; nothing else to do here.
+                deleteOutcomes = plan.itemsToDelete.map { item ->
+                    MediaMoveRepository.MoveOutcome(sourcePath = item.id, successful = true, resultingItem = null)
+                }
             } else {
+                // Mixed batch: the moves are already applied, and the system bin may still need its
+                // own confirmation. The policy decides that, so a batch that needs no trash dialog
+                // does not raise one; if it does, the batch is handed off and the moves that already
+                // ran travel along in `moveOutcomes`, so nothing about them is lost or re-run.
+                val afterMoveInput = ApplyPipelinePolicy.Input(
+                    moveMode = MoveMode.MEDIA_STORE_ATOMIC,
+                    deleteMode = plan.effectiveDeleteMode,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    atomicMoveCount = 0,
+                    degradedMoveCount = 0,
+                    deleteCount = plan.itemsToDelete.size
+                )
+                if (ApplyPipelinePolicy.stepAfterMoveGrant(afterMoveInput) ==
+                    ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH &&
+                    requestSystemTrash(plan, afterMoveInput, moveOutcomes = appliedOutcomes)
+                ) {
+                    Log.d(logTag, "executeAndSettle: handing the delete half to the system bin dialog.")
+                    return
+                }
+
+                Log.d(logTag, "executeAndSettle: executing delete for ${plan.itemsToDelete.size} files in mode ${plan.effectiveDeleteMode}.")
+                deleteOutcomes = executeDeletes(plan)
+            }
+
+            if (deleteOutcomes.all { it.successful }) {
                 // We deleted these ourselves; MediaStore will report them as "gone" a moment later
                 // and the queue must not read that as another app touching the album.
-                appRemovedPaths.addAll(itemsToDelete.map { it.id })
-                if (effectiveMode != DeleteMode.PERMANENT) {
+                appRemovedPaths.addAll(plan.itemsToDelete.map { it.id })
+                if (plan.effectiveDeleteMode != DeleteMode.PERMANENT) {
                     // `deleteMedia` repairs the album cache itself; the trash paths bypass it, so the
                     // cached album has to forget the photos explicitly or the next open shows ghosts.
-                    mediaRepository.invalidateMediaCache(itemsToDelete.map { it.id }.toSet())
+                    mediaRepository.invalidateMediaCache(plan.itemsToDelete.map { it.id }.toSet())
                 }
             }
         }
 
-        completeChanges(success, validatedChanges, moveResults, isSingle)
+        settleBatch(
+            validatedChanges = plan.validatedChanges,
+            moveOutcomes = appliedOutcomes,
+            deleteOutcomes = deleteOutcomes,
+            isSingle = plan.isSingle
+        )
+    }
+
+    /**
+     * Refreshes MediaStore for the items that really moved, **once per batch**.
+     *
+     * Two things happen here and nowhere else:
+     *  - the photos that took the file path get one de-duplicated `scanPaths([old, new])` request for
+     *    the whole batch - the per-item scan inside `moveMediaToFolder` plus the second batch scan was
+     *    the "double scan" this change removes, and it could re-index the old path with a fresh `_ID`;
+     *  - the old row of such a photo is pointed at its new relative path best-effort instead of being
+     *    deleted by `_ID`, which on Android 11+ would take the file with it (see `TrashRepository`).
+     *
+     * Atomic moves are deliberately excluded from the scan: their row was moved by
+     * `ContentResolver.update`, so a scan would only invite a second provider write.
+     */
+    private suspend fun CoroutineScope.scanAndRepairMovedRows(
+        plan: BatchPlan,
+        appliedOutcomes: List<MediaMoveRepository.MoveOutcome>
+    ) {
+        val atomicPaths = plan.preparedMoves.atomicMoves.map { it.request.sourcePath }.toSet()
+
+        val pathsToScan = ApplyPipelinePolicy.scanPathsForFileMoves(
+            appliedOutcomes.map { outcome ->
+                ApplyPipelinePolicy.FileMovedItem(
+                    sourcePath = outcome.sourcePath,
+                    resultingPath = outcome.resultingItem?.id ?: outcome.sourcePath,
+                    succeeded = outcome.successful,
+                    usedFileLevelMove = outcome.sourcePath !in atomicPaths
+                )
+            }
+        )
+        if (pathsToScan.isNotEmpty()) {
+            Log.d(logTag, "Batch scan once for ${pathsToScan.size} path(s) after file-level moves.")
+            fileOperationsHelper.scanPaths(pathsToScan)
+        }
+
+        appliedOutcomes
+            .filter { it.successful && it.resultingItem != null && it.sourcePath !in atomicPaths }
+            .forEach { outcome ->
+                mediaMoveRepository.tryUpdateStaleRow(
+                    oldPath = outcome.sourcePath,
+                    newPath = outcome.resultingItem!!.id,
+                    isVideo = plan.validatedChanges
+                        .firstOrNull { it.item.id == outcome.sourcePath }
+                        ?.item
+                        ?.isVideo == true
+                )
+            }
+    }
+
+    /** Runs the delete half and reports one outcome per item. */
+    private suspend fun executeDeletes(plan: BatchPlan): List<MediaMoveRepository.MoveOutcome> {
+        val items = plan.itemsToDelete
+        return when (plan.effectiveDeleteMode) {
+            DeleteMode.APP_TRASH -> {
+                // Zero dialogs: the file goes into the hidden bin and the gallery forgets it.
+                val result = trashRepository.moveToAppTrash(items)
+                if (!result.allSucceeded) {
+                    Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
+                }
+                perItemDeleteOutcomes(items, result.allSucceeded)
+            }
+
+            DeleteMode.PERMANENT -> perItemDeleteOutcomes(items, mediaRepository.deleteMedia(items))
+
+            // Only reachable when the system-trash request above already bailed out to the app bin.
+            DeleteMode.SYSTEM_TRASH -> {
+                val result = trashRepository.moveToAppTrash(items)
+                perItemDeleteOutcomes(items, result.allSucceeded)
+            }
+        }
+    }
+
+    /**
+     * Turns a batch-level delete verdict into per-item outcomes.
+     *
+     * The trash repository reports counts, not paths, so a partial failure is resolved by asking the
+     * file system which items are really gone. That is what lets a partial batch settle its successful
+     * items instead of freezing the whole queue.
+     */
+    private fun perItemDeleteOutcomes(
+        items: List<MediaItem>,
+        allSucceeded: Boolean
+    ): List<MediaMoveRepository.MoveOutcome> = items.map { item ->
+        val gone = allSucceeded || runCatching { !File(item.id).exists() }.getOrDefault(false)
+        MediaMoveRepository.MoveOutcome(
+            sourcePath = item.id,
+            successful = gone,
+            resultingItem = null,
+            failureReason = if (gone) null else "delete failed"
+        )
     }
 
     /**
      * Batch held back while the system recycle bin confirmation is on screen.
      *
-     * It carries the already validated changes and the moves that were computed alongside them,
-     * because none of it may be applied before the user answers the platform dialog.
+     * It carries the whole plan plus the moves that already ran, because none of it may be applied
+     * twice: after a mixed batch has its atomic moves granted and executed, this dialog only has to
+     * finish the delete half.
      */
     private data class PendingSystemTrashBatch(
-        val validatedChanges: List<PendingChange>,
-        val moveMap: Map<String, String>,
-        val itemsToDelete: List<MediaItem>,
-        val uriCount: Int,
-        /** True when the batch is a single row applied from the summary sheet. */
-        val isSingle: Boolean = false
-    )
+        val plan: BatchPlan,
+        /** Moves already executed before this dialog, or `null` when they still have to run after it. */
+        val moveOutcomes: List<MediaMoveRepository.MoveOutcome>?,
+        val uriCount: Int
+    ) {
+        val validatedChanges: List<PendingChange> get() = plan.validatedChanges
+        val itemsToDelete: List<MediaItem> get() = plan.itemsToDelete
+        val isSingle: Boolean get() = plan.isSingle
+    }
 
     /** Set when the user confirms the Android system recycle-bin dialog. */
     fun onSystemTrashConfirmed() {
@@ -2189,21 +2559,12 @@ class SwiperViewModel @Inject constructor(
         pendingSystemTrashBatch = null
         viewModelScope.launch {
             Log.d(logTag, "onSystemTrashConfirmed: applying ${batch.validatedChanges.size} changes.")
-            var success = true
-            var moveResults: Map<String, MediaItem> = emptyMap()
-
-            if (batch.moveMap.isNotEmpty()) {
-                moveResults = mediaRepository.moveMedia(batch.moveMap.keys.toList(), batch.moveMap.values.toList())
-                if (moveResults.size != batch.moveMap.size) success = false
-                appRemovedPaths.addAll(moveResults.keys)
-            }
 
             // Items without a MediaStore URI never reached the system bin; they still need a home.
             val unresolvableCount = batch.itemsToDelete.size - batch.uriCount
             if (unresolvableCount > 0) {
                 Log.w(logTag, "onSystemTrashConfirmed: routing $unresolvableCount unindexed items to the app bin.")
-                val fallback = trashRepository.moveToAppTrash(batch.itemsToDelete)
-                if (!fallback.allSucceeded) success = false
+                trashRepository.moveToAppTrash(batch.itemsToDelete)
             }
 
             // The photos left their albums without going through `deleteMedia`, so the cached
@@ -2211,7 +2572,14 @@ class SwiperViewModel @Inject constructor(
             mediaRepository.invalidateMediaCache(batch.itemsToDelete.map { it.id }.toSet())
             appRemovedPaths.addAll(batch.itemsToDelete.map { it.id })
 
-            completeChanges(success, batch.validatedChanges, moveResults, batch.isSingle)
+            // Moves either already ran before this dialog (mixed batch) or still have to run now:
+            // `applyMoves` is false exactly when the batch carried its outcomes along.
+            executeAndSettle(
+                plan = batch.plan,
+                applyMoves = batch.moveOutcomes == null,
+                moveOutcomes = batch.moveOutcomes,
+                systemTrashUrisGranted = true
+            )
         }
     }
 
@@ -2223,6 +2591,7 @@ class SwiperViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 isApplyingChanges = false,
+                showSummarySheet = it.pendingChanges.isNotEmpty(),
                 toastMessage = context.getString(R.string.system_trash_cancelled_toast)
             )
         }
@@ -2256,117 +2625,186 @@ class SwiperViewModel @Inject constructor(
     }
 
 
-    private fun completeChanges(
-        success: Boolean,
-        originalChanges: List<PendingChange>,
-        moveResults: Map<String, MediaItem> = emptyMap(),
+    /**
+     * Settles one applied batch **per item**.
+     *
+     * The previous version took a single boolean for the whole batch: one failed photo left every row
+     * in the queue (including the ones already moved) and skipped every album-count update, so the
+     * summary sheet listed photos that were no longer there and re-applying tried to move files that
+     * had already left their album.
+     *
+     * Now [MoveBatchAccounting] splits the batch into settled and failed items:
+     *  - a settled item leaves the queue, its folders are re-counted and its task decision is written;
+     *  - a failed item stays queued, so the user can see exactly what is left and retry it;
+     *  - the toast reports "x applied, y failed" instead of a blanket error.
+     */
+    private fun settleBatch(
+        validatedChanges: List<PendingChange>,
+        moveOutcomes: List<MediaMoveRepository.MoveOutcome>,
+        deleteOutcomes: List<MediaMoveRepository.MoveOutcome>,
         isSingle: Boolean = false
     ) {
-        if (success) {
-            viewModelScope.launch {
-                val folderDeltas = mutableMapOf<String, FolderDelta>()
+        val moveResults: Map<String, MediaItem> = moveOutcomes
+            .filter { it.successful && it.resultingItem != null }
+            .associate { it.sourcePath to it.resultingItem!! }
+        val moveFailures = moveOutcomes.filterNot { it.successful }.map { it.sourcePath }.toSet()
+        val deleteFailures = deleteOutcomes.filterNot { it.successful }.map { it.sourcePath }.toSet()
 
-                // Calculate net changes for each folder
-                originalChanges.forEach { change ->
-                    val item = change.item
-                    File(item.id).parent?.let { folderPath ->
-                        val currentDelta = folderDeltas.getOrDefault(folderPath, FolderDelta(0, 0L))
-                        folderDeltas[folderPath] = currentDelta.copy(
-                            itemCountChange = currentDelta.itemCountChange - 1,
-                            sizeChange = currentDelta.sizeChange - item.size
-                        )
+        // The per-item rule lives in [BatchSettlementPolicy] so it is unit tested instead of being
+        // buried in this method: a keep never touches the disk, a move only settles when it produced a
+        // new item, a delete settles unless its half failed.
+        val settlement = BatchSettlementPolicy.split(
+            changes = validatedChanges.map { change ->
+                BatchSettlementPolicy.Change(
+                    itemPath = change.item.id,
+                    kind = when (change.action) {
+                        is SwiperAction.Keep -> BatchSettlementPolicy.Kind.KEEP
+                        is SwiperAction.Move -> BatchSettlementPolicy.Kind.MOVE
+                        is SwiperAction.Delete -> BatchSettlementPolicy.Kind.DELETE
+                        is SwiperAction.Screenshot -> BatchSettlementPolicy.Kind.CONVERT
+                        is SwiperAction.ScreenshotAndDelete -> BatchSettlementPolicy.Kind.CONVERT_AND_DELETE
                     }
-                }
-                moveResults.values.forEach { newItem ->
-                    File(newItem.id).parent?.let { folderPath ->
-                        val currentDelta = folderDeltas.getOrDefault(folderPath, FolderDelta(0, 0L))
-                        folderDeltas[folderPath] = currentDelta.copy(
-                            itemCountChange = currentDelta.itemCountChange + 1,
-                            sizeChange = currentDelta.sizeChange + newItem.size
-                        )
-                    }
-                }
-
-                if (folderDeltas.isNotEmpty()) {
-                    folderUpdateEventBus.post(FolderUpdateEvent.FolderBatchUpdate(folderDeltas))
-                }
-
-                // Set for in-session logic, MUST use original paths
-                val sessionPathsToRemember = originalChanges.map { it.item.id }.toSet()
-                sessionProcessedMediaIds.addAll(sessionPathsToRemember)
-
-                // Set for permanent storage, MUST use final paths for files that still exist
-                val permanentPathsToStore = mutableSetOf<String>()
-                originalChanges.forEach { change ->
-                    when (change.action) {
-                        is SwiperAction.Keep, is SwiperAction.Screenshot -> {
-                            permanentPathsToStore.add(change.item.id)
-                        }
-                        is SwiperAction.Move, is SwiperAction.ScreenshotAndDelete -> {
-                            // Find the new item from moveResults (if it was moved)
-                            // or from conversionResults (if it was a screenshot)
-                            val newItem = moveResults[change.item.id]
-                            if (newItem != null) {
-                                permanentPathsToStore.add(newItem.id)
-                            }
-                        }
-                        is SwiperAction.Delete -> {
-                            // Do nothing, the file is gone.
-                        }
-                    }
-                }
-                // Task mode never writes the legacy global set: the task's Room state is the only
-                // record. Writing here is what made a reset task jump back to its old position.
-                if (ProgressSourcePolicy.shouldWriteLegacyStore(currentTaskId, _rememberProcessedMediaEnabled) &&
-                    permanentPathsToStore.isNotEmpty()
-                ) {
-                    withContext(NonCancellable) { preferencesRepository.addProcessedMediaPaths(permanentPathsToStore) }
-                }
-
-                // Only the changes that were actually applied leave the queue. A single-row apply
-                // therefore keeps the rest of the summary sheet exactly as the user left it.
-                val appliedPaths = originalChanges.map { it.item.id }.toSet()
-                val remainingChanges = PendingChangePolicy.removeByPaths(
-                    _uiState.value.pendingChanges,
-                    appliedPaths,
-                    PendingChange::itemPath
                 )
-                val summary = processSummaryLists(remainingChanges, _uiState.value.folderIdToNameMap)
-                _uiState.update { it.copy(
+            },
+            outcome = BatchSettlementPolicy.Outcome(
+                movedPaths = moveResults.keys,
+                failedMovePaths = moveFailures,
+                failedDeletePaths = deleteFailures,
+                // A converted screenshot that never produced an image leaves its own row queued.
+                failedConversionPaths = validatedChanges
+                    .filter {
+                        (it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete) &&
+                            it.item.id !in moveResults.keys &&
+                            it.item.id in moveFailures
+                    }
+                    .map { it.item.id }
+                    .toSet()
+            )
+        )
+        val settledPathsByKey = settlement.settledPaths
+        val settledChanges = validatedChanges.filter { it.item.id in settledPathsByKey }
+        val failedChanges = validatedChanges.filter { it.item.id in settlement.failedPaths }
+
+        if (settledChanges.isEmpty()) {
+            Log.e(logTag, "settleBatch: every item failed, leaving the queue untouched.")
+            _uiState.update {
+                it.copy(
+                    error = context.getString(R.string.failed_apply_changes),
+                    showSummarySheet = true,
+                    isApplyingChanges = false
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            val folderDeltas = mutableMapOf<String, FolderDelta>()
+
+            // Only the settled items change the album counters.
+            settledChanges.forEach { change ->
+                val item = change.item
+                File(item.id).parent?.let { folderPath ->
+                    val currentDelta = folderDeltas.getOrDefault(folderPath, FolderDelta(0, 0L))
+                    folderDeltas[folderPath] = currentDelta.copy(
+                        itemCountChange = currentDelta.itemCountChange - 1,
+                        sizeChange = currentDelta.sizeChange - item.size
+                    )
+                }
+            }
+            settledChanges.forEach { change ->
+                val newItem = moveResults[change.item.id] ?: return@forEach
+                File(newItem.id).parent?.let { folderPath ->
+                    val currentDelta = folderDeltas.getOrDefault(folderPath, FolderDelta(0, 0L))
+                    folderDeltas[folderPath] = currentDelta.copy(
+                        itemCountChange = currentDelta.itemCountChange + 1,
+                        sizeChange = currentDelta.sizeChange + newItem.size
+                    )
+                }
+            }
+
+            if (folderDeltas.isNotEmpty()) {
+                folderUpdateEventBus.post(FolderUpdateEvent.FolderBatchUpdate(folderDeltas))
+            }
+
+            // Set for in-session logic, MUST use original paths
+            sessionProcessedMediaIds.addAll(settledChanges.map { it.item.id }.toSet())
+
+            // Set for permanent storage, MUST use final paths for files that still exist
+            val permanentPathsToStore = mutableSetOf<String>()
+            settledChanges.forEach { change ->
+                when (change.action) {
+                    is SwiperAction.Keep, is SwiperAction.Screenshot -> {
+                        permanentPathsToStore.add(change.item.id)
+                    }
+                    is SwiperAction.Move, is SwiperAction.ScreenshotAndDelete -> {
+                        // Find the new item from the move results (if it was moved)
+                        // or from the conversion results (if it was a screenshot).
+                        moveResults[change.item.id]?.let { permanentPathsToStore.add(it.id) }
+                    }
+                    is SwiperAction.Delete -> {
+                        // Do nothing, the file is gone.
+                    }
+                }
+            }
+            // Task mode never writes the legacy global set: the task's Room state is the only
+            // record. Writing here is what made a reset task jump back to its old position.
+            if (ProgressSourcePolicy.shouldWriteLegacyStore(currentTaskId, _rememberProcessedMediaEnabled) &&
+                permanentPathsToStore.isNotEmpty()
+            ) {
+                withContext(NonCancellable) { preferencesRepository.addProcessedMediaPaths(permanentPathsToStore) }
+            }
+
+            // Only the settled changes leave the queue; the failed ones stay, so the user can retry
+            // exactly those and nothing is silently dropped. A single-row apply therefore keeps the
+            // rest of the summary sheet exactly as the user left it.
+            val settledPaths = settledChanges.map { it.item.id }.toSet()
+            val remainingChanges = PendingChangePolicy.removeByPaths(
+                _uiState.value.pendingChanges,
+                settledPaths,
+                PendingChange::itemPath
+            )
+            val summary = processSummaryLists(remainingChanges, _uiState.value.folderIdToNameMap)
+            _uiState.update {
+                it.copy(
                     pendingChanges = remainingChanges,
                     // The sheet stays open while something is still queued; an empty queue closes it
                     // exactly like a full batch apply would.
                     showSummarySheet = remainingChanges.isNotEmpty(),
                     isApplyingChanges = false,
-                    toastMessage = if (isSingle) {
-                        context.getString(R.string.summary_single_change_applied_toast)
-                    } else {
-                        context.getString(R.string.changes_applied_success)
+                    toastMessage = when {
+                        failedChanges.isNotEmpty() -> context.getString(
+                            R.string.changes_applied_partial,
+                            settledChanges.size,
+                            failedChanges.size
+                        )
+                        isSingle -> context.getString(R.string.summary_single_change_applied_toast)
+                        else -> context.getString(R.string.changes_applied_success)
                     },
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves,
                     isCurrentItemPendingConversion = _uiState.value.isCurrentItemPendingConversion &&
-                        _uiState.value.currentItem?.id !in appliedPaths
-                )}
-                savedStateHandle["pendingChanges"] = remainingChanges
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { ArrayList(it) }
-
-                // Applied changes are final: fold them into the task and refresh its counters.
-                if (currentTaskId > 0L) {
-                    originalChanges.forEach { persistDecision(it) }
-                    persistTaskProgress()
-                }
-                refreshQueueItemStatuses()
+                        _uiState.value.currentItem?.id !in settledPaths
+                )
             }
-        } else {
-            _uiState.update { it.copy(
-                error = context.getString(R.string.failed_apply_changes),
-                showSummarySheet = true,
-                isApplyingChanges = false
-            )}
+            savedStateHandle["pendingChanges"] = remainingChanges
+                .takeIf { it.isNotEmpty() }
+                ?.let { ArrayList(it) }
+
+            // Settled changes are final: fold them into the task and refresh its counters.
+            if (currentTaskId > 0L) {
+                settledChanges.forEach { persistDecision(it) }
+                persistTaskProgress()
+            }
+            refreshQueueItemStatuses()
+
+            if (failedChanges.isNotEmpty()) {
+                Log.w(
+                    logTag,
+                    "settleBatch: ${settledChanges.size} settled, ${failedChanges.size} kept in the queue."
+                )
+            }
         }
     }
 

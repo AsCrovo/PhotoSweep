@@ -26,6 +26,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cleansweep.domain.mover.MoveModeCodec
 import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.ui.theme.AppTheme
@@ -123,6 +124,35 @@ enum class DeleteMode {
     PERMANENT
 }
 
+/**
+ * How a photo is moved into a target album (plan C-1).
+ *
+ * The two modes exist because a plain file-level move is invisible to MediaStore on purpose: the
+ * provider sees one row disappear and a brand-new row appear. A cloud-synced album (Xiaomi /
+ * HyperOS Gallery, Google Photos, OneDrive camera upload) reads the disappearing row as "the user
+ * threw this photo away" and pulls the original back down from the cloud, so the user finds a copy
+ * in the source album **and** in the target album.
+ *
+ * [MEDIA_STORE_ATOMIC] moves the MediaStore row itself, so the `_ID` survives, the sync engine sees
+ * the same photo in a new folder, and nothing is restored. The price is one platform confirmation
+ * dialog per batch on Android 11+. [DIRECT_FILE] keeps the silent, instant file-level move and
+ * accepts that a two-way cloud sync may bring a copy back.
+ */
+enum class MoveMode {
+    /**
+     * Default. `ContentResolver.update(RELATIVE_PATH = …)` on API 30+ (with one
+     * `MediaStore.createWriteRequest` confirmation per batch), a direct update on API 29.
+     * Items MediaProvider cannot move atomically fall back to the hardened file-level move.
+     */
+    MEDIA_STORE_ATOMIC,
+
+    /**
+     * Zero dialogs, zero MediaStore involvement: `File.renameTo` with collision-free naming,
+     * streaming copy + size verification + rollback across volumes. May trigger a cloud restore.
+     */
+    DIRECT_FILE
+}
+
 enum class AppLocale(val tag: String?) {
     SYSTEM(null),
     ENGLISH("en"),
@@ -181,6 +211,7 @@ class PreferencesRepository @Inject constructor(
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
         val EXTERNAL_NEW_MEDIA_STRATEGY = stringPreferencesKey("external_new_media_strategy")
         val DELETE_MODE = stringPreferencesKey("delete_mode")
+        val MOVE_MODE = stringPreferencesKey("move_mode")
 
         val DEFAULT_VIDEO_SPEED = floatPreferencesKey("default_video_speed")
 
@@ -475,6 +506,17 @@ class PreferencesRepository @Inject constructor(
             } catch (e: IllegalArgumentException) {
                 DeleteMode.APP_TRASH
             }
+        }
+
+    /**
+     * Plan C-1: how a move reaches the disk.
+     *
+     * Decoded through [com.cleansweep.domain.mover.MoveModeCodec], so an unreadable stored value
+     * falls back to the cloud-safe default instead of throwing inside the settings screen.
+     */
+    val moveModeFlow: Flow<MoveMode> = context.dataStore.data
+        .map { preferences ->
+            MoveModeCodec.decode(preferences[PreferencesKeys.MOVE_MODE])
         }
 
     val bottomBarExpandedFlow: Flow<Boolean> = context.dataStore.data
@@ -861,6 +903,12 @@ class PreferencesRepository @Inject constructor(
     suspend fun setDeleteMode(mode: DeleteMode) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.DELETE_MODE] = mode.name
+        }
+    }
+
+    suspend fun setMoveMode(mode: MoveMode) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVE_MODE] = MoveModeCodec.encode(mode)
         }
     }
 

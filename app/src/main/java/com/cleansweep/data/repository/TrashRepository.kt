@@ -17,15 +17,14 @@
 
 package com.cleansweep.data.repository
 
-import android.content.ContentUris
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
-import android.provider.MediaStore
 import android.util.Log
 import com.cleansweep.data.db.entity.TrashItemEntity
 import com.cleansweep.data.db.dao.TrashDao
+import com.cleansweep.data.media.MediaStoreRowResolver
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.trash.AppTrashMoveVerification
 import com.cleansweep.domain.trash.TrashPathHelper
@@ -67,7 +66,8 @@ data class TrashBatchResult(
 @Singleton
 class TrashRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val trashDao: TrashDao
+    private val trashDao: TrashDao,
+    private val rowResolver: MediaStoreRowResolver
 ) {
 
     private val logTag = "TrashRepository"
@@ -416,27 +416,11 @@ class TrashRepository @Inject constructor(
      *
      * Items that only carry a `file://` URI (unindexed files) are looked up in MediaStore by path;
      * when they are not there either they are skipped, because the system bin only accepts
-     * indexed media.
+     * indexed media. The URI shape itself lives in [MediaStoreRowResolver], shared with the atomic
+     * move path so the two platform request builders can never disagree.
      */
     suspend fun resolveMediaStoreUris(items: List<MediaItem>): List<Uri> = withContext(Dispatchers.IO) {
-        items.mapNotNull { item ->
-            try {
-                // Resolve by path even for content:// items: createTrashRequest only accepts URIs
-                // from the media collections, and a generic files-collection URI is rejected with
-                // "All requested items must be Media items".
-                findMediaStoreUri(item.id) ?: item.uri.takeIf { isMediaCollectionUri(it) }
-            } catch (e: Exception) {
-                Log.w(logTag, "Could not resolve a MediaStore URI for ${item.id}", e)
-                null
-            }
-        }.distinct()
-    }
-
-    /** True for `content://media/external/{images,video,audio}/...` style URIs. */
-    private fun isMediaCollectionUri(uri: Uri): Boolean {
-        if (uri.scheme != "content") return false
-        val segments = uri.pathSegments
-        return segments.size >= 3 && segments[1] != "file"
+        rowResolver.resolveMediaUris(items)
     }
 
     // ------------------------------------------------------------- internals
@@ -513,43 +497,6 @@ class TrashRepository @Inject constructor(
         if (targets.isEmpty()) return
         // Request a scan without waiting for the callback: a missing file simply drops the row.
         scanPathsQuietly(targets)
-    }
-
-    /**
-     * The MediaStore content URI of [path], or null when the file is not indexed.
-     *
-     * The URI is built against the concrete collection (images or video) rather than the generic
-     * files collection: `MediaStore.createTrashRequest` rejects anything that is not a media item
-     * with "All requested items must be Media items".
-     */
-    private fun findMediaStoreUri(path: String): Uri? {
-        val queryUri = MediaStore.Files.getContentUri("external")
-        val projection = arrayOf(
-            MediaStore.Files.FileColumns._ID,
-            MediaStore.Files.FileColumns.MEDIA_TYPE
-        )
-        return try {
-            context.contentResolver.query(
-                queryUri,
-                projection,
-                "${MediaStore.Files.FileColumns.DATA} = ?",
-                arrayOf(path),
-                null
-            )?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use null
-                val id = cursor.getLong(0)
-                val mediaType = cursor.getInt(1)
-                val collection = when (mediaType) {
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    else -> return@use null
-                }
-                ContentUris.withAppendedId(collection, id)
-            }
-        } catch (e: Exception) {
-            Log.w(logTag, "MediaStore lookup failed for $path", e)
-            null
-        }
     }
 
     /**

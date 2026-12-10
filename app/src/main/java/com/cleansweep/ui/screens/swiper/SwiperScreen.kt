@@ -217,6 +217,29 @@ fun SwiperScreen(
         }
     }
 
+    // Plan A: the Android 11+ media write request asks once per batch before the app may rewrite
+    // RELATIVE_PATH. Same launcher contract as the system bin above, so the screen has one uniform
+    // way of answering a platform dialog.
+    val moveWriteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.onMoveWriteConfirmed()
+        } else {
+            viewModel.onMoveWriteCancelled()
+        }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.moveWriteRequest.collect { request ->
+            try {
+                moveWriteLauncher.launch(request)
+            } catch (e: Exception) {
+                android.util.Log.e("SwiperScreen", "Could not launch the media write request", e)
+                viewModel.onMoveWriteCancelled()
+            }
+        }
+    }
+
     val exoPlayer = remember {
         ExoPlayer.Builder(appContext).build().apply {
             repeatMode = Player.REPEAT_MODE_ALL

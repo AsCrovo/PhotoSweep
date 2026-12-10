@@ -669,6 +669,17 @@
     <string name="delete_mode_system_trash">Android system trash</string>
     <string name="delete_mode_permanent">Delete permanently</string>
 
+    <!-- Move mode (plan C-1) -->
+    <string name="move_mode_title">Move method</string>
+    <string name="move_mode_desc">Choose how a photo reaches its new album. Cloud-synced albums (Xiaomi, Google Photos) can bring a moved photo back if the move is not visible to the system media index.</string>
+    <string name="move_mode_media_store_atomic">Cloud-sync safe (recommended)</string>
+    <string name="move_mode_direct_file">Fast and silent</string>
+    <string name="move_mode_media_store_atomic_desc">Moves the system media entry together with the file, so cloud albums keep one copy. Android 11+ asks for confirmation once per batch.</string>
+    <string name="move_mode_direct_file_desc">Moves only the file, with no system dialog at all. If the source album uses two-way cloud sync such as Xiaomi Cloud, the cloud may restore a duplicate copy.</string>
+    <string name="move_write_cancelled_toast">Nothing was moved, your selection is still pending</string>
+    <string name="move_write_request_failed_toast">The system refused to prepare this move. Nothing was changed; try the fast and silent move method in Settings.</string>
+    <string name="changes_applied_partial">%1$d applied, %2$d kept in the queue</string>
+
     <!-- Trash -->
     <string name="trash_title">Trash</string>
     <string name="trash_entry_summary_empty">Nothing waiting to be restored</string>

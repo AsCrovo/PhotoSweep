@@ -636,6 +636,17 @@
     <string name="delete_mode_system_trash">Android 系统回收站</string>
     <string name="delete_mode_permanent">直接彻底删除</string>
 
+    <!-- 移动方式（方案 C-1） -->
+    <string name="move_mode_title">移动方式</string>
+    <string name="move_mode_desc">选择照片进入目标相册的方式。若移动操作对系统媒体索引不可见，小米云、Google 相册等云同步相册可能把照片重新回补一份。</string>
+    <string name="move_mode_media_store_atomic">兼容云同步（推荐）</string>
+    <string name="move_mode_direct_file">极速静默</string>
+    <string name="move_mode_media_store_atomic_desc">连同系统媒体条目一起移动，云端相册只会保留一份。Android 11 及以上每批移动会弹出一次系统确认框。</string>
+    <string name="move_mode_direct_file_desc">只移动文件本身，完全不会弹出系统提示。若原相册开启小米云等双向云同步，云端可能回补一份重复副本。</string>
+    <string name="move_write_cancelled_toast">未移动任何照片，本次选择仍然保留</string>
+    <string name="move_write_request_failed_toast">系统未能准备本次移动，文件没有任何改动；可到设置中改用「极速静默」移动方式。</string>
+    <string name="changes_applied_partial">已应用 %1$d 项，%2$d 项留在待处理队列</string>
+
     <!-- 回收站 -->
     <string name="trash_title">回收站</string>
     <string name="trash_entry_summary_empty">暂无待还原的照片</string>

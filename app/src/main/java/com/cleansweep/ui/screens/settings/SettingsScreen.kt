@@ -79,6 +79,7 @@ import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.AppLocale
 import com.cleansweep.data.repository.DeleteMode
+import com.cleansweep.data.repository.MoveMode
 import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
@@ -190,6 +191,7 @@ fun SettingsScreen(
     val swipeDownAction by viewModel.swipeDownAction.collectAsState()
     val externalNewMediaStrategy by viewModel.externalNewMediaStrategy.collectAsState()
     val deleteMode by viewModel.deleteMode.collectAsState()
+    val moveMode by viewModel.moveMode.collectAsState()
     val trashCount by viewModel.trashCount.collectAsState()
     val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsState()
     val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsState()
@@ -474,6 +476,9 @@ fun SettingsScreen(
                         },
                         SettingContent(titleRes = R.string.delete_mode_title, keywords = listOf("delete", "trash", "recycle bin", "remove", "permanent", "system trash")) {
                             DeleteModeSetting(viewModel, deleteMode)
+                        },
+                        SettingContent(titleRes = R.string.move_mode_title, keywords = listOf("move", "move method", "xiaomi", "mi cloud", "cloud sync", "duplicate", "copy", "silent", "atomic")) {
+                            MoveModeSetting(viewModel, moveMode)
                         },
                         SettingContent(titleRes = R.string.trash_title, keywords = listOf("trash", "recycle bin", "restore", "recover", "deleted")) {
                             SettingsItem(
@@ -1462,6 +1467,54 @@ private fun getExternalNewMediaStrategyDisplayName(strategy: ExternalNewMediaStr
     return when (strategy) {
         ExternalNewMediaStrategy.AUTO_APPEND -> stringResource(R.string.external_new_media_auto_append)
         ExternalNewMediaStrategy.PROMPT_MANUAL -> stringResource(R.string.external_new_media_prompt_manual)
+    }
+}
+
+/**
+ * The move-mode picker (plan C-1).
+ *
+ * Sits right below the delete-mode picker and uses the same Material 3 dropdown shape, because the
+ * two settings answer the same kind of question: "what may the system do behind my back?".
+ *
+ * The subtitle under each option is the whole point of the setting - "cloud-sync safe, one system
+ * confirmation per batch" versus "no dialog at all, but a two-way cloud album may restore a
+ * duplicate" - so it is shown as the row's supporting text instead of being hidden in a tooltip.
+ */
+@Composable
+private fun MoveModeSetting(
+    viewModel: SettingsViewModel,
+    selectedMode: MoveMode
+) {
+    Column {
+        ExposedDropdownMenu(
+            titleRes = R.string.move_mode_title,
+            descriptionRes = R.string.move_mode_desc,
+            options = MoveMode.entries,
+            selectedOption = selectedMode,
+            onOptionSelected = { viewModel.setMoveMode(it) },
+            getDisplayName = { getMoveModeDisplayName(it) }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(getMoveModeDescriptionRes(selectedMode)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun getMoveModeDisplayName(mode: MoveMode): String {
+    return when (mode) {
+        MoveMode.MEDIA_STORE_ATOMIC -> stringResource(R.string.move_mode_media_store_atomic)
+        MoveMode.DIRECT_FILE -> stringResource(R.string.move_mode_direct_file)
+    }
+}
+
+private fun getMoveModeDescriptionRes(mode: MoveMode): Int {
+    return when (mode) {
+        MoveMode.MEDIA_STORE_ATOMIC -> R.string.move_mode_media_store_atomic_desc
+        MoveMode.DIRECT_FILE -> R.string.move_mode_direct_file_desc
     }
 }
 

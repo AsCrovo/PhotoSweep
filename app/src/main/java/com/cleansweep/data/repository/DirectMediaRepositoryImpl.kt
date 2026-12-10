@@ -696,21 +696,34 @@ class DirectMediaRepositoryImpl @Inject constructor(
         return supportedImageExtensions.contains(extension) || supportedVideoExtensions.contains(extension)
     }
 
-    override suspend fun moveMediaToFolder(mediaId: String, targetFolderId: String): MediaItem? {
+    /**
+     * Moves one photo and keeps MediaStore honest about it.
+     *
+     * The scan is requested **once** here, after the move, for the old and the new path - the previous
+     * version scanned inside this method *and* again in [moveMedia], which made every batch ask
+     * MediaProvider for the same paths twice and let a stale second request overwrite the fresh row.
+     */
+    override suspend fun moveMediaToFolder(
+        mediaId: String,
+        targetFolderId: String,
+        scanNow: Boolean
+    ): MediaItem? {
         return withContext(Dispatchers.IO) {
             try {
                 val sourceFile = findFileById(mediaId) ?: return@withContext null
                 val newFile = FileManager.moveFile(sourceFile.absolutePath, targetFolderId)
                     ?: return@withContext null
 
-                if (newFile.exists()) {
+                if (!newFile.exists()) return@withContext null
+
+                // The batch entry point scans the tail of the whole batch in one request, so a
+                // single-item call still needs its own scan; the batch path sets scanNow = false.
+                if (scanNow) {
                     fileOperationsHelper.scanPaths(listOf(sourceFile.absolutePath, newFile.absolutePath))
-                    createMediaItemFromFile(newFile)
-                } else {
-                    null
                 }
+                createMediaItemFromFile(newFile)
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(logTag, "moveMediaToFolder failed for $mediaId", e)
                 null
             }
         }
@@ -789,6 +802,17 @@ class DirectMediaRepositoryImpl @Inject constructor(
     }
 
 
+    /**
+     * Moves a batch of files at the file-system level and scans only once, at the very end.
+     *
+     * The old implementation called `moveMediaToFolder` - which already scanned both paths of every
+     * single item - and then scanned the very same paths again for the whole batch. That is the
+     * "double scan" the pipeline used to pay for every move: two MediaScanner round-trips per photo,
+     * the second one racing the first and sometimes re-indexing the *old* path with a fresh `_ID`.
+     *
+     * Now the per-item call runs with scanning suppressed, and exactly one scan request covers only
+     * the photos that really moved.
+     */
     override suspend fun moveMedia(
         mediaIds: List<String>,
         targetFolders: List<String>
@@ -799,7 +823,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
             mediaIds.forEachIndexed { index, mediaId ->
                 if (index < targetFolders.size) {
-                    val mediaItem = moveMediaToFolder(mediaId, targetFolders[index])
+                    val mediaItem = moveMediaToFolder(mediaId, targetFolders[index], scanNow = false)
                     if (mediaItem != null) {
                         result[mediaId] = mediaItem
                         pathsToScan.add(mediaId) // Original path
@@ -808,7 +832,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 }
             }
             if (result.isNotEmpty()) {
-                fileOperationsHelper.scanPaths(pathsToScan)
+                // One request for the whole batch, and only for the items that actually moved.
+                fileOperationsHelper.scanPaths(pathsToScan.distinct())
                 // A move changes two albums (source loses a photo, target gains one), so the partial
                 // eviction used for deletes is not enough here.
                 invalidateMediaCache(null)
