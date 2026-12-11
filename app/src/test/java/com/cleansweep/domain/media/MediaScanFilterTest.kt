@@ -111,15 +111,50 @@ class MediaScanFilterTest {
         assertFalse(isMedia("._CLIP.mp4"))
     }
 
+    // ------------------------------------------- legitimate names that must NOT be hidden
+    //
+    // Regression guard: an earlier version of the filter rejected every name starting with `-` or
+    // `~`, on the theory that they were vendor scratch files. In a Chinese Android environment those
+    // are ordinary photo names - QQ, WeChat and the image-board downloaders produce negative-hash
+    // names by the dozen - so that guess silently removed real pictures from the album.
+
     @Test
-    fun `a vendor scratch file is never media`() {
-        // Some Chinese ROMs leave `-<name>` scratch files next to a deleted photo.
-        assertFalse(isMedia("-app_img.jpg"))
-        assertFalse(isMedia("-thumb.png"))
+    fun `a leading dash is a legitimate photo name`() {
+        // The exact shapes the downloaders produce.
+        assertTrue(isMedia("-123456789.jpg"))
+        assertTrue(isMedia("-7b3a2e1f.png"))
+        assertTrue(isMedia("-app_img.jpg"))
+        assertTrue(isMedia("-thumb.png"))
+        assertTrue(isMedia("-CLIP.mp4"))
     }
 
     @Test
-    fun `an editor backup is never media`() {
+    fun `a leading tilde is a legitimate photo name`() {
+        assertTrue(isMedia("~01.png"))
+        assertTrue(isMedia("~02.jpg"))
+        assertTrue(isMedia("~IMG_0001.webp"))
+    }
+
+    @Test
+    fun `a leading dash or tilde is not an ignored file name`() {
+        listOf("-123456789.jpg", "-7b3a2e1f.png", "~01.png", "-app_img.jpg", "~02.jpg").forEach {
+            assertFalse("expected $it to be kept", MediaScanFilter.isIgnoredFileName(it))
+        }
+    }
+
+    @Test
+    fun `a long negative hash name of every supported image type is kept`() {
+        // The downloaders do not restrict themselves to jpg/png, so the regression must cover the
+        // full extension set the scanner accepts.
+        listOf("jpg", "jpeg", "png", "webp", "heic").forEach { ext ->
+            assertTrue("-$ext", isMedia("-123456789.$ext"))
+        }
+    }
+
+    @Test
+    fun `a trailing tilde is still rejected because the extension is not media`() {
+        // This is the one scratch shape that really is not a photo, and it is caught by the
+        // extension check - not by a leading-character guess.
         assertFalse(isMedia("IMG_0001.jpg~"))
     }
 
