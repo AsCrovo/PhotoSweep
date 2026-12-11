@@ -46,6 +46,7 @@ import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.data.repository.ExternalNewMediaStrategy
 import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
+import com.cleansweep.data.repository.MediaDeleteRepository
 import com.cleansweep.data.repository.MediaMoveRepository
 import com.cleansweep.data.repository.MoveMode
 import com.cleansweep.data.repository.PreferencesRepository
@@ -66,6 +67,8 @@ import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
 import com.cleansweep.domain.mover.ApplyPipelinePolicy
 import com.cleansweep.domain.mover.BatchSettlementPolicy
+import com.cleansweep.domain.mover.DeleteModeCodec
+import com.cleansweep.domain.mover.DeleteRequestPolicy
 import com.cleansweep.domain.mover.MoveModeCodec
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
@@ -305,6 +308,7 @@ class SwiperViewModel @Inject constructor(
     private val mediaStoreChangeObserver: MediaStoreChangeObserver,
     private val trashRepository: TrashRepository,
     private val mediaMoveRepository: MediaMoveRepository,
+    private val mediaDeleteRepository: MediaDeleteRepository,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
 
@@ -374,10 +378,20 @@ class SwiperViewModel @Inject constructor(
         preferencesRepository.screenshotJpegQualityFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "90")
 
-    /** What a swiped-away photo should happen to; the batch apply branches on this. */
+    /**
+     * What a swiped-away photo should happen to; the batch apply branches on this.
+     *
+     * The initial value comes from [DeleteModeCodec] (the API-aware default), never from a hard-coded
+     * `APP_TRASH`: the pipeline reads DataStore directly for the real decision, but the UI must not
+     * show a mode the app would not actually use.
+     */
     val deleteMode: StateFlow<DeleteMode> =
         preferencesRepository.deleteModeFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeleteMode.APP_TRASH)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                DeleteModeCodec.decode(null, Build.VERSION.SDK_INT)
+            )
 
     /**
      * Plan C-1: how a move reaches the disk.
@@ -453,8 +467,8 @@ class SwiperViewModel @Inject constructor(
     private var restoredAnchorPath: String? = null
 
     // ----- Phase 5: deletion modes -----
-    /** Batch frozen while the system recycle-bin dialog is open; null when nothing is pending. */
-    private var pendingSystemTrashBatch: PendingSystemTrashBatch? = null
+    /** Batch frozen while a platform delete dialog is open; null when nothing is pending. */
+    private var pendingDeleteBatch: PendingDeleteBatch? = null
 
     /**
      * Batch frozen while the Android 11+ media write-request dialog is open (plan A).
@@ -464,10 +478,20 @@ class SwiperViewModel @Inject constructor(
      */
     private var pendingMoveWriteBatch: PendingMoveWriteBatch? = null
 
-    private val _systemTrashRequest = MutableSharedFlow<androidx.activity.result.IntentSenderRequest>()
-    /** Emits the `MediaStore.createTrashRequest` sender the screen hands to its launcher. */
-    val systemTrashRequest: SharedFlow<androidx.activity.result.IntentSenderRequest> =
-        _systemTrashRequest.asSharedFlow()
+    private val _deleteRequest = MutableSharedFlow<androidx.activity.result.IntentSenderRequest>()
+
+    /**
+     * Emits the platform delete sender (`createTrashRequest` for the system bin,
+     * `createDeleteRequest` for a permanent delete) the screen hands to its launcher.
+     *
+     * One flow rather than one per mode: a batch only ever raises **one** delete dialog, and the
+     * screen answering it must not have to know which mode produced it.
+     */
+    val deleteRequest: SharedFlow<androidx.activity.result.IntentSenderRequest> =
+        _deleteRequest.asSharedFlow()
+
+    /** Backwards-compatible alias for the existing system-bin launcher in the screen. */
+    val systemTrashRequest: SharedFlow<androidx.activity.result.IntentSenderRequest> = deleteRequest
 
     private val _moveWriteRequest = MutableSharedFlow<androidx.activity.result.IntentSenderRequest>()
 
@@ -2118,17 +2142,14 @@ class SwiperViewModel @Inject constructor(
             }
         }
 
-        // API 29 has no system recycle bin, so the requested mode degrades to the app bin.
-        // Read the DataStore value directly: a WhileSubscribed StateFlow has no collector here
-        // and would silently report its initial value instead of the user's choice.
+        // The delete mode comes from DataStore, read directly: a WhileSubscribed StateFlow has no
+        // collector here and would silently report its initial value instead of the user's choice.
+        // The API-aware default (SYSTEM_TRASH from Android 11 on) lives in DeleteModeCodec, so this
+        // is the only place that has to know it.
         val requestedMode = preferencesRepository.deleteModeFlow.first()
-        val effectiveMode = if (
-            requestedMode == DeleteMode.SYSTEM_TRASH && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
-        ) {
+        val effectiveMode = DeleteRequestPolicy.effectiveModeOn(requestedMode, Build.VERSION.SDK_INT)
+        if (effectiveMode != requestedMode) {
             Log.d(logTag, "applyChanges: API ${Build.VERSION.SDK_INT} has no system trash, using the app bin.")
-            DeleteMode.APP_TRASH
-        } else {
-            requestedMode
         }
 
         // Plan C-1: read the move mode the same way, for the same reason.
@@ -2153,13 +2174,36 @@ class SwiperViewModel @Inject constructor(
             )
         }
 
+        // The delete half is planned the same way a move is: one path resolution, then a split into
+        // "the platform can delete this with one dialog" and "only the file system can". The delete
+        // request is what makes a cloud-synced album stop restoring the photo, and the split is what
+        // keeps one unindexed file from failing the whole batch.
+        val deletePlan = if (itemsToDelete.isEmpty()) {
+            MediaDeleteRepository.DeletePlan(
+                kind = DeleteRequestPolicy.RequestKind.NONE,
+                requestPaths = emptyList(),
+                directFilePaths = emptyList(),
+                requestUris = emptyList(),
+                requestRowIds = emptyList()
+            )
+        } else {
+            mediaDeleteRepository.prepareDelete(
+                items = itemsToDelete,
+                deleteMode = effectiveMode,
+                sdkInt = Build.VERSION.SDK_INT
+            )
+        }
+
         val pipelineInput = ApplyPipelinePolicy.Input(
             moveMode = moveMode,
             deleteMode = effectiveMode,
             sdkInt = Build.VERSION.SDK_INT,
             atomicMoveCount = prepared.atomicMoves.size,
             degradedMoveCount = prepared.degradedMoves.size,
-            deleteCount = itemsToDelete.size
+            deleteCount = itemsToDelete.size,
+            // Only the indexed half can raise a dialog; a batch of purely unindexed files has
+            // nothing for the platform to confirm, so no dialog must be shown for it.
+            requestableDeleteCount = deletePlan.requestPaths.size
         )
 
         val plan = BatchPlan(
@@ -2167,6 +2211,7 @@ class SwiperViewModel @Inject constructor(
             moveRequests = moveRequests,
             itemsToDelete = itemsToDelete,
             preparedMoves = prepared,
+            deletePlan = deletePlan,
             effectiveDeleteMode = effectiveMode,
             isSingle = isSingle
         )
@@ -2222,17 +2267,33 @@ class SwiperViewModel @Inject constructor(
                 return
             }
 
-            ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH -> {
-                if (!requestSystemTrash(plan, input, moveOutcomes = null)) {
-                    // The request could not be built. Moves and deletes then run directly, with the
-                    // delete half through the app bin as before this change.
-                    executeAndSettle(plan, applyMoves = true, moveOutcomes = null, systemTrashUrisGranted = false)
+            ApplyPipelinePolicy.Step.REQUEST_DELETE -> {
+                if (!requestPlatformDelete(plan, input, moveOutcomes = null, movesAlreadyApplied = false)) {
+                    // The platform refused to *build* the request (no grantable URIs, a provider that
+                    // does not implement the API). This is not a user cancellation, so the batch is
+                    // not silently re-run at the file level either - for PERMANENT that would be the
+                    // exact cloud-restore trigger this change removes. The user is told and the queue
+                    // keeps everything.
+                    Log.e(logTag, "advancePipeline: could not build the platform delete request.")
+                    _uiState.update {
+                        it.copy(
+                            isApplyingChanges = false,
+                            showSummarySheet = it.pendingChanges.isNotEmpty(),
+                            toastMessage = context.getString(R.string.delete_request_failed_toast)
+                        )
+                    }
                 }
                 return
             }
 
             ApplyPipelinePolicy.Step.EXECUTE -> {
-                executeAndSettle(plan, applyMoves = true, moveOutcomes = null, systemTrashUrisGranted = false)
+                executeAndSettle(
+                    plan = plan,
+                    applyMoves = true,
+                    moveOutcomes = null,
+                    platformDeleteGranted = false,
+                    movesAlreadyApplied = false
+                )
                 return
             }
 
@@ -2265,15 +2326,35 @@ class SwiperViewModel @Inject constructor(
 
     /**
      * Everything one apply pass decided, carried across the platform dialogs.
+     *
+     * [deletePlan] is planned **once**, before any dialog, and travels with the batch: re-resolving
+     * the rows after a dialog would be a second lookup that can disagree with the first (the provider
+     * may have already removed a row), and the plan is also what tells the execute step which paths
+     * the platform already deleted and which still need file-level work.
      */
     private data class BatchPlan(
         val validatedChanges: List<PendingChange>,
         val moveRequests: List<MediaMoveRepository.MoveItem>,
         val itemsToDelete: List<MediaItem>,
         val preparedMoves: MediaMoveRepository.PreparedMoves,
+        val deletePlan: MediaDeleteRepository.DeletePlan,
         val effectiveDeleteMode: DeleteMode,
         val isSingle: Boolean
-    )
+    ) {
+        /** The queued items of the paths the platform request covers. */
+        val platformDeleteItems: List<MediaItem>
+            get() = itemsToDeleteIn(deletePlan.requestPaths)
+
+        /** The queued items no platform request can cover. */
+        val directFileDeleteItems: List<MediaItem>
+            get() = itemsToDeleteIn(deletePlan.directFilePaths)
+
+        private fun itemsToDeleteIn(paths: List<String>): List<MediaItem> {
+            if (paths.isEmpty()) return emptyList()
+            val wanted = paths.toSet()
+            return itemsToDelete.filter { it.id in wanted }
+        }
+    }
 
     /**
      * Batch held back while the Android 11+ media write-request dialog is open (plan A).
@@ -2294,7 +2375,14 @@ class SwiperViewModel @Inject constructor(
                 logTag,
                 "onMoveWriteConfirmed: executing ${batch.plan.preparedMoves.atomicMoves.size} atomic move(s)."
             )
-            executeAndSettle(batch.plan, applyMoves = true, moveOutcomes = null, systemTrashUrisGranted = false)
+            // Moves run first, then the delete half continues through its own dialog if it needs one.
+            executeAndSettle(
+                plan = batch.plan,
+                applyMoves = true,
+                moveOutcomes = null,
+                platformDeleteGranted = false,
+                movesAlreadyApplied = false
+            )
         }
     }
 
@@ -2319,44 +2407,69 @@ class SwiperViewModel @Inject constructor(
     }
 
     /**
-     * Raises the single `createTrashRequest` dialog for the delete half of [plan].
+     * Raises **one** platform delete dialog for the delete half of [plan].
      *
-     * @param input the batch's dialog policy input, so this call stays consistent with the order
-     *   [ApplyPipelinePolicy] picked.
+     * `SYSTEM_TRASH` builds a `createTrashRequest` (the photo stays recoverable from the gallery's own
+     * bin), `PERMANENT` a `createDeleteRequest` (the platform removes row and file atomically). Both
+     * are cloud-safe for the same reason: MediaProvider performs the deletion itself, so the sync
+     * engine sees a real deletion instead of a file that mysteriously vanished.
+     *
+     * Only [MediaDeleteRepository.DeletePlan.requestPaths] go into the request. A file with no
+     * MediaStore row has no URI to grant, and mixing it in makes the platform reject the whole batch
+     * ("All requested items must be Media items"), which used to be able to take down every delete in
+     * the batch. Those items are deleted at the file level after the grant instead.
+     *
      * @param moveOutcomes the moves that already ran, or `null` when they still have to run after the
-     *   dialog. Passing them along is what makes a mixed batch order-safe: the grant dialog comes
-     *   first, the moves execute, then the trash dialog, and no state is lost in between.
-     * @return `false` when the request could not be built, so the caller runs the delete half through
-     *   the app bin instead.
+     *   dialog. Passing them along is what makes a mixed batch order-safe: the write grant comes
+     *   first, the moves execute, then the delete dialog, and no state is lost in between.
+     * @param movesAlreadyApplied `true` when the caller already ran the moves for the batch, so the
+     *   grant callback must not run them a second time.
+     * @return `false` when the request could not be built, so the caller can tell the user instead of
+     *   silently degrading.
      */
-    private suspend fun requestSystemTrash(
+    private suspend fun requestPlatformDelete(
         plan: BatchPlan,
         input: ApplyPipelinePolicy.Input,
-        moveOutcomes: List<MediaMoveRepository.MoveOutcome>?
+        moveOutcomes: List<MediaMoveRepository.MoveOutcome>?,
+        movesAlreadyApplied: Boolean
     ): Boolean {
-        if (plan.itemsToDelete.isEmpty()) return false
+        if (!plan.deletePlan.needsSystemRequest) return false
         if (input.sdkInt < ApplyPipelinePolicy.ANDROID_11) return false
-        val uris = trashRepository.resolveMediaStoreUris(plan.itemsToDelete)
-        if (uris.isEmpty()) {
-            Log.w(logTag, "requestSystemTrash: no MediaStore URIs resolvable, falling back to the app bin.")
+
+        val uris = plan.deletePlan.requestUris
+        val sender = when (plan.deletePlan.kind) {
+            DeleteRequestPolicy.RequestKind.PERMANENT_DELETE ->
+                mediaDeleteRepository.createDeleteRequest(uris)
+
+            DeleteRequestPolicy.RequestKind.SYSTEM_TRASH ->
+                mediaDeleteRepository.createTrashRequest(uris)
+
+            DeleteRequestPolicy.RequestKind.NONE -> null
+        }
+        if (sender == null) {
+            Log.w(
+                logTag,
+                "requestPlatformDelete: the platform refused a ${plan.deletePlan.kind} request " +
+                    "for ${uris.size} URI(s)."
+            )
             return false
         }
-        return try {
-            val request = MediaStore.createTrashRequest(context.contentResolver, uris, true)
-            pendingSystemTrashBatch = PendingSystemTrashBatch(
-                plan = plan,
-                moveOutcomes = moveOutcomes,
-                uriCount = uris.size
-            )
-            Log.d(logTag, "requestSystemTrash: requesting system trash for ${uris.size} items.")
-            _systemTrashRequest.emit(
-                androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build()
-            )
-            true
-        } catch (e: Exception) {
-            Log.e(logTag, "requestSystemTrash: request failed, falling back to the app bin.", e)
-            false
-        }
+
+        pendingDeleteBatch = PendingDeleteBatch(
+            plan = plan,
+            moveOutcomes = moveOutcomes,
+            movesAlreadyApplied = movesAlreadyApplied,
+            requestKind = plan.deletePlan.kind,
+            requestPathCount = plan.deletePlan.requestPaths.size
+        )
+        Log.d(
+            logTag,
+            "requestPlatformDelete: asking for ${plan.deletePlan.kind} over ${uris.size} item(s) " +
+                "(${plan.deletePlan.directFilePaths.size} file-level)."
+        )
+        val request = androidx.activity.result.IntentSenderRequest.Builder(sender).build()
+        _deleteRequest.emit(request)
+        return true
     }
 
     /**
@@ -2365,17 +2478,24 @@ class SwiperViewModel @Inject constructor(
      * @param applyMoves `true` when this call has to execute the moves; `false` when they already ran
      *   before a platform dialog (a mixed batch whose write request came back granted).
      * @param moveOutcomes the moves that already ran, when [applyMoves] is `false`.
-     * @param systemTrashUrisGranted when true the deletes already happened inside the platform dialog.
+     * @param platformDeleteGranted when true the indexed half of the delete already happened inside
+     *   the platform dialog: those paths must **not** be deleted or scanned again here.
+     * @param movesAlreadyApplied `true` when the moves ran in an earlier step of this same batch (a
+     *   mixed batch that granted its writes first and then raised the delete dialog). Scanning and
+     *   bookkeeping belong to the invocation that actually moved the bytes, so this suppresses the
+     *   duplicate work rather than repeating it.
      */
     private suspend fun CoroutineScope.executeAndSettle(
         plan: BatchPlan,
         applyMoves: Boolean,
         moveOutcomes: List<MediaMoveRepository.MoveOutcome>?,
-        systemTrashUrisGranted: Boolean
+        platformDeleteGranted: Boolean,
+        movesAlreadyApplied: Boolean
     ) {
-        val movesJustRan = applyMoves && plan.moveRequests.isNotEmpty()
+        val movesJustRan = applyMoves && !movesAlreadyApplied && plan.moveRequests.isNotEmpty()
         val appliedOutcomes = when {
             !applyMoves -> moveOutcomes.orEmpty()
+            movesAlreadyApplied -> moveOutcomes.orEmpty()
             movesJustRan -> {
                 Log.d(logTag, "executeAndSettle: executing move for ${plan.moveRequests.size} files.")
                 mediaMoveRepository.executeMoves(plan.preparedMoves).outcomes
@@ -2394,14 +2514,27 @@ class SwiperViewModel @Inject constructor(
         var deleteOutcomes: List<MediaMoveRepository.MoveOutcome> = emptyList()
 
         if (plan.itemsToDelete.isNotEmpty()) {
-            if (systemTrashUrisGranted) {
-                // The photos left their albums inside the platform dialog; nothing else to do here.
-                deleteOutcomes = plan.itemsToDelete.map { item ->
-                    MediaMoveRepository.MoveOutcome(sourcePath = item.id, successful = true, resultingItem = null)
+            if (platformDeleteGranted) {
+                // MediaProvider deleted the indexed half itself, inside the dialog: row *and* bytes.
+                // Deleting or scanning those paths again here would be exactly the double write this
+                // change removes (and a second `ContentResolver.delete` on a row that is already gone
+                // either throws or silently reports 0 - which would look like a failed delete).
+                val platformOutcomes = verifyPlatformDeleted(plan.platformDeleteItems)
+
+                // Items without a MediaStore row never reached the request; they take the file path.
+                val directOutcomes = deleteDirectFiles(plan.directFileDeleteItems)
+
+                deleteOutcomes = (platformOutcomes + directOutcomes).map { outcome ->
+                    MediaMoveRepository.MoveOutcome(
+                        sourcePath = outcome.path,
+                        successful = outcome.successful,
+                        resultingItem = null,
+                        failureReason = outcome.failureReason
+                    )
                 }
             } else {
-                // Mixed batch: the moves are already applied, and the system bin may still need its
-                // own confirmation. The policy decides that, so a batch that needs no trash dialog
+                // Mixed batch: the moves are already applied, and the delete half may still need its
+                // own confirmation. The policy decides that, so a batch that needs no delete dialog
                 // does not raise one; if it does, the batch is handed off and the moves that already
                 // ran travel along in `moveOutcomes`, so nothing about them is lost or re-run.
                 val afterMoveInput = ApplyPipelinePolicy.Input(
@@ -2410,29 +2543,49 @@ class SwiperViewModel @Inject constructor(
                     sdkInt = Build.VERSION.SDK_INT,
                     atomicMoveCount = 0,
                     degradedMoveCount = 0,
-                    deleteCount = plan.itemsToDelete.size
+                    deleteCount = plan.itemsToDelete.size,
+                    requestableDeleteCount = plan.deletePlan.requestPaths.size
                 )
-                if (ApplyPipelinePolicy.stepAfterMoveGrant(afterMoveInput) ==
-                    ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH &&
-                    requestSystemTrash(plan, afterMoveInput, moveOutcomes = appliedOutcomes)
+                val needsOwnRequest =
+                    ApplyPipelinePolicy.stepAfterMoveGrant(afterMoveInput) ==
+                        ApplyPipelinePolicy.Step.REQUEST_DELETE
+
+                // A request is only raised when this call has not already been through it. When the
+                // moves ran in this very invocation, they are passed along so the callback does not
+                // execute them a second time.
+                if (needsOwnRequest && requestPlatformDelete(
+                        plan = plan,
+                        input = afterMoveInput,
+                        moveOutcomes = appliedOutcomes,
+                        movesAlreadyApplied = movesJustRan
+                    )
                 ) {
-                    Log.d(logTag, "executeAndSettle: handing the delete half to the system bin dialog.")
+                    Log.d(
+                        logTag,
+                        "executeAndSettle: handing the delete half to the " +
+                            "${plan.deletePlan.kind} dialog."
+                    )
                     return
                 }
 
-                Log.d(logTag, "executeAndSettle: executing delete for ${plan.itemsToDelete.size} files in mode ${plan.effectiveDeleteMode}.")
+                Log.d(
+                    logTag,
+                    "executeAndSettle: executing delete for ${plan.itemsToDelete.size} files " +
+                        "in mode ${plan.effectiveDeleteMode}."
+                )
                 deleteOutcomes = executeDeletes(plan)
             }
 
-            if (deleteOutcomes.all { it.successful }) {
+            // `all { }` on an empty list is true, and an empty delete half must not mark anything as
+            // self-removed; guard on the list being non-empty.
+            if (deleteOutcomes.isNotEmpty() && deleteOutcomes.all { it.successful }) {
                 // We deleted these ourselves; MediaStore will report them as "gone" a moment later
                 // and the queue must not read that as another app touching the album.
                 appRemovedPaths.addAll(plan.itemsToDelete.map { it.id })
-                if (plan.effectiveDeleteMode != DeleteMode.PERMANENT) {
-                    // `deleteMedia` repairs the album cache itself; the trash paths bypass it, so the
-                    // cached album has to forget the photos explicitly or the next open shows ghosts.
-                    mediaRepository.invalidateMediaCache(plan.itemsToDelete.map { it.id }.toSet())
-                }
+                // Every delete path here bypasses `deleteMedia`, which is what used to repair the
+                // album cache, so the cached album has to forget the photos explicitly or the next
+                // open shows ghosts that are no longer on disk.
+                mediaRepository.invalidateMediaCache(plan.itemsToDelete.map { it.id }.toSet())
             }
         }
 
@@ -2442,6 +2595,32 @@ class SwiperViewModel @Inject constructor(
             deleteOutcomes = deleteOutcomes,
             isSingle = plan.isSingle
         )
+    }
+
+    /**
+     * Confirms, item by item, that the platform request really removed the photo.
+     *
+     * `RESULT_OK` is not proof on its own: the provider may still be finishing, and a ROM is free to
+     * report a partial success. The answer that matters is the file system - a path that no longer
+     * exists is a settled delete, a path that is still there stays queued and is reported.
+     */
+    private suspend fun verifyPlatformDeleted(
+        items: List<MediaItem>
+    ): List<MediaDeleteRepository.DeleteOutcome> {
+        if (items.isEmpty()) return emptyList()
+        return mediaDeleteRepository.verifyGone(items.map { it.id })
+    }
+
+    /** Deletes the items no platform request could cover, and verifies each one. */
+    private suspend fun deleteDirectFiles(
+        items: List<MediaItem>
+    ): List<MediaDeleteRepository.DeleteOutcome> {
+        if (items.isEmpty()) return emptyList()
+        Log.d(
+            logTag,
+            "deleteDirectFiles: ${items.size} item(s) have no MediaStore row, deleting at the file level."
+        )
+        return mediaDeleteRepository.deleteUnindexedFiles(items.map { it.id })
     }
 
     /**
@@ -2492,7 +2671,15 @@ class SwiperViewModel @Inject constructor(
             }
     }
 
-    /** Runs the delete half and reports one outcome per item. */
+    /**
+     * Runs the delete half **when no platform request is involved**, and reports one outcome per item.
+     *
+     * This is the path for `APP_TRASH` (the silent in-app bin), for `PERMANENT` on API 29 (no
+     * `createDeleteRequest`), and for the case where a delete request could not be built at all. Both
+     * platform-backed modes return here with an empty list when a request *was* raised - the request
+     * callback finishes those batches, and running a second file-level delete for the same items would
+     * be the silent degradation these fixes exist to remove.
+     */
     private suspend fun executeDeletes(plan: BatchPlan): List<MediaMoveRepository.MoveOutcome> {
         val items = plan.itemsToDelete
         return when (plan.effectiveDeleteMode) {
@@ -2502,31 +2689,85 @@ class SwiperViewModel @Inject constructor(
                 if (!result.allSucceeded) {
                     Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
                 }
-                perItemDeleteOutcomes(items, result.allSucceeded)
+                perItemTrashOutcomes(items)
             }
 
-            DeleteMode.PERMANENT -> perItemDeleteOutcomes(items, mediaRepository.deleteMedia(items))
+            DeleteMode.PERMANENT -> {
+                if (Build.VERSION.SDK_INT >= ApplyPipelinePolicy.ANDROID_11) {
+                    // On Android 11+ a permanent delete *must* go through `createDeleteRequest`, and
+                    // that request was either already raised (this call would not be reached) or could
+                    // not be built. Falling back to `ContentResolver.delete`/`File.delete()` here is
+                    // exactly the silent-delete that makes a cloud album restore the photo, so the
+                    // items stay queued and are reported as failed.
+                    Log.e(
+                        logTag,
+                        "executeDeletes: refusing to permanently delete " +
+                            "${items.size} item(s) without a platform grant."
+                    )
+                    perItemDeleteOutcomes(items, allSucceeded = false)
+                } else {
+                    // API 29: no request API exists, so the resolver delete plus a verified
+                    // file-level delete is the best available sequence.
+                    val outcomes = mediaDeleteRepository.deleteIndexedWithoutRequest(
+                        requestPaths = items.map { it.id },
+                        requestUris = plan.deletePlan.requestUris
+                    )
+                    val byPath = outcomes.associateBy { it.path }
+                    items.map { item ->
+                        val outcome = byPath[item.id]
+                        MediaMoveRepository.MoveOutcome(
+                            sourcePath = item.id,
+                            successful = outcome?.successful == true,
+                            resultingItem = null,
+                            failureReason = outcome?.failureReason
+                        )
+                    }
+                }
+            }
 
-            // Only reachable when the system-trash request above already bailed out to the app bin.
+            // `SYSTEM_TRASH` only lands here below Android 11 (no system bin exists). The request was
+            // never raised, so the in-app bin is the mode's documented API 29 fallback.
             DeleteMode.SYSTEM_TRASH -> {
+                Log.d(logTag, "executeDeletes: no system bin on API ${Build.VERSION.SDK_INT}, using the app bin.")
                 val result = trashRepository.moveToAppTrash(items)
-                perItemDeleteOutcomes(items, result.allSucceeded)
+                if (!result.allSucceeded) {
+                    Log.w(logTag, "App trash moved ${result.succeeded} of ${result.total} items.")
+                }
+                perItemTrashOutcomes(items)
             }
         }
     }
 
     /**
-     * Turns a batch-level delete verdict into per-item outcomes.
+     * Turns a batch-level app-bin verdict into per-item outcomes.
      *
      * The trash repository reports counts, not paths, so a partial failure is resolved by asking the
      * file system which items are really gone. That is what lets a partial batch settle its successful
      * items instead of freezing the whole queue.
      */
+    private fun perItemTrashOutcomes(items: List<MediaItem>): List<MediaMoveRepository.MoveOutcome> =
+        items.map { item ->
+            val gone = runCatching { !File(item.id).exists() }.getOrDefault(false)
+            MediaMoveRepository.MoveOutcome(
+                sourcePath = item.id,
+                successful = gone,
+                resultingItem = null,
+                failureReason = if (gone) null else "delete failed"
+            )
+        }
+
+    /**
+     * Turns a batch-level delete verdict into per-item outcomes.
+     *
+     * A verdict of `true` means the batch reported success, and is only trusted together with the
+     * file-system check: an item that was reported deleted but is still on disk must stay queued, so
+     * the queue never claims to have removed something the user can still see in the album.
+     */
     private fun perItemDeleteOutcomes(
         items: List<MediaItem>,
         allSucceeded: Boolean
     ): List<MediaMoveRepository.MoveOutcome> = items.map { item ->
-        val gone = allSucceeded || runCatching { !File(item.id).exists() }.getOrDefault(false)
+        val gone = runCatching { !File(item.id).exists() }.getOrDefault(allSucceeded)
         MediaMoveRepository.MoveOutcome(
             sourcePath = item.id,
             successful = gone,
@@ -2536,66 +2777,126 @@ class SwiperViewModel @Inject constructor(
     }
 
     /**
-     * Batch held back while the system recycle bin confirmation is on screen.
+     * Batch held back while a platform delete dialog is on screen.
      *
      * It carries the whole plan plus the moves that already ran, because none of it may be applied
      * twice: after a mixed batch has its atomic moves granted and executed, this dialog only has to
      * finish the delete half.
      */
-    private data class PendingSystemTrashBatch(
+    private data class PendingDeleteBatch(
         val plan: BatchPlan,
         /** Moves already executed before this dialog, or `null` when they still have to run after it. */
         val moveOutcomes: List<MediaMoveRepository.MoveOutcome>?,
-        val uriCount: Int
+        /** `true` when the caller of this dialog already ran the moves itself. */
+        val movesAlreadyApplied: Boolean,
+        /** Which request builder produced this dialog (for logging and the toast wording). */
+        val requestKind: DeleteRequestPolicy.RequestKind,
+        /** How many items the request covered, so the direct-file remainder can be named. */
+        val requestPathCount: Int
     ) {
         val validatedChanges: List<PendingChange> get() = plan.validatedChanges
         val itemsToDelete: List<MediaItem> get() = plan.itemsToDelete
         val isSingle: Boolean get() = plan.isSingle
     }
 
-    /** Set when the user confirms the Android system recycle-bin dialog. */
-    fun onSystemTrashConfirmed() {
-        val batch = pendingSystemTrashBatch ?: return
-        pendingSystemTrashBatch = null
+    /**
+     * Set when the user confirms a platform delete dialog (`createTrashRequest` or
+     * `createDeleteRequest`).
+     *
+     * The platform has already removed the indexed items: their row **and** their bytes are gone. That
+     * is why this must not delete them again nor scan them again - a second `ContentResolver.delete`
+     * on a removed row either throws or reports 0, and a scan of a path that the provider just
+     * deleted is what invites a second provider write. Only the verification (did the bytes really
+     * go?) and the unindexed remainder are handled here.
+     */
+    fun onDeleteRequestConfirmed() {
+        val batch = pendingDeleteBatch ?: return
+        pendingDeleteBatch = null
         viewModelScope.launch {
-            Log.d(logTag, "onSystemTrashConfirmed: applying ${batch.validatedChanges.size} changes.")
+            Log.d(
+                logTag,
+                "onDeleteRequestConfirmed: finishing ${batch.validatedChanges.size} change(s) " +
+                    "after a ${batch.requestKind} grant over ${batch.requestPathCount} item(s)."
+            )
 
-            // Items without a MediaStore URI never reached the system bin; they still need a home.
-            val unresolvableCount = batch.itemsToDelete.size - batch.uriCount
-            if (unresolvableCount > 0) {
-                Log.w(logTag, "onSystemTrashConfirmed: routing $unresolvableCount unindexed items to the app bin.")
-                trashRepository.moveToAppTrash(batch.itemsToDelete)
-            }
-
-            // The photos left their albums without going through `deleteMedia`, so the cached
-            // snapshot has to drop them here.
-            mediaRepository.invalidateMediaCache(batch.itemsToDelete.map { it.id }.toSet())
-            appRemovedPaths.addAll(batch.itemsToDelete.map { it.id })
-
-            // Moves either already ran before this dialog (mixed batch) or still have to run now:
-            // `applyMoves` is false exactly when the batch carried its outcomes along.
             executeAndSettle(
                 plan = batch.plan,
-                applyMoves = batch.moveOutcomes == null,
+                applyMoves = !batch.movesAlreadyApplied && batch.moveOutcomes == null,
                 moveOutcomes = batch.moveOutcomes,
-                systemTrashUrisGranted = true
+                platformDeleteGranted = true,
+                movesAlreadyApplied = batch.movesAlreadyApplied
             )
         }
     }
 
-    /** Set when the user dismisses the Android system recycle-bin dialog. Nothing is lost. */
-    fun onSystemTrashCancelled() {
-        if (pendingSystemTrashBatch == null) return
-        pendingSystemTrashBatch = null
-        Log.d(logTag, "onSystemTrashCancelled: keeping the pending changes.")
-        _uiState.update {
-            it.copy(
-                isApplyingChanges = false,
-                showSummarySheet = it.pendingChanges.isNotEmpty(),
-                toastMessage = context.getString(R.string.system_trash_cancelled_toast)
+    /**
+     * Set when the user dismisses a platform delete dialog. Nothing is deleted and nothing degrades.
+     *
+     * In particular this never re-runs the batch as `File.delete()` or as an `APP_TRASH` move: a
+     * file-level delete is precisely what a cloud-synced album reads as "local data lost" and repairs
+     * by downloading the photo again. Every **delete** stays in the queue so the user can retry.
+     *
+     * A mixed batch, however, has already executed its **moves** by the time this dialog appears
+     * (the pipeline grants the write request, runs the moves, and only then asks about the deletes).
+     * Those files really left their album, so they must settle here - leaving them queued would list
+     * photos the user can no longer find, and re-applying the batch would try to move a file that is
+     * not there any more.
+     */
+    fun onDeleteRequestCancelled() {
+        val batch = pendingDeleteBatch ?: return
+        pendingDeleteBatch = null
+        Log.d(
+            logTag,
+            "onDeleteRequestCancelled: keeping ${batch.validatedChanges.size} pending change(s), " +
+                "no file-level fallback."
+        )
+        val isPermanent = batch.requestKind == DeleteRequestPolicy.RequestKind.PERMANENT_DELETE
+        val cancelToastRes = if (isPermanent) {
+            R.string.permanent_delete_cancelled_toast
+        } else {
+            R.string.system_trash_cancelled_toast
+        }
+
+        val executedMoves = batch.moveOutcomes.orEmpty().filter { it.successful }
+        if (executedMoves.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isApplyingChanges = false,
+                    showSummarySheet = it.pendingChanges.isNotEmpty(),
+                    toastMessage = context.getString(cancelToastRes)
+                )
+            }
+            return
+        }
+
+        // The moves of this batch already happened; settle exactly those and keep every delete queued.
+        viewModelScope.launch {
+            Log.d(
+                logTag,
+                "onDeleteRequestCancelled: settling ${executedMoves.size} move(s) that already ran."
+            )
+            settleBatch(
+                validatedChanges = batch.validatedChanges,
+                moveOutcomes = executedMoves,
+                deleteOutcomes = batch.itemsToDelete.map { item ->
+                    MediaMoveRepository.MoveOutcome(
+                        sourcePath = item.id,
+                        successful = false,
+                        resultingItem = null,
+                        failureReason = "delete cancelled"
+                    )
+                },
+                isSingle = batch.isSingle,
+                overrideToastMessage = cancelToastRes
             )
         }
     }
+
+    /** Backwards-compatible alias kept for the screen's existing system-bin launcher callback. */
+    fun onSystemTrashConfirmed() = onDeleteRequestConfirmed()
+
+    /** Backwards-compatible alias kept for the screen's existing system-bin launcher callback. */
+    fun onSystemTrashCancelled() = onDeleteRequestCancelled()
 
 
     private suspend fun synchronizeUnindexedChanges(changes: List<PendingChange>): List<PendingChange>? {
@@ -2642,7 +2943,15 @@ class SwiperViewModel @Inject constructor(
         validatedChanges: List<PendingChange>,
         moveOutcomes: List<MediaMoveRepository.MoveOutcome>,
         deleteOutcomes: List<MediaMoveRepository.MoveOutcome>,
-        isSingle: Boolean = false
+        isSingle: Boolean = false,
+        /**
+         * Toast to show instead of the generic "x applied" summary.
+         *
+         * Used by the cancel paths: a batch whose moves succeeded but whose delete dialog was
+         * dismissed must say "nothing was deleted, your selection is still pending" - the default
+         * "3 applied" would claim a completion the user did not grant.
+         */
+        @StringRes overrideToastMessage: Int? = null
     ) {
         val moveResults: Map<String, MediaItem> = moveOutcomes
             .filter { it.successful && it.resultingItem != null }
@@ -2772,6 +3081,7 @@ class SwiperViewModel @Inject constructor(
                     showSummarySheet = remainingChanges.isNotEmpty(),
                     isApplyingChanges = false,
                     toastMessage = when {
+                        overrideToastMessage != null -> context.getString(overrideToastMessage)
                         failedChanges.isNotEmpty() -> context.getString(
                             R.string.changes_applied_partial,
                             settledChanges.size,

@@ -21,6 +21,7 @@ import android.content.ClipData
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -1156,7 +1157,15 @@ private fun <T> ExposedDropdownMenu(
     options: List<T>,
     selectedOption: T,
     onOptionSelected: (T) -> Unit,
-    getDisplayName: @Composable (T) -> String
+    getDisplayName: @Composable (T) -> String,
+    /**
+     * Optional supporting line under each menu option.
+     *
+     * The delete-mode and move-mode pickers use it to spell out the cloud-sync consequence right
+     * where the user picks, instead of after they have already discovered the hard way that a
+     * "deleted" photo came back.
+     */
+    getOptionDescription: (@Composable (T) -> String)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column {
@@ -1188,7 +1197,20 @@ private fun <T> ExposedDropdownMenu(
             ) {
                 options.forEach { option ->
                     DropdownMenuItem(
-                        text = { Text(getDisplayName(option)) },
+                        text = {
+                            if (getOptionDescription != null) {
+                                Column {
+                                    Text(getDisplayName(option))
+                                    Text(
+                                        text = getOptionDescription(option),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Text(getDisplayName(option))
+                            }
+                        },
                         onClick = {
                             onOptionSelected(option)
                             expanded = false
@@ -1492,7 +1514,8 @@ private fun MoveModeSetting(
             options = MoveMode.entries,
             selectedOption = selectedMode,
             onOptionSelected = { viewModel.setMoveMode(it) },
-            getDisplayName = { getMoveModeDisplayName(it) }
+            getDisplayName = { getMoveModeDisplayName(it) },
+            getOptionDescription = { stringResource(getMoveModeDescriptionRes(it)) }
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -1528,24 +1551,62 @@ private fun getDeleteModeDisplayName(mode: DeleteMode): String {
 }
 
 /**
+ * The cloud-sync consequence of each delete mode, shown as the picker's supporting text.
+ *
+ * These sentences are the whole point of the setting, exactly like the move-mode subtitles: "no
+ * dialog but the cloud may restore it", "one dialog and the deletion sticks", "one dialog and it is
+ * gone for good". Hiding them in a tooltip would leave the user to discover the difference by finding
+ * a "deleted" photo back in the album.
+ */
+@StringRes
+private fun getDeleteModeDescriptionRes(mode: DeleteMode): Int {
+    return when (mode) {
+        DeleteMode.APP_TRASH -> R.string.delete_mode_app_trash_desc
+        DeleteMode.SYSTEM_TRASH -> R.string.delete_mode_system_trash_desc
+        DeleteMode.PERMANENT -> R.string.delete_mode_permanent_desc
+    }
+}
+
+/**
  * The delete-mode picker.
  *
  * Each option spells out its own consequence right in the menu row, because the difference
- * between "no dialog", "one Android dialog" and "gone forever" is the whole point of the setting.
+ * between "no dialog", "one Android dialog" and "gone forever" is the whole point of the setting -
+ * and, since the Xiaomi cloud restore, so is whether a cloud album will undo the delete.
  */
 @Composable
 private fun DeleteModeSetting(
     viewModel: SettingsViewModel,
     selectedMode: DeleteMode
 ) {
-    ExposedDropdownMenu(
-        titleRes = R.string.delete_mode_title,
-        descriptionRes = R.string.delete_mode_desc,
-        options = DeleteMode.entries,
-        selectedOption = selectedMode,
-        onOptionSelected = { viewModel.setDeleteMode(it) },
-        getDisplayName = { getDeleteModeDisplayName(it) }
-    )
+    val systemBinAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    Column {
+        ExposedDropdownMenu(
+            titleRes = R.string.delete_mode_title,
+            descriptionRes = R.string.delete_mode_desc,
+            options = DeleteMode.entries,
+            selectedOption = selectedMode,
+            onOptionSelected = { viewModel.setDeleteMode(it) },
+            getDisplayName = { getDeleteModeDisplayName(it) },
+            getOptionDescription = { stringResource(getDeleteModeDescriptionRes(it)) }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(getDeleteModeDescriptionRes(selectedMode)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        // A system-backed mode that the running release cannot offer would otherwise look chosen
+        // while the pipeline silently uses the app bin; say so instead of failing quietly.
+        if (!systemBinAvailable && selectedMode != DeleteMode.APP_TRASH) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.delete_mode_unavailable_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
 }
 
 @Composable

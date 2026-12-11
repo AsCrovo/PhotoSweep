@@ -631,10 +631,14 @@
 
     <!-- 删除方式 -->
     <string name="delete_mode_title">删除方式</string>
-    <string name="delete_mode_desc">选择划掉的照片最终去向。</string>
-    <string name="delete_mode_app_trash">应用内回收站（推荐）</string>
-    <string name="delete_mode_system_trash">Android 系统回收站</string>
-    <string name="delete_mode_permanent">直接彻底删除</string>
+    <string name="delete_mode_desc">选择划掉的照片最终去向。若原文件夹已开启小米云、Google 相册等云同步，文件层删除会被云端当成「本地数据丢失」而自动回补，因此两种走系统授权的方式才兼容云同步。</string>
+    <string name="delete_mode_system_trash">系统回收站（推荐，兼容云同步）</string>
+    <string name="delete_mode_system_trash_desc">通过系统 MediaStore 回收站删除，每批一次系统确认。小米云等云相册会同步这次删除而不会自动回补，且仍可在系统相册的回收站中恢复。</string>
+    <string name="delete_mode_permanent">直接永久删除（兼容云同步）</string>
+    <string name="delete_mode_permanent_desc">Android 11 及以上通过系统 createDeleteRequest 批量授权永久删除，每批一次系统确认。云相册不会回补，删除后不可恢复。</string>
+    <string name="delete_mode_app_trash">应用内回收站（极速静默，不兼容云同步）</string>
+    <string name="delete_mode_app_trash_desc">无系统弹窗，照片暂存至 .PhotoSweepTrash 并保留 30 天。警告：若原文件夹已开启小米云等云相册同步，用这种方式删图后可能触发云端自动回补。</string>
+    <string name="delete_mode_unavailable_hint">当前 Android 版本不支持该方式，会自动退回应用内回收站。</string>
 
     <!-- 移动方式（方案 C-1） -->
     <string name="move_mode_title">移动方式</string>
@@ -645,6 +649,8 @@
     <string name="move_mode_direct_file_desc">只移动文件本身，完全不会弹出系统提示。若原相册开启小米云等双向云同步，云端可能回补一份重复副本。</string>
     <string name="move_write_cancelled_toast">未移动任何照片，本次选择仍然保留</string>
     <string name="move_write_request_failed_toast">系统未能准备本次移动，文件没有任何改动；可到设置中改用「极速静默」移动方式。</string>
+    <string name="permanent_delete_cancelled_toast">未删除任何照片，本次选择仍然保留</string>
+    <string name="delete_request_failed_toast">系统未能准备本次删除授权，没有删除任何照片，本次选择仍然保留。</string>
     <string name="changes_applied_partial">已应用 %1$d 项，%2$d 项留在待处理队列</string>
 
     <!-- 回收站 -->

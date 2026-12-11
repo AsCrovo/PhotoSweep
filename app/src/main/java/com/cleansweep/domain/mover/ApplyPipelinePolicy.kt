@@ -28,19 +28,21 @@ import com.cleansweep.data.repository.MoveMode
  *
  *  1. `MediaStore.createWriteRequest` - Android 11+ requires it before
  *     `ContentResolver.update(RELATIVE_PATH = …)` may move a row (plan A). One dialog per batch.
- *  2. `MediaStore.createTrashRequest` - the system recycle bin, when the delete mode asks for it.
+ *  2. A delete request - `createTrashRequest` for the system recycle bin, or `createDeleteRequest`
+ *     for a permanent delete that a cloud-synced album will not undo.
  *
  * A batch that moves some photos *and* deletes others can hit both. The order matters: the move must
- * be granted and executed **before** the trash request is raised, otherwise the trash dialog's result
- * would start a pipeline whose moves are still ungranted. This policy owns that order so the rule can
- * be unit tested instead of being buried in a 3000-line ViewModel.
+ * be granted and executed **before** the delete request is raised, otherwise the delete dialog's
+ * result would start a pipeline whose moves are still ungranted. This policy owns that order so the
+ * rule can be unit tested instead of being buried in a 3000-line ViewModel.
  *
  * Three invariants it encodes, all of them user-visible promises:
  *
- *  - **Cancelling never degrades.** If the user dismisses the write-request dialog, the batch stops.
- *    It must not quietly fall back to `renameTo`, because that is exactly the bug being fixed (a
- *    file-level move is what makes a cloud-synced album pull a second copy back).
- *  - **`DIRECT_FILE` shows no dialog at all.** The silent mode never calls either request builder.
+ *  - **Cancelling never degrades.** If the user dismisses a platform dialog, the batch stops. It must
+ *    not quietly fall back to `renameTo` / `File.delete()`, because that is exactly the bug being
+ *    fixed (a file-level operation is what makes a cloud-synced album restore the photo).
+ *  - **`DIRECT_FILE` / `APP_TRASH` show no dialog at all.** The silent modes never call a request
+ *    builder.
  *  - **A refused atomic move still moves the photo.** Provider-level refusal is handled *inside* the
  *    execution step (per item), not by aborting the batch, so no photo is ever dropped.
  */
@@ -51,8 +53,8 @@ object ApplyPipelinePolicy {
         /** Build and launch `MediaStore.createWriteRequest` for the atomic half. */
         REQUEST_MOVE_WRITE,
 
-        /** Build and launch `MediaStore.createTrashRequest` for the delete half. */
-        REQUEST_SYSTEM_TRASH,
+        /** Build and launch the platform delete dialog for the delete half. */
+        REQUEST_DELETE,
 
         /** No dialog left: update rows, move files and delete, then settle the batch. */
         EXECUTE,
@@ -74,11 +76,23 @@ object ApplyPipelinePolicy {
         /** Items that must take the file path (unindexed, cross-volume, non-standard directory). */
         val degradedMoveCount: Int,
         /** Items to delete. */
-        val deleteCount: Int
+        val deleteCount: Int,
+        /**
+         * How many of [deleteCount] items MediaStore can delete for us.
+         *
+         * Defaults to [deleteCount] so the pre-existing call sites keep their meaning ("everything
+         * can be requested"), but the plan is explicit about it because a batch of purely unindexed
+         * files must **not** raise a dialog: both request builders reject a batch with no media item
+         * in it, and a dialog that can only fail would look like a bug to the user.
+         */
+        val requestableDeleteCount: Int = deleteCount
     ) {
         val moveCount: Int get() = atomicMoveCount + degradedMoveCount
         val hasMoves: Boolean get() = moveCount > 0
         val hasDeletes: Boolean get() = deleteCount > 0
+
+        /** True when at least one item of the batch can go through a platform delete request. */
+        val hasRequestableDeletes: Boolean get() = deleteCount > 0 && requestableDeleteCount > 0
 
         /** True when a write request is both needed and possible on this platform. */
         val needsMoveWriteRequest: Boolean
@@ -86,11 +100,24 @@ object ApplyPipelinePolicy {
                 atomicMoveCount > 0 &&
                 sdkInt >= ANDROID_11
 
-        /** True when the delete half has to go through the system recycle bin. */
-        val needsSystemTrashRequest: Boolean
-            get() = hasDeletes &&
-                deleteMode == DeleteMode.SYSTEM_TRASH &&
+        /**
+         * True when the delete half has to go through a platform request.
+         *
+         * `SYSTEM_TRASH` and `PERMANENT` both do on Android 11+: one `createTrashRequest` or
+         * `createDeleteRequest` per batch. `APP_TRASH` never does - it is the silent in-app bin.
+         */
+        val needsDeleteRequest: Boolean
+            get() = hasRequestableDeletes &&
+                (deleteMode == DeleteMode.SYSTEM_TRASH || deleteMode == DeleteMode.PERMANENT) &&
                 sdkInt >= ANDROID_11
+
+        /** Only the system recycle bin is requested for `SYSTEM_TRASH`; kept for readability. */
+        val needsSystemTrashRequest: Boolean
+            get() = needsDeleteRequest && deleteMode == DeleteMode.SYSTEM_TRASH
+
+        /** Only a permanent delete is requested for `PERMANENT`. */
+        val needsPermanentDeleteRequest: Boolean
+            get() = needsDeleteRequest && deleteMode == DeleteMode.PERMANENT
     }
 
     /** API level of Android 11, the first release with `createWriteRequest`/`createTrashRequest`. */
@@ -99,13 +126,13 @@ object ApplyPipelinePolicy {
     /**
      * The first step of the pipeline.
      *
-     * The move write request always comes before the trash request, so a mixed batch grants its row
+     * The move write request always comes before the delete request, so a mixed batch grants its row
      * writes first and its deletes second.
      */
     fun firstStep(input: Input): Step = when {
         !input.hasMoves && !input.hasDeletes -> Step.NOTHING_TO_DO
         input.needsMoveWriteRequest -> Step.REQUEST_MOVE_WRITE
-        input.needsSystemTrashRequest -> Step.REQUEST_SYSTEM_TRASH
+        input.needsDeleteRequest -> Step.REQUEST_DELETE
         else -> Step.EXECUTE
     }
 
@@ -116,7 +143,7 @@ object ApplyPipelinePolicy {
      * the delete half - which may still need its own dialog.
      */
     fun stepAfterMoveGrant(input: Input): Step = when {
-        input.needsSystemTrashRequest -> Step.REQUEST_SYSTEM_TRASH
+        input.needsDeleteRequest -> Step.REQUEST_DELETE
         else -> Step.EXECUTE
     }
 
@@ -127,6 +154,15 @@ object ApplyPipelinePolicy {
      * the caller shows the "cancelled, nothing moved" message. Never a silent file-level retry.
      */
     fun stepAfterMoveCancelled(): Step = Step.NOTHING_TO_DO
+
+    /**
+     * The step that follows the user *dismissing* a delete request.
+     *
+     * Always [Step.NOTHING_TO_DO]: the delete half is never re-run as `File.delete()` or as an
+     * `APP_TRASH` move, because that file-level operation is precisely what a cloud-synced album
+     * treats as data loss and repairs by restoring the photo.
+     */
+    fun stepAfterDeleteCancelled(): Step = Step.NOTHING_TO_DO
 
     /**
      * Whether a batch that reached the execution step still has file-level work.

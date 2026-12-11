@@ -37,6 +37,7 @@ import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.FileSortKey
 import com.cleansweep.domain.media.MediaBucketCache
+import com.cleansweep.domain.media.MediaScanFilter
 import com.cleansweep.domain.media.MediaTimestampNormalizer
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.IndexingStatus
@@ -531,7 +532,11 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
                 while (cursor.moveToNext()) {
                     val path = cursor.getString(dataColumn)
-                    if (!path.isNullOrBlank()) {
+                    // A row whose `_DATA` still carries the system-trash prefix is a photo sitting in
+                    // the platform recycle bin. It is not in the album any more, and letting the row
+                    // back into the cache is a second way for the just-deleted photo to reappear in
+                    // the queue.
+                    if (!path.isNullOrBlank() && !MediaScanFilter.isIgnoredFileName(File(path).name)) {
                         cacheMap[path] = MediaStoreCache(
                             id = cursor.getLong(idColumn),
                             displayName = cursor.getString(nameColumn),
@@ -691,10 +696,23 @@ class DirectMediaRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun isMediaFile(file: File): Boolean {
-        val extension = file.extension.lowercase(Locale.ROOT)
-        return supportedImageExtensions.contains(extension) || supportedVideoExtensions.contains(extension)
-    }
+    /**
+     * Whether [file] is media the album scan is allowed to show.
+     *
+     * The extension check alone used to be the whole test, which is how a photo the user had just
+     * deleted came straight back: Android 11's system recycle bin renames a trashed file **in place**
+     * (`IMG_0001.jpg` -> `.trashed-1730000000-IMG_0001.jpg`) instead of moving it into a hidden
+     * folder, so the name still ends in `.jpg` and the folder listing still returns it. The decision
+     * now lives in [MediaScanFilter], which also covers `.pending-*` rows, AppleDouble `._*` files and
+     * the vendor `-*.jpg` scratch files.
+     */
+    private fun isMediaFile(file: File): Boolean =
+        MediaScanFilter.isMediaFileName(
+            fileName = file.name,
+            extension = file.extension,
+            imageExtensions = supportedImageExtensions,
+            videoExtensions = supportedVideoExtensions
+        )
 
     /**
      * Moves one photo and keeps MediaStore honest about it.
@@ -1338,7 +1356,12 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
                 while (cursor.moveToNext()) {
                     cursor.getString(dataColumn)?.let { path ->
-                        mediaStorePaths.add(path)
+                        // Mirrors the file-system side: a row whose path is a system-trash, pending or
+                        // hidden file is not part of the album, so counting it as "indexed" would make
+                        // the indexing-status report claim photos that the scan deliberately hides.
+                        if (path.isNotBlank() && !MediaScanFilter.isIgnoredFileName(File(path).name)) {
+                            mediaStorePaths.add(path)
+                        }
                     }
                 }
             }

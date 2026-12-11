@@ -19,6 +19,7 @@ package com.cleansweep.ui.screens.settings
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -41,6 +42,7 @@ import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.MediaIndexingSnapshot
 import com.cleansweep.domain.media.MediaIndexingStatusCache
+import com.cleansweep.domain.mover.DeleteModeCodec
 import com.cleansweep.domain.mover.MoveModeCodec
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.util.HiddenFileFilter
@@ -311,13 +313,19 @@ class SettingsViewModel @Inject constructor(
                 initialValue = true
             )
 
-    /** Where swiped-away photos go: the app bin, the Android bin, or straight to the void. */
+    /**
+     * Where swiped-away photos go: the app bin, the Android bin, or straight to the void.
+     *
+     * The initial value comes from [DeleteModeCodec] so the picker cannot advertise a different
+     * default than the repository actually uses (it used to hard-code `APP_TRASH`, which is the
+     * cloud-unsafe mode).
+     */
     val deleteMode: StateFlow<DeleteMode> =
         preferencesRepository.deleteModeFlow
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000),
-                initialValue = DeleteMode.APP_TRASH
+                initialValue = DeleteModeCodec.decode(null, Build.VERSION.SDK_INT)
             )
 
     /**

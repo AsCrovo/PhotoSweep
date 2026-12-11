@@ -196,23 +196,25 @@ fun SwiperScreen(
         }
     }
 
-    // The Android recycle bin asks once per batch; this is that one platform dialog.
-    val systemTrashLauncher = rememberLauncherForActivityResult(
+    // The platform asks once per batch before it deletes anything: `createTrashRequest` when the
+    // delete mode is the system recycle bin, `createDeleteRequest` when it is a permanent delete.
+    // Both arrive on the same flow, because a batch only ever raises one of them.
+    val deleteRequestLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.onSystemTrashConfirmed()
+            viewModel.onDeleteRequestConfirmed()
         } else {
-            viewModel.onSystemTrashCancelled()
+            viewModel.onDeleteRequestCancelled()
         }
     }
     LaunchedEffect(Unit) {
-        viewModel.systemTrashRequest.collect { request ->
+        viewModel.deleteRequest.collect { request ->
             try {
-                systemTrashLauncher.launch(request)
+                deleteRequestLauncher.launch(request)
             } catch (e: Exception) {
-                android.util.Log.e("SwiperScreen", "Could not launch the system trash request", e)
-                viewModel.onSystemTrashCancelled()
+                android.util.Log.e("SwiperScreen", "Could not launch the platform delete request", e)
+                viewModel.onDeleteRequestCancelled()
             }
         }
     }

@@ -664,10 +664,14 @@
 
     <!-- Delete mode -->
     <string name="delete_mode_title">Delete method</string>
-    <string name="delete_mode_desc">Choose what happens to the photos you swipe away.</string>
-    <string name="delete_mode_app_trash">App trash (recommended)</string>
-    <string name="delete_mode_system_trash">Android system trash</string>
-    <string name="delete_mode_permanent">Delete permanently</string>
+    <string name="delete_mode_desc">Choose what happens to the photos you swipe away. A folder that syncs to a cloud album (Xiaomi Cloud, Google Photos) can bring a file-level delete straight back, so the two system-backed methods are the cloud-safe ones.</string>
+    <string name="delete_mode_system_trash">System trash (recommended, cloud-safe)</string>
+    <string name="delete_mode_system_trash_desc">Deletes through the system MediaStore recycle bin, with one system confirmation per batch. Xiaomi Cloud and other cloud albums sync the deletion instead of restoring the photo, and the photo can still be recovered from the gallery\'s own recycle bin.</string>
+    <string name="delete_mode_permanent">Permanent delete (cloud-safe)</string>
+    <string name="delete_mode_permanent_desc">On Android 11 and newer, deletes through the system createDeleteRequest batch grant, with one system confirmation per batch. Cloud albums will not restore the photo. This cannot be undone.</string>
+    <string name="delete_mode_app_trash">App trash (fast, silent, cloud risk)</string>
+    <string name="delete_mode_app_trash_desc">No system dialog at all. Photos are moved into .PhotoSweepTrash and kept for 30 days. Warning: if the original folder syncs to Xiaomi Cloud or another cloud album, deleting a photo this way can trigger the cloud to restore it automatically.</string>
+    <string name="delete_mode_unavailable_hint">This mode is not available on this Android version and falls back to the app trash.</string>
 
     <!-- Move mode (plan C-1) -->
     <string name="move_mode_title">Move method</string>
@@ -678,6 +682,8 @@
     <string name="move_mode_direct_file_desc">Moves only the file, with no system dialog at all. If the source album uses two-way cloud sync such as Xiaomi Cloud, the cloud may restore a duplicate copy.</string>
     <string name="move_write_cancelled_toast">Nothing was moved, your selection is still pending</string>
     <string name="move_write_request_failed_toast">The system refused to prepare this move. Nothing was changed; try the fast and silent move method in Settings.</string>
+    <string name="permanent_delete_cancelled_toast">Nothing was deleted, your selection is still pending</string>
+    <string name="delete_request_failed_toast">The system refused to prepare this delete. Nothing was deleted and your selection is still pending.</string>
     <string name="changes_applied_partial">%1$d applied, %2$d kept in the queue</string>
 
     <!-- Trash -->

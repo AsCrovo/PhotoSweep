@@ -31,8 +31,10 @@ import org.junit.Test
  *  - `MEDIA_STORE_ATOMIC` asks for the media write grant **once**, and only when something can
  *    actually be moved atomically;
  *  - `DIRECT_FILE` asks for nothing, so the silent mode really is silent;
- *  - a mixed move+delete batch grants its writes before raising the trash dialog;
- *  - cancelling the write request never degrades to a file-level move.
+ *  - a mixed move+delete batch grants its writes before raising the delete dialog;
+ *  - `PERMANENT` raises a platform delete request on Android 11+ instead of deleting at the file
+ *    level, because only the platform grant stops a cloud album from restoring the photo;
+ *  - cancelling any request never degrades to a file-level operation.
  */
 class ApplyPipelinePolicyTest {
 
@@ -42,14 +44,16 @@ class ApplyPipelinePolicyTest {
         sdkInt: Int = 33,
         atomicMoveCount: Int = 0,
         degradedMoveCount: Int = 0,
-        deleteCount: Int = 0
+        deleteCount: Int = 0,
+        requestableDeleteCount: Int = deleteCount
     ) = ApplyPipelinePolicy.Input(
         moveMode = moveMode,
         deleteMode = deleteMode,
         sdkInt = sdkInt,
         atomicMoveCount = atomicMoveCount,
         degradedMoveCount = degradedMoveCount,
-        deleteCount = deleteCount
+        deleteCount = deleteCount,
+        requestableDeleteCount = requestableDeleteCount
     )
 
     // ---------------------------------------------------------- the first step
@@ -78,11 +82,11 @@ class ApplyPipelinePolicyTest {
     }
 
     @Test
-    fun `system trash without moves asks for the trash dialog first`() {
+    fun `system trash without moves asks for the delete dialog first`() {
         val step = ApplyPipelinePolicy.firstStep(
             input(deleteMode = DeleteMode.SYSTEM_TRASH, deleteCount = 2)
         )
-        assertEquals(ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH, step)
+        assertEquals(ApplyPipelinePolicy.Step.REQUEST_DELETE, step)
     }
 
     @Test
@@ -94,11 +98,49 @@ class ApplyPipelinePolicyTest {
     }
 
     @Test
-    fun `permanent deletes show no dialog`() {
+    fun `a permanent delete asks for the delete request on Android 11+`() {
+        // The fix: a permanent delete is no longer a silent `ContentResolver.delete` / `File.delete`.
         val step = ApplyPipelinePolicy.firstStep(
             input(deleteMode = DeleteMode.PERMANENT, deleteCount = 2)
         )
+        assertEquals(ApplyPipelinePolicy.Step.REQUEST_DELETE, step)
+        assertTrue(
+            input(deleteMode = DeleteMode.PERMANENT, deleteCount = 2).needsPermanentDeleteRequest
+        )
+    }
+
+    @Test
+    fun `a permanent delete shows no dialog on API 29`() {
+        // No `createDeleteRequest` below Android 11: the mode still deletes, just at the file level.
+        val step = ApplyPipelinePolicy.firstStep(
+            input(sdkInt = 29, deleteMode = DeleteMode.PERMANENT, deleteCount = 2)
+        )
         assertEquals(ApplyPipelinePolicy.Step.EXECUTE, step)
+        assertFalse(input(sdkInt = 29, deleteMode = DeleteMode.PERMANENT, deleteCount = 2).needsDeleteRequest)
+    }
+
+    @Test
+    fun `a purely unindexed delete batch raises no dialog`() {
+        // Both request builders reject a batch with no media item in it, so a dialog could only fail.
+        val unindexed = input(
+            deleteMode = DeleteMode.PERMANENT,
+            deleteCount = 3,
+            requestableDeleteCount = 0
+        )
+        assertEquals(ApplyPipelinePolicy.Step.EXECUTE, ApplyPipelinePolicy.firstStep(unindexed))
+        assertFalse(unindexed.needsDeleteRequest)
+        assertTrue(unindexed.hasDeletes)
+    }
+
+    @Test
+    fun `a partly indexed delete batch still raises the dialog`() {
+        val mixed = input(
+            deleteMode = DeleteMode.SYSTEM_TRASH,
+            deleteCount = 3,
+            requestableDeleteCount = 2
+        )
+        assertEquals(ApplyPipelinePolicy.Step.REQUEST_DELETE, ApplyPipelinePolicy.firstStep(mixed))
+        assertTrue(mixed.needsDeleteRequest)
     }
 
     @Test
@@ -137,8 +179,12 @@ class ApplyPipelinePolicyTest {
             ApplyPipelinePolicy.firstStep(input(sdkInt = 30, atomicMoveCount = 1))
         )
         assertEquals(
-            ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH,
+            ApplyPipelinePolicy.Step.REQUEST_DELETE,
             ApplyPipelinePolicy.firstStep(input(sdkInt = 30, deleteMode = DeleteMode.SYSTEM_TRASH, deleteCount = 1))
+        )
+        assertEquals(
+            ApplyPipelinePolicy.Step.REQUEST_DELETE,
+            ApplyPipelinePolicy.firstStep(input(sdkInt = 30, deleteMode = DeleteMode.PERMANENT, deleteCount = 1))
         )
     }
 
@@ -148,8 +194,15 @@ class ApplyPipelinePolicyTest {
     fun `a mixed batch grants its moves before its deletes`() {
         val mixed = input(deleteMode = DeleteMode.SYSTEM_TRASH, atomicMoveCount = 2, deleteCount = 1)
         assertEquals(ApplyPipelinePolicy.Step.REQUEST_MOVE_WRITE, ApplyPipelinePolicy.firstStep(mixed))
-        // Only after the write request was granted does the trash dialog come up.
-        assertEquals(ApplyPipelinePolicy.Step.REQUEST_SYSTEM_TRASH, ApplyPipelinePolicy.stepAfterMoveGrant(mixed))
+        // Only after the write request was granted does the delete dialog come up.
+        assertEquals(ApplyPipelinePolicy.Step.REQUEST_DELETE, ApplyPipelinePolicy.stepAfterMoveGrant(mixed))
+    }
+
+    @Test
+    fun `a mixed batch with a permanent delete also grants moves first`() {
+        val mixed = input(deleteMode = DeleteMode.PERMANENT, atomicMoveCount = 2, deleteCount = 1)
+        assertEquals(ApplyPipelinePolicy.Step.REQUEST_MOVE_WRITE, ApplyPipelinePolicy.firstStep(mixed))
+        assertEquals(ApplyPipelinePolicy.Step.REQUEST_DELETE, ApplyPipelinePolicy.stepAfterMoveGrant(mixed))
     }
 
     @Test
@@ -164,6 +217,17 @@ class ApplyPipelinePolicyTest {
         assertEquals(ApplyPipelinePolicy.Step.EXECUTE, ApplyPipelinePolicy.stepAfterMoveGrant(mixed))
     }
 
+    @Test
+    fun `a mixed batch whose deletes are all unindexed executes after the move grant`() {
+        val mixed = input(
+            deleteMode = DeleteMode.SYSTEM_TRASH,
+            atomicMoveCount = 2,
+            deleteCount = 2,
+            requestableDeleteCount = 0
+        )
+        assertEquals(ApplyPipelinePolicy.Step.EXECUTE, ApplyPipelinePolicy.stepAfterMoveGrant(mixed))
+    }
+
     // -------------------------------------------------------------- cancelling
 
     @Test
@@ -173,59 +237,11 @@ class ApplyPipelinePolicyTest {
         assertEquals(ApplyPipelinePolicy.Step.NOTHING_TO_DO, ApplyPipelinePolicy.stepAfterMoveCancelled())
     }
 
-    // ---------------------------------------------------------------- scanning
-
     @Test
-    fun `only file level moves are scanned and each path only once`() {
-        val scans = ApplyPipelinePolicy.scanPathsForFileMoves(
-            listOf(
-                ApplyPipelinePolicy.FileMovedItem(
-                    sourcePath = "/a/IMG_1.jpg",
-                    resultingPath = "/b/IMG_1.jpg",
-                    succeeded = true,
-                    usedFileLevelMove = true
-                ),
-                // An atomic move must not be scanned again: that would be the double provider write.
-                ApplyPipelinePolicy.FileMovedItem(
-                    sourcePath = "/a/IMG_2.jpg",
-                    resultingPath = "/b/IMG_2.jpg",
-                    succeeded = true,
-                    usedFileLevelMove = false
-                ),
-                // A failed move is not scanned: its old path still holds the file.
-                ApplyPipelinePolicy.FileMovedItem(
-                    sourcePath = "/a/IMG_3.jpg",
-                    resultingPath = "/b/IMG_3.jpg",
-                    succeeded = false,
-                    usedFileLevelMove = true
-                )
-            )
-        )
-        assertEquals(listOf("/a/IMG_1.jpg", "/b/IMG_1.jpg"), scans)
-    }
-
-    @Test
-    fun `an empty batch scans nothing`() {
-        assertTrue(ApplyPipelinePolicy.scanPathsForFileMoves(emptyList()).isEmpty())
-    }
-
-    @Test
-    fun `the same path twice is scanned once`() {
-        val scans = ApplyPipelinePolicy.scanPathsForFileMoves(
-            listOf(
-                ApplyPipelinePolicy.FileMovedItem("/a/x.jpg", "/b/x.jpg", succeeded = true, usedFileLevelMove = true),
-                ApplyPipelinePolicy.FileMovedItem("/b/x.jpg", "/c/x.jpg", succeeded = true, usedFileLevelMove = true)
-            )
-        )
-        assertEquals(listOf("/a/x.jpg", "/b/x.jpg", "/c/x.jpg"), scans)
-    }
-
-    @Test
-    fun `blank paths are dropped from the scan request`() {
-        val scans = ApplyPipelinePolicy.scanPathsForFileMoves(
-            listOf(ApplyPipelinePolicy.FileMovedItem("", "  ", succeeded = true, usedFileLevelMove = true))
-        )
-        assertTrue(scans.isEmpty())
+    fun `cancelling a delete request never degrades either`() {
+        // Same rule for deletes: a cancelled `createDeleteRequest` must not become `File.delete()`,
+        // which is exactly what a cloud album reads as data loss and repairs by restoring the photo.
+        assertEquals(ApplyPipelinePolicy.Step.NOTHING_TO_DO, ApplyPipelinePolicy.stepAfterDeleteCancelled())
     }
 
     // ---------------------------------------------------------------- shortcuts
@@ -249,5 +265,22 @@ class ApplyPipelinePolicyTest {
         assertEquals(5, full.moveCount)
         assertTrue(full.hasMoves)
         assertTrue(full.hasDeletes)
+    }
+
+    @Test
+    fun `only one delete mode is ever requested at a time`() {
+        listOf(DeleteMode.APP_TRASH, DeleteMode.SYSTEM_TRASH, DeleteMode.PERMANENT).forEach { mode ->
+            val configured = input(deleteMode = mode, deleteCount = 2)
+            val requested = configured.needsSystemTrashRequest to configured.needsPermanentDeleteRequest
+            assertFalse("mode $mode requested both kinds", requested.first && requested.second)
+        }
+    }
+
+    @Test
+    fun `a delete request is never raised without a delete`() {
+        DeleteMode.entries.forEach { mode ->
+            val configured = input(deleteMode = mode, deleteCount = 0, requestableDeleteCount = 0)
+            assertFalse("mode $mode", configured.needsDeleteRequest)
+        }
     }
 }

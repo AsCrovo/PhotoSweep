@@ -60,6 +60,19 @@ interface MediaRepository {
         targetFolderId: String,
         scanNow: Boolean = true
     ): MediaItem?
+    /**
+     * Deletes [items] at the resolver/file level and reports whether the whole batch succeeded.
+     *
+     * **Not used by the swiper's delete pipeline any more, and that is deliberate.** On Android 11+
+     * `ContentResolver.delete(… "_ID IN (…)" …)` is refused for media this app did not create, and
+     * the old fallback to `File.delete()` is exactly what makes a cloud-synced album (Xiaomi /
+     * HyperOS, Google Photos) treat the photo as "lost locally" and download it again. The pipeline
+     * now goes through `MediaDeleteRepository` + `MediaStore.createDeleteRequest` /
+     * `createTrashRequest` instead (see `DeleteRequestPolicy`).
+     *
+     * Kept because it is still a reasonable primitive for callers that own the media they delete;
+     * do not route a user-visible "delete this photo from my album" through it.
+     */
     suspend fun deleteMedia(items: List<MediaItem>): Boolean
     /**
      * File-level batch move; scans once at the end and only for the items that actually moved.

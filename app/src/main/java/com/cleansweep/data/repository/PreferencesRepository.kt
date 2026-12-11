@@ -18,6 +18,7 @@
 package com.cleansweep.data.repository
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -26,6 +27,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cleansweep.domain.mover.DeleteModeCodec
 import com.cleansweep.domain.mover.MoveModeCodec
 import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
@@ -107,20 +109,45 @@ enum class ExternalNewMediaStrategy {
 /**
  * What actually happens to a photo the user swipes away.
  *
- * [APP_TRASH] is the default: the file is moved into a hidden `.PhotoSweepTrash` folder that
- * carries a `.nomedia` marker, so no system or vendor gallery can see it, and PhotoSweep can
- * restore it to its original path for 30 days. [SYSTEM_TRASH] hands the batch to the Android
- * 11+ system recycle bin through a single `MediaStore.createTrashRequest`, which shows one
- * platform confirmation dialog. [PERMANENT] deletes the file outright.
+ * [SYSTEM_TRASH] is the default from Android 11 on: the batch goes to the platform recycle bin
+ * through one `MediaStore.createTrashRequest`, so MediaProvider performs the deletion itself and a
+ * cloud-synced album (Xiaomi / HyperOS Gallery, Google Photos) sees a normal deletion instead of a
+ * missing file it should repair. On API 29 - which has no system bin - the default stays [APP_TRASH].
+ * See [com.cleansweep.domain.mover.DeleteModeCodec] for the rule and the reasoning.
+ *
+ * [APP_TRASH] is the fast, silent option: the file is moved into a hidden `.PhotoSweepTrash` folder
+ * that carries a `.nomedia` marker, so no system or vendor gallery can see it, and PhotoSweep can
+ * restore it to its original path for 30 days. It stays available on every API level, both as an
+ * explicit choice and as the API 29 default, and the in-app bin keeps working for photos that are
+ * already inside it.
+ *
+ * [PERMANENT] deletes the file outright. From Android 11 on it goes through a single
+ * `MediaStore.createDeleteRequest` (cloud-safe, no restore, not recoverable); on API 29 it falls back
+ * to `ContentResolver.delete` plus a verified file-level delete.
  */
 enum class DeleteMode {
-    /** Move into the in-app hidden recycle bin. No system dialog at all. */
+    /**
+     * Move into the in-app hidden recycle bin. No system dialog at all.
+     *
+     * Fast and silent, but **not** cloud-sync safe: from the provider's point of view the file simply
+     * vanished, which is what makes Xiaomi Cloud and friends restore it.
+     */
     APP_TRASH,
 
-    /** Hand the batch to the Android system recycle bin (API 30+; falls back to [APP_TRASH]). */
+    /**
+     * Hand the batch to the Android system recycle bin (API 30+; falls back to [APP_TRASH]).
+     *
+     * Default from Android 11 on. One platform confirmation per batch, and the photo stays
+     * recoverable from the gallery's own recycle bin.
+     */
     SYSTEM_TRASH,
 
-    /** Delete the original file immediately. Not recoverable. */
+    /**
+     * Delete the original file immediately. Not recoverable.
+     *
+     * From Android 11 on this is a `MediaStore.createDeleteRequest` batch (one confirmation,
+     * cloud-safe); on API 29 a resolver delete plus a verified file-level delete.
+     */
     PERMANENT
 }
 
@@ -498,14 +525,23 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
+    /**
+     * The delete mode, with the API-aware default applied.
+     *
+     * A missing or unreadable value resolves through [DeleteModeCodec], which picks `SYSTEM_TRASH` on
+     * Android 11+ and `APP_TRASH` on API 29. The old code hard-coded `APP_TRASH` in three places
+     * (here and in both ViewModels' `stateIn`), so the cloud-sync bug came back for every user who
+     * never opened the settings screen. A value the user really picked is always returned unchanged -
+     * including `APP_TRASH` on a modern device, because changing a default must not override a
+     * deliberate choice.
+     *
+     * `Build.VERSION.SDK_INT` is read here rather than injected so the repository keeps its single
+     * constructor parameter; [DeleteModeCodec] takes it as an argument so the rule itself is unit
+     * tested without a device.
+     */
     val deleteModeFlow: Flow<DeleteMode> = context.dataStore.data
         .map { preferences ->
-            val modeName = preferences[PreferencesKeys.DELETE_MODE] ?: DeleteMode.APP_TRASH.name
-            try {
-                DeleteMode.valueOf(modeName)
-            } catch (e: IllegalArgumentException) {
-                DeleteMode.APP_TRASH
-            }
+            DeleteModeCodec.decode(preferences[PreferencesKeys.DELETE_MODE], Build.VERSION.SDK_INT)
         }
 
     /**
