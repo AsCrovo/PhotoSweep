@@ -85,6 +85,16 @@ sealed class QueueItemStatus {
         const val PRIORITY_APPLIED = 2
         const val PRIORITY_PENDING = 3
 
+        // The persisted decision vocabulary, as plain strings: this file is pure domain and must not
+        // depend on the Room entity module. The values are identical to `MediaDecision`'s.
+        private const val DECISION_KEEP = "KEEP"
+        private const val DECISION_DELETE = "DELETE"
+        private const val DECISION_MOVE = "MOVE"
+
+        /** Plan A-1: a swipe queued but not executed. Shows as "pending", never as "applied". */
+        private const val DECISION_PENDING_DELETE = "PENDING_DELETE"
+        private const val DECISION_PENDING_MOVE = "PENDING_MOVE"
+
         /**
          * Picks the status that should be shown when several sources describe the same photo.
          * Ties keep [candidate] only when it strictly outranks [current].
@@ -98,6 +108,11 @@ sealed class QueueItemStatus {
 
         /**
          * The status to show for a photo that is on screen but not otherwise known.
+         *
+         * Plan A-1: the two `PENDING_*` decision strings are queued-but-unapplied swipes and map to
+         * the *pending* pill, never to "applied". Before they existed, a task opened after a process
+         * kill either hid the photo (it looked final) or - on the jump sheet - would have claimed it
+         * was already deleted. Both were wrong: the file is still in the album.
          */
         fun of(
             pendingAction: PendingStatusKind?,
@@ -112,9 +127,12 @@ sealed class QueueItemStatus {
                 PendingStatusKind.MOVE -> PendingMove(targetFolderName.orEmpty())
             }
             val fromDecision = when (decision) {
-                "KEEP" -> AppliedKeep
-                "DELETE" -> AppliedDelete
-                "MOVE" -> AppliedMove(targetFolderName.orEmpty())
+                DECISION_KEEP -> AppliedKeep
+                DECISION_DELETE -> AppliedDelete
+                DECISION_MOVE -> AppliedMove(targetFolderName.orEmpty())
+                // A queued swipe restored from Room: it is still waiting, so it is pending.
+                DECISION_PENDING_DELETE -> PendingDelete
+                DECISION_PENDING_MOVE -> PendingMove(targetFolderName.orEmpty())
                 else -> null
             }
             val base = pick(fromDecision, fromPending)

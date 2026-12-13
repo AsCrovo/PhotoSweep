@@ -70,6 +70,7 @@ import com.cleansweep.domain.mover.BatchSettlementPolicy
 import com.cleansweep.domain.mover.DeleteModeCodec
 import com.cleansweep.domain.mover.DeleteRequestPolicy
 import com.cleansweep.domain.mover.MoveModeCodec
+import com.cleansweep.domain.mover.SettlementPersistencePolicy
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.domain.search.PendingStatus
@@ -80,10 +81,13 @@ import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.domain.swiper.ExternalRemovalFilter
 import com.cleansweep.domain.swiper.PendingChangePolicy
+import com.cleansweep.domain.swiper.PendingRecoveryPolicy
 import com.cleansweep.domain.swiper.ProgressSourcePolicy
 import com.cleansweep.domain.swiper.SkipMergePolicy
+import com.cleansweep.domain.swiper.SwipePersistencePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
+import com.cleansweep.domain.task.TaskCompletionPolicy
 import com.cleansweep.domain.trace.AcgTraceIntentContract
 import com.cleansweep.domain.trace.AcgTraceIntentFactory
 import com.cleansweep.domain.trace.AcgTraceTargetResolver
@@ -117,6 +121,8 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import java.io.File
@@ -265,8 +271,41 @@ data class SwiperUiState(
     val itemStatusByPath: Map<String, QueueItemStatus> = emptyMap(),
 
     /** The item whose row had its action menu opened from the summary sheet, if any. */
-    val summaryActionMenuPath: String? = null
+    val summaryActionMenuPath: String? = null,
+
+    // ----- Plan A-1: non-modal recovery banner -----
+    /**
+     * Whether the "we restored your unapplied swipes" strip was raised by the last task load.
+     *
+     * Non-modal by design: the user may keep swiping, review the batch, or throw it away. It is never
+     * a dialog, because losing focus to a modal on task open is exactly the interruption this app
+     * avoids everywhere else.
+     */
+    val showRecoveryBanner: Boolean = false,
+    /** How many queued swipes were restored from the database. */
+    val recoveredPendingCount: Int = 0,
+    /** How many of them delete a photo. */
+    val recoveredDeleteCount: Int = 0,
+    /** How many of them move a photo. */
+    val recoveredMoveCount: Int = 0,
+    /**
+     * Photos sent back to the queue because their move destination disappeared.
+     *
+     * Reported separately because the user has to pick a new folder for them - and because a silent
+     * re-queue would hide that the folder they deleted is gone.
+     */
+    val recoveredMissingMoveTargetCount: Int = 0
 ) {
+
+    /**
+     * True while the recovery strip has something to say.
+     *
+     * Collapses by itself as soon as the batch is gone (applied, reverted or discarded), which is
+     * what makes "nothing pending any more" close the banner without an extra state write.
+     */
+    val isRecoveryBannerVisible: Boolean
+        get() = showRecoveryBanner &&
+            (pendingChanges.isNotEmpty() || recoveredMissingMoveTargetCount > 0)
 
     /** True when the photo in front of the user still wears the "NEW" badge. */
     val currentItemIsNewExternal: Boolean
@@ -471,6 +510,21 @@ class SwiperViewModel @Inject constructor(
     private var pendingDeleteBatch: PendingDeleteBatch? = null
 
     /**
+     * Serialises every write to `task_media_states`.
+     *
+     * Plan A-1 made the order of those writes load-bearing: a swipe writes `PENDING_*`, settling the
+     * batch *clears* the old path and then writes the final decision, and a discard clears by
+     * decision. Each of those runs in its own coroutine, so without a lock a slow `saveState` could
+     * land after the `clearStates` that was supposed to replace it - re-creating exactly the ghost row
+     * the fix removes. The mutex is fair (FIFO), so the writes happen in the order the user asked.
+     */
+    private val taskStateMutex = Mutex()
+
+    /** Runs [block] under the task-state write lock. */
+    private suspend fun <T> withTaskStateLock(block: suspend () -> T): T =
+        taskStateMutex.withLock { block() }
+
+    /**
      * Batch frozen while the Android 11+ media write-request dialog is open (plan A).
      *
      * Holds the already validated changes and the plan, because nothing may be written before the
@@ -630,12 +684,18 @@ class SwiperViewModel @Inject constructor(
         if (currentState.pendingChanges.isNotEmpty()) {
             val validChanges = fileOperationsHelper.filterExistingFiles(currentState.pendingChanges)
             if (validChanges.size != currentState.pendingChanges.size) {
+                // Plan A-1: the vanished photos must not keep their `PENDING_*` rows either, or the
+                // next recovery pass would resurrect them as cards whose file does not exist.
+                val vanishedPaths = currentState.pendingChanges
+                    .map { it.itemPath }
+                    .toSet() - validChanges.map { it.itemPath }.toSet()
                 _uiState.update { state ->
                     state.withPendingChanges(validChanges)
                 }
                 savedStateHandle["pendingChanges"] = validChanges
                     .takeIf { it.isNotEmpty() }
                     ?.let { ArrayList(it) }
+                clearTaskDecisions(vanishedPaths)
                 if (toastToShow == null) {
                     toastToShow = context.getString(R.string.refreshed_external_changes)
                 }
@@ -838,6 +898,9 @@ class SwiperViewModel @Inject constructor(
                             groupedMoves = summary.groupedMoves
                         )
                     }
+                    // Plan A-1: a photo that vanished must not leave a `PENDING_*` row behind, or the
+                    // next recovery pass would rebuild a card whose file does not exist.
+                    clearTaskDecisions(deletedIds)
                     refreshQueueItemStatuses()
                 }
             }
@@ -1126,6 +1189,19 @@ class SwiperViewModel @Inject constructor(
                     .filter { it.decision == MediaDecision.MOVE }
                     .mapNotNull { state -> state.targetBucketPath?.let { state.mediaPath to it } }
                     .toMap()
+                // Plan A-1: a swipe that was never applied is *not* a final decision. Before this
+                // split existed, those rows were written as DELETE / MOVE and filtered the photos out
+                // of the queue here - a process kill then lost every unapplied swipe for good.
+                val storedPendingStates = states.filter { MediaDecision.isPendingExecution(it.decision) }
+                // Pending swipes also have to paint a pill on the jump sheet even before they are
+                // rebuilt into the batch below (an orphaned row or a failed move destination must not
+                // read as "already deleted").
+                taskDecisionByPath = taskDecisionByPath +
+                    storedPendingStates.associate { it.mediaPath to it.decision }
+                taskMoveTargetByPath = taskMoveTargetByPath +
+                    storedPendingStates
+                        .filter { it.decision == MediaDecision.PENDING_MOVE }
+                        .mapNotNull { state -> state.targetBucketPath?.let { state.mediaPath to it } }
                 // Skipped-but-not-final photos are loaded back into the "review later" bucket, so the
                 // "review skipped" action and the completion panel keep working after a restart.
                 val restoredSkips = states
@@ -1156,6 +1232,23 @@ class SwiperViewModel @Inject constructor(
                 }
                 if (taskId > 0L) {
                     restoredNewExternalPaths = states.filter { it.isNewExternal }.map { it.mediaPath }.toSet()
+                }
+
+                // ----- Plan A-1: rebuild the unapplied batch from Room -----
+                // Runs *before* the queue is streamed, so `committedPaths()` already knows about the
+                // restored swipes and does not offer the same photo a second time.
+                if (storedPendingStates.isNotEmpty()) {
+                    restoreUnappliedBatch(storedPendingStates)
+                } else if (_uiState.value.pendingChanges.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            showRecoveryBanner = false,
+                            recoveredPendingCount = 0,
+                            recoveredDeleteCount = 0,
+                            recoveredMoveCount = 0,
+                            recoveredMissingMoveTargetCount = 0
+                        )
+                    }
                 }
 
                 var initialItemFound = false
@@ -1208,7 +1301,12 @@ class SwiperViewModel @Inject constructor(
                             if (fallbackIndex != -1) {
                                 showItem(fallbackIndex)
                             } else {
-                                val finished = queued.isNotEmpty() && queued.all { it.id in committed }
+                                // Plan A-1: "every photo is committed" is only "finished" when
+                                // nothing is waiting in the apply sheet. With a restored batch the
+                                // queue is exhausted but the work is not done.
+                                val finished = queued.isNotEmpty() &&
+                                    queued.all { it.id in committed } &&
+                                    _uiState.value.pendingChanges.isEmpty()
                                 _uiState.update {
                                     it.copy(
                                         isLoading = false,
@@ -1285,6 +1383,183 @@ class SwiperViewModel @Inject constructor(
             // The queue is known now: let the jump sheet paint a status pill for every row.
             refreshQueueItemStatuses()
         }
+    }
+
+    /**
+     * Rebuilds the "queued but never applied" batch from the task's own state rows (plan A-1).
+     *
+     * This is the other half of the fix whose first half is `persistPendingDecision()`: a swipe now
+     * stores `PENDING_DELETE` / `PENDING_MOVE`, and this method turns those rows back into real
+     * `PendingChange` entries, so "swipe a few photos, clear the app from recents, open the task
+     * again" lands on the summary sheet with the same batch instead of losing it.
+     *
+     * The decision logic is in [PendingRecoveryPolicy] (unit tested); this method only supplies the
+     * two facts the policy cannot know - whether the photo still exists and whether a move
+     * destination is still a directory - and then performs the cleanups the policy asked for.
+     *
+     * Failures are logged rather than thrown: a broken recovery must never stop the queue from
+     * loading, or the user would be locked out of a task they can still work on.
+     */
+    private suspend fun restoreUnappliedBatch(storedPendingStates: List<TaskMediaStateEntity>) {
+        val taskId = currentTaskId
+        if (taskId <= 0L || storedPendingStates.isEmpty()) return
+
+        try {
+            // Resolve the photos straight from their paths. Deliberately *not* a full album stream:
+            // this runs while `loadTaskMedia()` is about to stream the same albums, and
+            // `getMediaItemsFromPaths` already answers the only question the policy asks (does the
+            // file still exist), for a handful of paths instead of a 13'000 photo album.
+            val availableItems = withContext(Dispatchers.IO) {
+                mediaRepository.getMediaItemsFromPaths(storedPendingStates.map { it.mediaPath })
+                    .associateBy { it.id }
+            }
+
+            val inMemoryChanges = _uiState.value.pendingChanges
+            // Resolve every move destination once, off the main thread, before the pure policy runs:
+            // the policy is synchronous on purpose (it is the unit-tested part), so the file system
+            // questions are answered here.
+            val moveTargets = storedPendingStates
+                .filter { it.decision == MediaDecision.PENDING_MOVE }
+                .mapNotNull { it.targetBucketPath }
+                .toSet()
+            val existingMoveTargets: Set<String> = if (moveTargets.isEmpty()) {
+                emptySet()
+            } else {
+                withContext(Dispatchers.IO) {
+                    moveTargets.filter { target ->
+                        try {
+                            File(target).isDirectory
+                        } catch (e: SecurityException) {
+                            // Reading the path is refused: treat it as gone rather than re-queue a
+                            // move that would fail on apply.
+                            Log.w(logTag, "Cannot stat the move target '$target'.", e)
+                            false
+                        }
+                    }.toSet()
+                }
+            }
+
+            val result = PendingRecoveryPolicy.recover(
+                states = storedPendingStates.map { state ->
+                    PendingRecoveryPolicy.StoredState(
+                        mediaPath = state.mediaPath,
+                        decision = state.decision,
+                        targetBucketPath = state.targetBucketPath,
+                        updatedAt = state.updatedAt
+                    )
+                },
+                existing = inMemoryChanges.map { change ->
+                    PendingRecoveryPolicy.ExistingChange(
+                        mediaPath = change.itemPath,
+                        kind = change.action.toRecoveryKind(),
+                        targetFolderPath = (change.action as? SwiperAction.Move)?.targetFolderPath,
+                        timestamp = change.timestamp
+                    )
+                },
+                sourceExists = { path -> availableItems.containsKey(path) },
+                moveTargetIsDirectory = { target -> target != null && target in existingMoveTargets },
+                fallbackTimestampBase = System.currentTimeMillis()
+            )
+
+            // Rows whose photo or destination disappeared can never be applied: drop them so no
+            // phantom entry stays in the database. This is also what keeps the jump sheet honest.
+            if (result.pathsToClear.isNotEmpty()) {
+                taskRepository.clearStates(taskId, result.pathsToClear)
+                taskDecisionByPath = taskDecisionByPath - result.pathsToClear.toSet()
+                taskMoveTargetByPath = taskMoveTargetByPath - result.pathsToClear.toSet()
+                Log.d(
+                    logTag,
+                    "restoreUnappliedBatch: cleared ${result.orphanPaths.size} orphan row(s) and " +
+                        "${result.missingMoveTargetPaths.size} row(s) with a missing move target."
+                )
+            }
+
+            // Only the rows Room contributed are "restored"; entries still held in `SavedStateHandle`
+            // were already in the batch and must not be announced as recovered a second time.
+            val restoredCandidates = result.recovered.filterNot { it.fromMemory }
+            if (restoredCandidates.isEmpty()) {
+                // The batch survived in memory. Nothing was lost, so no strip - but a vanished move
+                // destination still deserves the explanation.
+                if (result.missingMoveTargetCount > 0) {
+                    _uiState.update {
+                        it.copy(
+                            showRecoveryBanner = true,
+                            recoveredPendingCount = 0,
+                            recoveredDeleteCount = 0,
+                            recoveredMoveCount = 0,
+                            recoveredMissingMoveTargetCount = result.missingMoveTargetCount
+                        )
+                    }
+                }
+                return
+            }
+
+            val recoveredChanges = restoredCandidates.mapNotNull { candidate ->
+                // `getMediaItemsFromPaths` only returns files that still exist, and the policy already
+                // filtered on `sourceExists`, so this is a "cannot happen" guard, not a real branch.
+                val item = availableItems[candidate.mediaPath] ?: return@mapNotNull null
+                // A PENDING_DELETE row does not record whether the swipe was a plain delete or a
+                // "screenshot then delete": the frame timestamp lives only in the UI action. Degrading
+                // to a plain delete is the only reconstruction that keeps the destructive half of the
+                // user's decision, which is what the row was written for.
+                val action = when (candidate.kind) {
+                    PendingRecoveryPolicy.Kind.KEEP -> SwiperAction.Keep(item)
+                    PendingRecoveryPolicy.Kind.DELETE -> SwiperAction.Delete(item)
+                    PendingRecoveryPolicy.Kind.MOVE ->
+                        SwiperAction.Move(item, candidate.targetFolderPath.orEmpty())
+                    PendingRecoveryPolicy.Kind.CONVERT -> SwiperAction.Screenshot(item)
+                    PendingRecoveryPolicy.Kind.CONVERT_AND_DELETE -> SwiperAction.Delete(item)
+                }
+                PendingChange(item = item, action = action, timestamp = candidate.timestamp)
+            }
+
+            if (recoveredChanges.isEmpty()) return
+
+            _uiState.update { currentState ->
+                currentState.withPendingChanges(
+                    // `upsertAll` keeps one change per photo, so a photo already in the batch from
+                    // memory can never end up in two summary sections.
+                    PendingChangePolicy.upsertAll(
+                        existing = currentState.pendingChanges,
+                        incoming = recoveredChanges,
+                        pathOf = PendingChange::itemPath
+                    )
+                ).copy(
+                    showRecoveryBanner = true,
+                    recoveredPendingCount = recoveredChanges.size,
+                    recoveredDeleteCount = restoredCandidates.count {
+                        it.kind == PendingRecoveryPolicy.Kind.DELETE ||
+                            it.kind == PendingRecoveryPolicy.Kind.CONVERT_AND_DELETE
+                    },
+                    recoveredMoveCount = restoredCandidates.count {
+                        it.kind == PendingRecoveryPolicy.Kind.MOVE
+                    },
+                    recoveredMissingMoveTargetCount = result.missingMoveTargetCount,
+                    // A restored batch means there is work left. The summary sheet is where the user
+                    // confirms it, but opening it unasked would hide the queue behind a sheet.
+                    isTaskCompleted = false
+                )
+            }
+            savedStateHandle["pendingChanges"] = ArrayList(_uiState.value.pendingChanges)
+            Log.d(
+                logTag,
+                "restoreUnappliedBatch: restored ${recoveredChanges.size} unapplied change(s) " +
+                    "(${result.pendingDeleteCount} delete, ${result.pendingMoveCount} move), " +
+                    "${result.missingSourceCount} photo(s) gone, " +
+                    "${result.missingMoveTargetCount} move target(s) gone."
+            )
+        } catch (e: Exception) {
+            Log.e(logTag, "restoreUnappliedBatch failed; the queue loads without the restored batch.", e)
+        }
+    }
+
+    /** The [PendingRecoveryPolicy.Kind] of one queued action. */
+    private fun SwiperAction.toRecoveryKind(): PendingRecoveryPolicy.Kind = when (this) {
+        is SwiperAction.Keep -> PendingRecoveryPolicy.Kind.KEEP
+        is SwiperAction.Delete -> PendingRecoveryPolicy.Kind.DELETE
+        is SwiperAction.Move -> PendingRecoveryPolicy.Kind.MOVE
+        is SwiperAction.Screenshot -> PendingRecoveryPolicy.Kind.CONVERT
+        is SwiperAction.ScreenshotAndDelete -> PendingRecoveryPolicy.Kind.CONVERT_AND_DELETE
     }
 
     private fun processSummaryLists(changes: List<PendingChange>, folderIdToNameMap: Map<String, String>): SummaryLists {
@@ -1441,7 +1716,10 @@ class SwiperViewModel @Inject constructor(
 
             // ----- Phase 2: remember the decision and the resume anchor right away -----
             if (change != null) {
-                persistDecision(change)
+                // Plan A-1: a swipe only *queues* the operation. Nothing has touched the disk yet, so
+                // the row has to say "pending" - writing DELETE / MOVE here is what made an
+                // unapplied swipe look finished after a process kill.
+                persistDecision(change, executed = false)
             } else if (skippedItem != null) {
                 // A photo set aside for later review is remembered as SKIP, but never as done: it
                 // shows up again through "review skipped items", also after the app was closed.
@@ -1458,40 +1736,54 @@ class SwiperViewModel @Inject constructor(
     }
 
     /**
-     * Writes the decision of one swiped item to the task, so closing the app never loses progress.
+     * Writes the decision of one swiped item to the task.
      *
-     * "Screenshot" is only a pending conversion of an item that stays where it is, so it is stored
-     * as [MediaDecision.SKIP]: the item is not final and will come back for review.
+     * @param executed `false` for a swipe that only *queues* an operation (plan A-1), `true` once the
+     *   batch was really applied. The distinction is the whole point of the fix: an unexecuted delete
+     *   must be stored as [MediaDecision.PENDING_DELETE], never as [MediaDecision.DELETE], because
+     *   the latter is indistinguishable from "the file is gone" when the task is reopened.
      */
-    private fun persistDecision(change: PendingChange) {
+    private fun persistDecision(change: PendingChange, executed: Boolean = true) {
         val taskId = currentTaskId
         if (taskId <= 0L) return
         val action = change.action
         val item = change.item
-        val decision: String
-        var target: String? = null
-        when (action) {
-            is SwiperAction.Keep -> decision = MediaDecision.KEEP
-            is SwiperAction.Delete -> decision = MediaDecision.DELETE
-            is SwiperAction.Move -> {
-                decision = MediaDecision.MOVE
-                target = action.targetFolderPath
-            }
-            is SwiperAction.Screenshot -> decision = MediaDecision.SKIP
-            is SwiperAction.ScreenshotAndDelete -> decision = MediaDecision.DELETE
-        }
+        // The mapping itself lives in [SwipePersistencePolicy] so every branch is unit tested; this
+        // method only adds the target album and keeps the in-memory mirrors in step.
+        val decision = SwipePersistencePolicy.decisionFor(
+            action = when (action) {
+                is SwiperAction.Keep -> SwipePersistencePolicy.Action.KEEP
+                is SwiperAction.Delete -> SwipePersistencePolicy.Action.DELETE
+                is SwiperAction.Move -> SwipePersistencePolicy.Action.MOVE
+                is SwiperAction.Screenshot -> SwipePersistencePolicy.Action.SCREENSHOT
+                is SwiperAction.ScreenshotAndDelete -> SwipePersistencePolicy.Action.SCREENSHOT_AND_DELETE
+            },
+            executed = executed
+        )
+        val target: String? = (action as? SwiperAction.Move)?.targetFolderPath
 
         viewModelScope.launch {
-            taskRepository.saveState(
-                taskId = taskId,
-                mediaPath = item.id,
-                mediaId = 0L,
-                decision = decision,
-                targetBucketPath = target
-            )
+            withTaskStateLock {
+                taskRepository.saveState(
+                    taskId = taskId,
+                    mediaPath = item.id,
+                    mediaId = 0L,
+                    decision = decision,
+                    targetBucketPath = target
+                )
+            }
             // Keep the local mirror in step so the queue does not offer the same photo twice.
             if (MediaDecision.isFinal(decision)) {
                 taskDecidedPaths = taskDecidedPaths + item.id
+                taskDecisionByPath = taskDecisionByPath + (item.id to decision)
+                if (target != null) {
+                    taskMoveTargetByPath = taskMoveTargetByPath + (item.id to target)
+                } else {
+                    taskMoveTargetByPath = taskMoveTargetByPath - item.id
+                }
+            } else if (MediaDecision.isPendingExecution(decision)) {
+                // Queued, not done: the jump sheet has to say "pending delete", and the photo must
+                // stay out of `taskDecidedPaths` so the progress bar and the task status stay honest.
                 taskDecisionByPath = taskDecisionByPath + (item.id to decision)
                 if (target != null) {
                     taskMoveTargetByPath = taskMoveTargetByPath + (item.id to target)
@@ -1517,13 +1809,15 @@ class SwiperViewModel @Inject constructor(
         val taskId = currentTaskId
         if (taskId <= 0L) return
         viewModelScope.launch {
-            taskRepository.saveState(
-                taskId = taskId,
-                mediaPath = item.id,
-                mediaId = 0L,
-                decision = MediaDecision.SKIP,
-                targetBucketPath = null
-            )
+            withTaskStateLock {
+                taskRepository.saveState(
+                    taskId = taskId,
+                    mediaPath = item.id,
+                    mediaId = 0L,
+                    decision = MediaDecision.SKIP,
+                    targetBucketPath = null
+                )
+            }
         }
     }
 
@@ -1542,10 +1836,105 @@ class SwiperViewModel @Inject constructor(
         taskDecisionByPath = taskDecisionByPath - paths
         taskMoveTargetByPath = taskMoveTargetByPath - paths
         viewModelScope.launch {
-            paths.forEach { path -> taskRepository.clearState(taskId, path) }
+            // One statement instead of one round trip per photo: discarding a 3'000 photo batch used
+            // to fire 3'000 deletes, and a kill in the middle left some rows behind.
+            withTaskStateLock { taskRepository.clearStates(taskId, paths) }
             persistTaskProgress()
         }
         refreshQueueItemStatuses()
+    }
+
+    /**
+     * Drops every unapplied swipe row of the task, in the database **and** in memory.
+     *
+     * This is what "discard" means (the summary sheet's cancel, the recovery banner's discard, the
+     * exit dialog and the queue's reset): the user keeps whatever they already applied, but nothing
+     * stays queued. The database half is unconditional - it deletes by *decision*, so a row the
+     * in-memory batch had already forgotten can never come back on the next launch.
+     *
+     * Suspending so the caller can await the cleanup before it navigates away or writes the task
+     * status; a fire-and-forget launch here would let the status be recomputed against rows that are
+     * still in the table.
+     *
+     * @param requeuePhotos when true the queue is re-positioned on the first photo that has to be
+     *   organized again.
+     */
+    private suspend fun discardAllPendingChanges(requeuePhotos: Boolean) {
+        val taskId = currentTaskId
+        val state = _uiState.value
+        val inMemoryPaths = state.pendingChanges.map { it.itemPath }
+        val inMemoryPathSet = inMemoryPaths.toSet()
+
+        // Every photo of the batch goes back to "not decided": a discarded keep must return to the
+        // queue just like a discarded delete, otherwise "discard all" would silently keep photos the
+        // user just decided not to keep after all.
+        taskDecidedPaths = taskDecidedPaths - inMemoryPathSet
+        taskDecisionByPath = taskDecisionByPath
+            .filterValues { !MediaDecision.isPendingExecution(it) } - inMemoryPathSet
+        taskMoveTargetByPath = taskMoveTargetByPath - inMemoryPathSet
+
+        _uiState.update { currentState ->
+            val emptyChanges = emptyList<PendingChange>()
+            val summary = processSummaryLists(emptyChanges, currentState.folderIdToNameMap)
+            savedStateHandle["pendingChanges"] = null
+
+            val nextState = currentState.copy(
+                pendingChanges = emptyChanges,
+                showSummarySheet = false,
+                isCurrentItemPendingConversion = false,
+                // Nothing is waiting any more, so the strip has nothing left to say.
+                showRecoveryBanner = false,
+                recoveredPendingCount = 0,
+                recoveredDeleteCount = 0,
+                recoveredMoveCount = 0,
+                recoveredMissingMoveTargetCount = 0,
+                error = null,
+                toDelete = summary.toDelete,
+                toKeep = summary.toKeep,
+                toConvert = summary.toConvert,
+                groupedMoves = summary.groupedMoves
+            )
+            if (!requeuePhotos) return@update nextState
+
+            // Only `sessionProcessedMediaIds` and the legacy set may keep a photo out of the queue
+            // here: everything that was merely *queued* has to be offered again.
+            val stillSettled = sessionProcessedMediaIds + legacyProcessedIds
+            val firstUnprocessedIndex = currentState.allMediaItems
+                .indexOfFirst { it.id !in stillSettled && it.id !in taskDecidedPaths }
+
+            if (firstUnprocessedIndex != -1) {
+                nextState.copy(
+                    sessionSkippedMediaIds = emptySet(),
+                    currentItem = currentState.allMediaItems[firstUnprocessedIndex],
+                    currentIndex = firstUnprocessedIndex,
+                    isSortingComplete = false,
+                    videoPlaybackPosition = 0L,
+                    videoPlaybackSpeed = _defaultVideoSpeed,
+                    isVideoMuted = true
+                )
+            } else {
+                nextState.copy(
+                    sessionSkippedMediaIds = emptySet(),
+                    currentItem = null,
+                    isSortingComplete = true
+                )
+            }
+        }
+
+        if (taskId > 0L) {
+            withContext(NonCancellable) {
+                withTaskStateLock {
+                    // Defence in depth: by decision first, then whatever the batch still named, in
+                    // case an older build left a row with a stale value.
+                    taskRepository.clearStatesWithDecisions(taskId, MediaDecision.PENDING_EXECUTION_DECISIONS)
+                    if (inMemoryPaths.isNotEmpty()) {
+                        taskRepository.clearStates(taskId, inMemoryPaths)
+                    }
+                }
+            }
+        }
+        refreshQueueItemStatuses()
+        persistTaskProgress()
     }
 
     /**
@@ -1560,35 +1949,49 @@ class SwiperViewModel @Inject constructor(
         val state = _uiState.value
         val anchor = state.currentItem?.id ?: state.allMediaItems.lastOrNull()?.id
         val total = state.allMediaItems.size.takeIf { it > 0 } ?: state.totalCount
-        // Count only what was decided for good: persisted task decisions, this session's swipes and
-        // (in taskless mode only) the legacy "remember organized media" set, which also hides items
-        // from the queue.
-        // Photos skipped for later review stay out of the counter on purpose - they are still
-        // waiting for a decision, so showing them as "processed" would overstate the progress and
-        // would leave a misleading number behind after the app is closed.
-        val settled = taskDecidedPaths +
-            state.pendingChanges.map { it.item.id } +
-            legacyProcessedIds
+        // Plan A-1: count only what is **final**. The photos waiting in `state.pendingChanges` used to
+        // be added here, so a task whose every photo was still sitting in the apply sheet reported
+        // "12 / 12 processed" - and `COMPLETED` - before a single file had been touched.
+        // Photos skipped for later review stay out of the counter for the same reason: they are still
+        // waiting for a decision, so showing them as processed would overstate the progress.
+        val settled = taskDecidedPaths + legacyProcessedIds
         val processed = if (state.allMediaItems.isNotEmpty()) {
             state.allMediaItems.count { it.id in settled }
         } else {
             settled.size
         }.coerceIn(0, maxOf(total, 0))
-        val status = when {
-            completed -> TaskStatus.COMPLETED
-            // The queue ran dry: every photo either got a final decision or was skipped for later
-            // review, so there is nothing left to swipe and the task counts as finished.
-            state.isSortingComplete && total > 0 -> TaskStatus.COMPLETED
-            processed >= total && total > 0 -> TaskStatus.COMPLETED
-            else -> TaskStatus.ACTIVE
-        }
-        // When the queue runs out, everything this task can still review is done; show a full bar
-        // instead of a gap left by media that had already been organized before the task existed.
-        val reportedProcessed = if (status == TaskStatus.COMPLETED) maxOf(processed, total) else processed
+        val pendingInMemory = state.pendingChanges.size
+        // Mirrored from the writes this session made; the database is asked as well below, because a
+        // row written by an older build has no in-memory counterpart to vouch for it.
+        val pendingMirrored = taskDecisionByPath.values.count { MediaDecision.isPendingExecution(it) }
 
         viewModelScope.launch {
-            // Fix 2: the write must survive the screen going away, otherwise leaving the swiper
-            // right after a swipe leaves the to-do list showing a stale counter.
+            // The authoritative answer to "is anything still waiting to be applied": asked right
+            // before the status is written, so a `PENDING_*` row can never be outvoted by an
+            // optimistic in-memory counter.
+            val pendingInRoom = try {
+                taskRepository.countStatesWithDecisions(taskId, MediaDecision.PENDING_EXECUTION_DECISIONS)
+            } catch (e: Exception) {
+                Log.w(logTag, "Could not count the unapplied rows of task $taskId.", e)
+                pendingMirrored
+            }
+            // A task is only finished when the queue is exhausted *and* nothing is waiting to be
+            // applied: reaching the end of the queue with a non-empty batch means the summary sheet is
+            // about to ask the user to confirm, not that the work is done.
+            val status = TaskCompletionPolicy.resolveStatus(
+                isQueueExhausted = state.isSortingComplete,
+                pendingChangeCount = pendingInMemory,
+                storedPendingCount = maxOf(pendingInRoom, pendingMirrored),
+                processed = processed,
+                total = total,
+                forceCompleted = completed
+            )
+            // When the queue runs out, everything this task can still review is done; show a full bar
+            // instead of a gap left by media that had already been organized before the task existed.
+            val reportedProcessed = TaskCompletionPolicy.reportedProcessed(processed, total, status)
+
+            // Fix 2: the write must survive the screen going away, otherwise leaving the swiper right
+            // after a swipe leaves the to-do list showing a stale counter.
             withContext(NonCancellable) {
                 taskRepository.updateProgress(
                     taskId = taskId,
@@ -1992,9 +2395,9 @@ class SwiperViewModel @Inject constructor(
         }
         savedStateHandle["pendingChanges"] = ArrayList(_uiState.value.pendingChanges)
         if (currentTaskId > 0L) {
-            persistDecision(updated)
-        } else {
-            taskDecidedPaths = taskDecidedPaths + updated.item.id
+            // Still a queued change, never a final decision: changing "delete" to "move" in the
+            // summary sheet must not write "the photo is gone" into the task.
+            persistDecision(updated, executed = false)
         }
         refreshQueueItemStatuses()
     }
@@ -3104,7 +3507,64 @@ class SwiperViewModel @Inject constructor(
 
             // Settled changes are final: fold them into the task and refresh its counters.
             if (currentTaskId > 0L) {
-                settledChanges.forEach { persistDecision(it) }
+                // Plan A-1: the write order and the "no ghost PENDING_MOVE row" rule live in
+                // [SettlementPersistencePolicy], which is unit tested. The short version: a
+                // successful move changes the photo's path, `task_media_states` is keyed by path, so
+                // the PENDING_MOVE row of the *old* path has to be deleted or a reopened task would
+                // offer to move a file that is not there any more.
+                val settlementPlan = SettlementPersistencePolicy.plan(
+                    settledChanges.map { change ->
+                        SettlementPersistencePolicy.SettledChange(
+                            oldPath = change.item.id,
+                            kind = when (change.action) {
+                                is SwiperAction.Keep -> SettlementPersistencePolicy.Kind.KEEP
+                                is SwiperAction.Delete -> SettlementPersistencePolicy.Kind.DELETE
+                                is SwiperAction.Move -> SettlementPersistencePolicy.Kind.MOVE
+                                is SwiperAction.Screenshot -> SettlementPersistencePolicy.Kind.CONVERT
+                                is SwiperAction.ScreenshotAndDelete ->
+                                    SettlementPersistencePolicy.Kind.CONVERT_AND_DELETE
+                            },
+                            newPath = moveResults[change.item.id]?.id,
+                            targetBucketPath = (change.action as? SwiperAction.Move)?.targetFolderPath
+                        )
+                    }
+                )
+
+                withContext(NonCancellable) {
+                    withTaskStateLock {
+                        // The clear must land *before* the writes for the same path, or a PENDING_MOVE
+                        // row of the old path could be re-created after its cleanup. Both halves are
+                        // therefore inside one critical section.
+                        if (settlementPlan.pathsToClear.isNotEmpty()) {
+                            taskRepository.clearStates(currentTaskId, settlementPlan.pathsToClear)
+                        }
+                        settlementPlan.writes.forEach { write ->
+                            taskRepository.saveState(
+                                taskId = currentTaskId,
+                                mediaPath = write.mediaPath,
+                                mediaId = 0L,
+                                decision = write.decision,
+                                targetBucketPath = write.targetBucketPath
+                            )
+                        }
+                    }
+                }
+                // Keep the in-memory mirrors in step with the rows that just changed, then write the
+                // final decisions. Doing the clear first is what guarantees no PENDING_* row survives.
+                val touched = settlementPlan.touchedPaths
+                taskDecidedPaths = taskDecidedPaths - touched
+                taskDecisionByPath = taskDecisionByPath - touched
+                taskMoveTargetByPath = taskMoveTargetByPath - touched
+
+                settlementPlan.writes.forEach { write ->
+                    if (MediaDecision.isFinal(write.decision)) {
+                        taskDecidedPaths = taskDecidedPaths + write.mediaPath
+                        taskDecisionByPath = taskDecisionByPath + (write.mediaPath to write.decision)
+                        write.targetBucketPath?.let { target ->
+                            taskMoveTargetByPath = taskMoveTargetByPath + (write.mediaPath to target)
+                        }
+                    }
+                }
                 persistTaskProgress()
             }
             refreshQueueItemStatuses()
@@ -3523,13 +3983,27 @@ class SwiperViewModel @Inject constructor(
     fun confirmExit() {
         // Leaving with changes that were never applied to the files must not keep them marked as
         // done in the task, otherwise the photos would silently vanish from the queue.
+        //
+        // Plan A-1: "discard" now also has to *undo* the pending rows these swipes wrote. Before the
+        // fix those rows said DELETE / MOVE and were indistinguishable from a real decision, so the
+        // exit path looked correct while quietly keeping the photos out of the queue. They now say
+        // PENDING_DELETE / PENDING_MOVE, and leaving them behind would bring the batch back on the
+        // next launch - the opposite of what "discard" means.
         val unapplied = _uiState.value.pendingChanges.map { it.item.id }
+        val wasPending = unapplied.isNotEmpty()
         viewModelScope.launch {
             logJitSummary()
             sessionHiddenTargetFolders.value = emptySet()
-            _uiState.update { it.copy(showConfirmExitDialog = false, pendingChanges = emptyList()) }
-            savedStateHandle["pendingChanges"] = null
-            clearTaskDecisions(unapplied)
+            _uiState.update { it.copy(showConfirmExitDialog = false) }
+            if (wasPending) {
+                // Re-queues the first photo that is still waiting *and* recomputes the counters from
+                // what is really left, so the task status written here is the truthful `ACTIVE`
+                // instead of a leftover `COMPLETED`. The pointer move is invisible: the screen is
+                // navigating away and the anchor is re-derived on re-entry.
+                discardAllPendingChanges(requeuePhotos = true)
+            } else {
+                savedStateHandle["pendingChanges"] = null
+            }
             _navigationEvent.emit(NavigationEvent.NavigateUp)
         }
     }
@@ -3645,39 +4119,50 @@ class SwiperViewModel @Inject constructor(
     }
 
 
+    /**
+     * "Discard all pending changes" from the summary sheet.
+     *
+     * Plan A-1: this is now the same operation as the recovery banner's "Discard" and the exit
+     * dialog's confirm - one implementation, so the database cannot be left holding a `PENDING_*`
+     * row that the in-memory batch already forgot. The photos go back to the queue and the task's
+     * counters / status are recomputed from what is really left, which is what pulls a wrongly
+     * `COMPLETED` task back to `ACTIVE`.
+     */
     fun resetPendingChanges() {
-        clearTaskDecisions(_uiState.value.pendingChanges.map { it.item.id })
+        // The skipped bucket is a session-only convenience; a full reset clears it as well, before
+        // the progress write so the counter is computed on the final state.
+        _uiState.update { it.copy(sessionSkippedMediaIds = emptySet()) }
+        // Clears memory *and* the database, then recomputes the counters and the status - which is
+        // what pulls a wrongly `COMPLETED` task back to `ACTIVE`.
+        viewModelScope.launch { discardAllPendingChanges(requeuePhotos = true) }
+    }
+
+    // ----- Plan A-1: the recovery banner's two actions -----
+
+    /**
+     * "Review & apply" on the recovery strip: hide the strip and open the summary sheet.
+     *
+     * Deliberately not a direct apply. The batch came back from the database, so the user gets to
+     * see exactly what is about to happen - including which photos move where - before any file is
+     * touched. This is the same confirmation the swipe flow already requires.
+     */
+    fun reviewRecoveredChanges() {
         _uiState.update { currentState ->
-            val emptyChanges = emptyList<PendingChange>()
-            val summary = processSummaryLists(emptyChanges, currentState.folderIdToNameMap)
-            savedStateHandle["pendingChanges"] = null
-
-            val allProcessedIds = sessionProcessedMediaIds +
-                    legacyProcessedIds
-            val firstUnprocessedIndex = currentState.allMediaItems.indexOfFirst { it.id !in allProcessedIds }
-
-            val (newCurrentItem, newCurrentIndex, newIsSortingComplete) = if (firstUnprocessedIndex != -1) {
-                Triple(currentState.allMediaItems[firstUnprocessedIndex], firstUnprocessedIndex, false)
-            } else {
-                Triple(null, currentState.currentIndex, true)
-            }
-
             currentState.copy(
-                pendingChanges = emptyChanges,
-                sessionSkippedMediaIds = emptySet(),
-                showSummarySheet = false,
-                isCurrentItemPendingConversion = false,
-                currentItem = newCurrentItem,
-                currentIndex = newCurrentIndex,
-                isSortingComplete = newIsSortingComplete,
-                error = null,
-                toDelete = summary.toDelete,
-                toKeep = summary.toKeep,
-                toConvert = summary.toConvert,
-                groupedMoves = summary.groupedMoves
+                showRecoveryBanner = false,
+                showSummarySheet = currentState.pendingChanges.isNotEmpty()
             )
         }
-        refreshQueueItemStatuses()
+    }
+
+    /** "Discard" on the recovery strip: drop the restored batch and go back to swiping. */
+    fun discardRecoveredChanges() {
+        viewModelScope.launch { discardAllPendingChanges(requeuePhotos = true) }
+    }
+
+    /** The strip's close button: hides it without touching the batch (it is still in the sheet). */
+    fun dismissRecoveryBanner() {
+        _uiState.update { it.copy(showRecoveryBanner = false) }
     }
 
     fun reviewSkippedItems() {

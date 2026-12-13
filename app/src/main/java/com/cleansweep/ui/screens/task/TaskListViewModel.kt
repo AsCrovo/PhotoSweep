@@ -30,6 +30,7 @@ import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
+import com.cleansweep.domain.task.TaskCompletionPolicy
 import com.cleansweep.domain.task.TaskProgressReconciler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,14 @@ data class TaskCardUi(
     val sortOrder: MediaSortOrder,
     val processedCount: Int,
     val totalCount: Int,
+    /**
+     * Plan A-1: photos whose swipe is queued but was never applied.
+     *
+     * Counted separately from [processedCount] on purpose. Before this field existed, an unapplied
+     * delete was stored as `DELETE` and counted as done, so a task the user had never confirmed
+     * showed "40 / 40 processed" and looked finished.
+     */
+    val pendingCount: Int = 0,
     val isArchived: Boolean,
     val isCompleted: Boolean,
     val updatedAt: Long
@@ -59,9 +68,19 @@ data class TaskCardUi(
     val progressFraction: Float
         get() = if (totalCount <= 0) 0f else (processedCount.toFloat() / totalCount).coerceIn(0f, 1f)
 
-    /** A task is "done" for grouping purposes as soon as it is completed or archived. */
+    /**
+     * A task is "done" for grouping purposes as soon as it is completed or archived.
+     *
+     * `isCompleted` is already reconciled against the pending count (see [hasPendingWork]), so a task
+     * with unapplied swipes can never land in the "done" group. Archiving stays authoritative: it is
+     * the user's own choice and must not be undone by a leftover row.
+     */
     val isFinished: Boolean
         get() = isArchived || isCompleted
+
+    /** True when the card has to show the "N pending" badge. */
+    val hasPendingWork: Boolean
+        get() = pendingCount > 0
 }
 
 enum class TaskListTab { ACTIVE, FINISHED }
@@ -143,13 +162,32 @@ class TaskListViewModel @Inject constructor(
                     .collect { batch -> currentTotal += batch.size }
                 val decided = taskRepository.getStates(task.id)
                     .count { MediaDecision.isFinal(it.decision) }
+                // Plan A-1: the counter is *only* the final decisions. The stored row is not used as a
+                // lower bound here any more, because a 1.2.0 build wrote unapplied deletes into it and
+                // that inflated number would otherwise be preserved forever.
                 val counts = TaskProgressReconciler.reconcile(
-                    storedProcessed = task.processedCount,
+                    storedProcessed = 0,
                     storedTotal = task.totalCount,
                     decidedCount = decided,
                     liveTotal = currentTotal
                 )
-                if (!TaskProgressReconciler.needsWrite(counts, task.processedCount, task.totalCount)) {
+                // Plan A-1: a task whose photos have disappeared from the album has no work left, so
+                // an `ACTIVE` row with a full count is promoted - but a task holding unapplied swipes
+                // is never promoted, and a wrongly `COMPLETED` row is demoted again. ARCHIVED is left
+                // alone by the policy: it is a user choice, not a progress fact.
+                val storedPending = taskRepository.countStatesWithDecisions(
+                    task.id,
+                    MediaDecision.PENDING_EXECUTION_DECISIONS
+                )
+                val status = TaskCompletionPolicy.reconcileStoredStatus(
+                    storedStatus = task.status,
+                    pendingCount = storedPending,
+                    processed = counts.processed,
+                    total = counts.total
+                )
+                if (!TaskProgressReconciler.needsWrite(counts, task.processedCount, task.totalCount) &&
+                    status == task.status
+                ) {
                     return@forEach
                 }
                 taskRepository.updateProgress(
@@ -157,7 +195,7 @@ class TaskListViewModel @Inject constructor(
                     anchorMediaPath = task.anchorMediaPath,
                     processedCount = counts.processed,
                     totalCount = counts.total,
-                    status = task.status
+                    status = status
                 )
                 Log.d(logTag, "Recounted task ${task.id}: ${counts.processed}/${counts.total} after an external change.")
             }
@@ -181,22 +219,33 @@ class TaskListViewModel @Inject constructor(
             _uiState.value.let { it.activeTasks + it.finishedTasks }
                 .forEach { card ->
                     val task = taskRepository.getTask(card.taskId) ?: return@forEach
-                    val decided = taskRepository.getStates(task.id)
-                        .count { MediaDecision.isFinal(it.decision) }
+                    val states = taskRepository.getStates(task.id)
+                    val decided = states.count { MediaDecision.isFinal(it.decision) }
                     val counts = TaskProgressReconciler.reconcile(
-                        storedProcessed = task.processedCount,
+                        storedProcessed = 0,
                         storedTotal = task.totalCount,
                         decidedCount = decided
                     )
-                    if (TaskProgressReconciler.needsWrite(counts, task.processedCount, task.totalCount)) {
+                    // Plan A-1: the status is recomputed too, so a task left `COMPLETED` by a build
+                    // that counted unapplied swipes drops back to `ACTIVE` as soon as it is listed.
+                    val pending = states.count { MediaDecision.isPendingExecution(it.decision) }
+                    val status = TaskCompletionPolicy.reconcileStoredStatus(
+                        storedStatus = task.status,
+                        pendingCount = pending,
+                        processed = counts.processed,
+                        total = counts.total
+                    )
+                    if (TaskProgressReconciler.needsWrite(counts, task.processedCount, task.totalCount) ||
+                        status != task.status
+                    ) {
                         taskRepository.updateProgress(
                             taskId = task.id,
                             anchorMediaPath = task.anchorMediaPath,
                             processedCount = counts.processed,
                             totalCount = counts.total,
-                            status = task.status
+                            status = status
                         )
-                        Log.d(logTag, "Resumed refresh of task ${task.id}: ${counts.processed}/${counts.total}.")
+                        Log.d(logTag, "Resumed refresh of task ${task.id}: ${counts.processed}/${counts.total}, status=$status.")
                     }
                 }
         }
@@ -205,7 +254,15 @@ class TaskListViewModel @Inject constructor(
     private fun observeTasks() {
         viewModelScope.launch {
             taskRepository.observeAllTasks().collect { tasks ->
-                val cards = tasks.map { it.toCard() }
+                // One state read per task: the card needs both numbers, and the "processed" one has
+                // to come from a final decision only (plan A-1).
+                val cards = tasks.map { task ->
+                    val states = taskRepository.getStates(task.id)
+                    task.toCard(
+                        pendingCount = TaskCompletionPolicy.countPending(states.map { it.decision }),
+                        decidedCount = TaskCompletionPolicy.countProcessed(states.map { it.decision })
+                    )
+                }
                 _uiState.update { state ->
                     state.copy(
                         isLoading = false,
@@ -221,18 +278,33 @@ class TaskListViewModel @Inject constructor(
         }
     }
 
-    private fun OrganizationTaskEntity.toCard(): TaskCardUi {
+    private fun OrganizationTaskEntity.toCard(
+        pendingCount: Int = 0,
+        decidedCount: Int = 0
+    ): TaskCardUi {
         val paths = TaskBucketPathsCodec.decode(bucketPathsJson)
+        // `processedCount` is strictly the number of *final* decisions (plan A-1). The stored row is
+        // deliberately not used as a lower bound here: a 1.2.0 build counted unapplied deletes as
+        // processed, and carrying that number forward would keep the inflated value forever.
+        // The total still goes through the reconciler so clamping stays in one place.
+        val counts = TaskProgressReconciler.reconcile(
+            storedProcessed = 0,
+            storedTotal = totalCount.coerceAtLeast(0),
+            decidedCount = decidedCount
+        )
         return TaskCardUi(
             taskId = id,
             title = title,
             albumNames = paths.map { path -> File(path).name.ifBlank { path } },
             albumCount = paths.size,
             sortOrder = sortOrderValue,
-            processedCount = processedCount.coerceAtLeast(0),
-            totalCount = totalCount.coerceAtLeast(0),
+            processedCount = counts.processed,
+            totalCount = counts.total,
+            pendingCount = pendingCount.coerceAtLeast(0),
             isArchived = status == TaskStatus.ARCHIVED,
-            isCompleted = status == TaskStatus.COMPLETED,
+            // A task with unapplied swipes is not completed, whatever the stored row says: that
+            // claim is exactly the "false completed" state this fix removes.
+            isCompleted = status == TaskStatus.COMPLETED && pendingCount == 0,
             updatedAt = updatedAt
         )
     }

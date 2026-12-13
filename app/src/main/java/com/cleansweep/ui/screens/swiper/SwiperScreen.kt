@@ -683,6 +683,26 @@ fun SwiperScreen(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
+            // Plan A-1: the batch that came back after the process was killed. Non-modal by design -
+            // the user can keep swiping, and the strip disappears by itself once the batch is gone.
+            if (uiState.isRecoveryBannerVisible) {
+                PendingRecoveryBanner(
+                    pendingCount = uiState.recoveredPendingCount,
+                    deleteCount = uiState.recoveredDeleteCount,
+                    moveCount = uiState.recoveredMoveCount,
+                    missingMoveTargetCount = uiState.recoveredMissingMoveTargetCount,
+                    onReview = viewModel::reviewRecoveredChanges,
+                    onDiscard = viewModel::discardRecoveredChanges,
+                    onDismiss = viewModel::dismissRecoveryBanner,
+                    // Offset below the external-media strip, which owns the very top slot.
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(
+                            horizontal = 12.dp,
+                            vertical = if (uiState.pendingExternalNewMedia.isNotEmpty()) 66.dp else 8.dp
+                        )
+                )
+            }
             if (uiState.showAddTargetFolderDialog) {
                 AddTargetFolderDialog(
                     folderSearchState = folderSearchState,
@@ -1952,6 +1972,97 @@ private fun ExternalNewMediaBanner(
                     contentDescription = stringResource(R.string.close),
                     modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Plan A-1: the non-modal strip that reports a batch restored after the process was killed.
+ *
+ * It exists because the alternative - dropping the batch silently - was the bug, and because the
+ * alternative of a modal dialog would block the very screen the user just reopened. So it is a
+ * Material 3 surface in the strip position (the same slot [ExternalNewMediaBanner] uses), with the
+ * two actions the user needs: look at the batch, or throw it away.
+ *
+ * A zero [pendingCount] with a non-zero [missingMoveTargetCount] is a legitimate state: every
+ * restored change was invalidated because its destination album is gone, and only the explanation
+ * is left to show. In that case "review" is meaningless, so only "discard" is offered.
+ */
+@Composable
+private fun PendingRecoveryBanner(
+    pendingCount: Int,
+    deleteCount: Int,
+    moveCount: Int,
+    missingMoveTargetCount: Int,
+    onReview: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        shadowElevation = 4.dp
+    ) {
+        Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Restore,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                ) {
+                    if (pendingCount > 0) {
+                        Text(
+                            text = stringResource(
+                                R.string.pending_recovery_banner_title,
+                                pendingCount,
+                                deleteCount,
+                                moveCount
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (missingMoveTargetCount > 0) {
+                        if (pendingCount > 0) Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.pending_recovery_banner_missing_target,
+                                missingMoveTargetCount,
+                                missingMoveTargetCount
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.close),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDiscard) {
+                    Text(stringResource(R.string.pending_recovery_banner_discard))
+                }
+                if (pendingCount > 0) {
+                    TextButton(onClick = onReview) {
+                        Text(stringResource(R.string.pending_recovery_banner_review))
+                    }
+                }
             }
         }
     }

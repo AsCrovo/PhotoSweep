@@ -534,9 +534,16 @@ private fun QueueStatusPill(status: QueueItemStatus?, modifier: Modifier = Modif
             Color(if (isDark) 0xFF81C784 else 0xFF2E7D32) to stringResource(
                 if (status.isPending) R.string.queue_status_pending_keep else R.string.queue_status_applied_keep
             )
-        is QueueItemStatus.PendingDelete, is QueueItemStatus.AppliedDelete ->
+        is QueueItemStatus.PendingDelete ->
+            // Plan A-1: a delete that is queued but not executed says "Delete" (pending), never
+            // "Deleted" - the photo is still in the album, and claiming otherwise is the lie this
+            // fix removes. `of()` maps the restored PENDING_DELETE rows here as well.
             Color(if (isDark) 0xFFEF9A9A else 0xFFC62828) to stringResource(
-                if (status.isPending) R.string.queue_status_pending_delete else R.string.queue_status_applied_delete
+                R.string.queue_status_pending_delete
+            )
+        is QueueItemStatus.AppliedDelete ->
+            Color(if (isDark) 0xFFEF9A9A else 0xFFC62828) to stringResource(
+                R.string.queue_status_applied_delete
             )
         is QueueItemStatus.PendingMove ->
             MaterialTheme.colorScheme.primary to stringResource(

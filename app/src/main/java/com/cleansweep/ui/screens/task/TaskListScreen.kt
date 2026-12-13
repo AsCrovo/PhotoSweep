@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -89,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -548,6 +550,23 @@ private fun TaskCard(
                         icon = Icons.Default.CheckCircle,
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                // Plan A-1: a task whose photos are queued but not applied is neither active-looking
+                // nor finished. The badge is what stops the card from claiming work is done that the
+                // user still has to confirm - and it is suppressed for an archived task, whose pill
+                // already occupies this slot.
+                if (card.hasPendingWork && !card.isArchived) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = pluralStringResource(
+                            R.plurals.task_pending_count_badge,
+                            card.pendingCount,
+                            card.pendingCount
+                        ),
+                        icon = Icons.Default.PendingActions,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                 }
                 Box {

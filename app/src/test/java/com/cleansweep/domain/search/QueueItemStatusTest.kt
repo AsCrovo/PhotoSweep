@@ -132,6 +132,88 @@ class QueueItemStatusTest {
         assertEquals(QueueItemStatus.Unprocessed, QueueItemStatus.of(null, decision = "PENDING"))
     }
 
+    // ----- Plan A-1: a queued-but-unapplied swipe is pending, never applied -----
+
+    @Test
+    fun pendingExecutionDecisionsMapToPendingPills() {
+        // A restored PENDING_DELETE row means "the user asked for this, the file is untouched". Before
+        // the split those rows were written as DELETE and the jump sheet claimed the photo was gone.
+        assertEquals(QueueItemStatus.PendingDelete, QueueItemStatus.of(null, decision = "PENDING_DELETE"))
+        assertEquals(
+            QueueItemStatus.PendingMove("Camera"),
+            QueueItemStatus.of(null, decision = "PENDING_MOVE", targetFolderName = "Camera")
+        )
+    }
+
+    @Test
+    fun pendingExecutionDecisionsArePendingButNotDecided() {
+        listOf(
+            QueueItemStatus.of(null, decision = "PENDING_DELETE"),
+            QueueItemStatus.of(null, decision = "PENDING_MOVE", targetFolderName = "Camera")
+        ).forEach { status ->
+            assertTrue(status.isPending)
+            assertFalse(status.isDecided)
+            assertTrue(status.isHandled)
+        }
+    }
+
+    @Test
+    fun aRestoredPendingRowNeverOverridesAnAppliedDecisionWithALie() {
+        // Regression guard for the "credited as Deleted" panel: a pending row outranks an older
+        // applied record (it is the newest intent), but it says "pending", not "deleted".
+        val restored = QueueItemStatus.of(
+            pendingAction = null,
+            decision = "PENDING_DELETE",
+            targetFolderName = null
+        )
+        assertEquals(QueueItemStatus.PendingDelete, restored)
+        assertTrue(restored.isPending)
+        // It is emphatically not the applied state.
+        assertFalse(restored == QueueItemStatus.AppliedDelete)
+    }
+
+    @Test
+    fun aPendingExecutionRowIsDroppedWhenAnInMemoryChangeExists() {
+        // The in-memory batch is the more precise source (it still has the action); the restored row
+        // must not change the pill it produces.
+        val map = QueueItemStatus.buildStatusMap(
+            pending = listOf(pending("a.jpg", PendingStatusKind.DELETE)),
+            decisions = mapOf("a.jpg" to "PENDING_DELETE")
+        )
+
+        assertEquals(QueueItemStatus.PendingDelete, map["a.jpg"])
+    }
+
+    @Test
+    fun buildStatusMapMapsRestoredPendingRowsWithoutAnInMemoryChange() {
+        // The window before recovery has rebuilt the batch: the jump sheet is already open and reads
+        // only the decision map, so it still has to say "pending" instead of nothing.
+        val map = QueueItemStatus.buildStatusMap(
+            pending = emptyList(),
+            decisions = mapOf(
+                "a.jpg" to "PENDING_DELETE",
+                "b.jpg" to "PENDING_MOVE"
+            ),
+            moveTargets = mapOf("b.jpg" to "Camera")
+        )
+
+        assertEquals(QueueItemStatus.PendingDelete, map["a.jpg"])
+        assertEquals(QueueItemStatus.PendingMove("Camera"), map["b.jpg"])
+        assertEquals(2, map.size)
+    }
+
+    @Test
+    fun aRestoredPendingRowStillLosesToASkippedMarkerOnlyOnPriorityTies() {
+        // Skipped has a lower priority than pending, so a queued swipe wins - the pill has to describe
+        // what is about to happen, not the older "later" marker.
+        val map = QueueItemStatus.buildStatusMap(
+            pending = emptyList(),
+            decisions = mapOf("a.jpg" to "PENDING_DELETE"),
+            skippedPaths = setOf("a.jpg")
+        )
+        assertEquals(QueueItemStatus.PendingDelete, map["a.jpg"])
+    }
+
     @Test
     fun ofPrefersPendingOverDecision() {
         assertEquals(

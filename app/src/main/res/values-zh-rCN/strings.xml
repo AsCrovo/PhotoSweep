@@ -531,6 +531,10 @@
     <string name="task_never_opened">尚未开始</string>
     <string name="task_status_active">进行中</string>
     <string name="task_status_completed">已完成</string>
+    <plurals name="task_pending_count_badge">
+        <item quantity="one">待确认 %1$d 项</item>
+        <item quantity="other">待确认 %1$d 项</item>
+    </plurals>
     <string name="task_status_archived">已归档</string>
     <string name="task_more_actions">更多操作</string>
     <string name="task_action_continue">继续整理</string>
@@ -597,6 +601,15 @@
     <string name="external_new_media_badge">新</string>
     <string name="external_new_media_badge_desc">这张照片来自外部新增</string>
     <string name="external_new_media_accepted_toast">已将 %1$d 张照片纳入队列末尾</string>
+
+    <!-- 方案 A-1：进程被杀后恢复的未确认操作 -->
+    <string name="pending_recovery_banner_title">已恢复 %1$d 项未确认操作（含 %2$d 项删除、%3$d 项移入）</string>
+    <plurals name="pending_recovery_banner_missing_target">
+        <item quantity="one">另有 %1$d 张图片因原目标文件夹已不存在，已退回列表。</item>
+        <item quantity="other">另有 %1$d 张图片因原目标文件夹已不存在，已退回列表。</item>
+    </plurals>
+    <string name="pending_recovery_banner_review">查看并应用</string>
+    <string name="pending_recovery_banner_discard">放弃</string>
 
     <!-- 阶段 4：队列内搜索、日期跳转与进度滑块 -->
     <string name="queue_progress_counter">第 %1$d / %2$d 张</string>

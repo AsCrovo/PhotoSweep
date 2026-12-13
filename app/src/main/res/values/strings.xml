@@ -565,6 +565,10 @@
     <string name="task_status_active">In progress</string>
     <string name="task_status_completed">Completed</string>
     <string name="task_status_archived">Archived</string>
+    <plurals name="task_pending_count_badge">
+        <item quantity="one">%1$d pending</item>
+        <item quantity="other">%1$d pending</item>
+    </plurals>
     <string name="task_more_actions">More actions</string>
     <string name="task_action_continue">Continue</string>
     <string name="task_action_rename">Rename task</string>
@@ -630,6 +634,15 @@
     <string name="external_new_media_badge">NEW</string>
     <string name="external_new_media_badge_desc">This photo was added outside the app</string>
     <string name="external_new_media_accepted_toast">%1$d photos added to the end of the queue</string>
+
+    <!-- Plan A-1: the batch restored after the process was killed -->
+    <string name="pending_recovery_banner_title">Restored %1$d unapplied changes (%2$d delete, %3$d move)</string>
+    <plurals name="pending_recovery_banner_missing_target">
+        <item quantity="one">Another %1$d photo was returned to the queue because its target folder no longer exists.</item>
+        <item quantity="other">Another %1$d photos were returned to the queue because their target folder no longer exists.</item>
+    </plurals>
+    <string name="pending_recovery_banner_review">Review &amp; apply</string>
+    <string name="pending_recovery_banner_discard">Discard</string>
 
     <!-- Phase 4: queue search, date jump and progress slider -->
     <string name="queue_progress_counter">%1$d / %2$d</string>

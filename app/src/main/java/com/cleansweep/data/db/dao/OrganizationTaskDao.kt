@@ -107,6 +107,23 @@ interface OrganizationTaskDao {
     @Query("DELETE FROM task_media_states WHERE taskId = :taskId AND mediaPath = :mediaPath")
     suspend fun deleteState(taskId: Long, mediaPath: String)
 
+    /** Drops several states in one statement; used by discard, undo and recovery cleanups. */
+    @Query("DELETE FROM task_media_states WHERE taskId = :taskId AND mediaPath IN (:mediaPaths)")
+    suspend fun deleteStates(taskId: Long, mediaPaths: Collection<String>)
+
+    /**
+     * Drops every unexecuted swipe row of a task.
+     *
+     * The "discard everything" path needs exactly this: the photos keep whatever final decision they
+     * had, but nothing is left claiming a delete or a move is waiting to be applied.
+     */
+    @Query("DELETE FROM task_media_states WHERE taskId = :taskId AND decision IN (:decisions)")
+    suspend fun deleteStatesWithDecisions(taskId: Long, decisions: Collection<String>)
+
+    /** Counts the unexecuted swipe rows of a task, so "is this task done" can also ask the database. */
+    @Query("SELECT COUNT(*) FROM task_media_states WHERE taskId = :taskId AND decision IN (:decisions)")
+    suspend fun countStatesWithDecisions(taskId: Long, decisions: Collection<String>): Int
+
     /** Drops every decision and the resume anchor, so the task starts over from scratch. */
     @Transaction
     suspend fun resetTask(taskId: Long, totalCount: Int, updatedAt: Long = System.currentTimeMillis()) {

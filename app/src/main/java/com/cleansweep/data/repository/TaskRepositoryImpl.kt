@@ -143,15 +143,40 @@ class TaskRepositoryImpl @Inject constructor(
         dao.deleteState(taskId, mediaPath)
     }
 
+    override suspend fun clearStates(taskId: Long, mediaPaths: Collection<String>) {
+        if (mediaPaths.isEmpty()) return
+        // SQLite caps the number of bound variables per statement, so a very large cleanup is
+        // chunked instead of failing halfway through.
+        mediaPaths.chunked(MAX_BOUND_PATHS).forEach { chunk -> dao.deleteStates(taskId, chunk) }
+    }
+
+    override suspend fun clearStatesWithDecisions(taskId: Long, decisions: Collection<String>) {
+        if (decisions.isEmpty()) return
+        dao.deleteStatesWithDecisions(taskId, decisions)
+    }
+
+    override suspend fun countStatesWithDecisions(taskId: Long, decisions: Collection<String>): Int =
+        if (decisions.isEmpty()) 0 else dao.countStatesWithDecisions(taskId, decisions)
+
     /** Maps a swiper action onto the persisted decision vocabulary. */
     companion object {
         const val DEFAULT_TASK_TITLE = "PhotoSweep"
+
+        /**
+         * Conservative bound for `... AND mediaPath IN (...)`.
+         *
+         * SQLite's default limit is 999 variables; 900 leaves room for the task id and stays well
+         * inside every build SQLite that Android ships.
+         */
+        private const val MAX_BOUND_PATHS = 900
 
         fun decisionFor(actionName: String): String = when (actionName) {
             MediaDecision.KEEP -> MediaDecision.KEEP
             MediaDecision.DELETE -> MediaDecision.DELETE
             MediaDecision.MOVE -> MediaDecision.MOVE
             MediaDecision.SKIP -> MediaDecision.SKIP
+            MediaDecision.PENDING_DELETE -> MediaDecision.PENDING_DELETE
+            MediaDecision.PENDING_MOVE -> MediaDecision.PENDING_MOVE
             else -> MediaDecision.PENDING
         }
     }

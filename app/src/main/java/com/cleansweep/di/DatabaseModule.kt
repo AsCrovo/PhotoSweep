@@ -19,6 +19,7 @@ package com.cleansweep.di
 
 import android.content.Context
 import androidx.room.Room
+import com.cleansweep.BuildConfig
 import com.cleansweep.data.db.ALL_MIGRATIONS
 import com.cleansweep.data.db.CleanSweepDatabase
 import com.cleansweep.data.db.dao.FolderDetailsDao
@@ -44,9 +45,19 @@ object DatabaseModule {
             CleanSweepDatabase.DATABASE_NAME
         )
             .addMigrations(*ALL_MIGRATIONS)
-            // Never wipe the user's task progress because of a schema hiccup: fall back to a
-            // destructive upgrade only after the explicit migrations have failed.
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            .apply {
+                // Plan A-1, hardening: the destructive fallback used to be unconditional, so any
+                // schema surprise in a **release** build silently dropped `organization_tasks` and
+                // the recycle bin. Losing a user's whole to-do list and trash history is never an
+                // acceptable price for a version mismatch, so the escape hatch now exists only in
+                // debug builds, where a bad schema is the developer's own business.
+                //
+                // Release builds keep the explicit migrations (all 1 -> 3) and fail loudly instead:
+                // an `IllegalStateException` from Room is recoverable, a wiped database is not.
+                if (BuildConfig.DEBUG) {
+                    fallbackToDestructiveMigration(dropAllTables = true)
+                }
+            }
             .build()
     }
 

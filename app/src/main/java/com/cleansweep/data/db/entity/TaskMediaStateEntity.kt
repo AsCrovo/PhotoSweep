@@ -33,17 +33,54 @@ object MediaDecision {
     const val SKIP = "SKIP"
     const val PENDING = "PENDING"
 
-    val ALL = listOf(KEEP, DELETE, MOVE, SKIP, PENDING)
+    /**
+     * Plan A-1: a swipe that has been queued but **not executed yet**.
+     *
+     * Before this existed, a swipe wrote the very same `DELETE` / `MOVE` value that applying the
+     * batch writes, so a process kill (or "clear all" of the app) left rows that looked completed
+     * while the photo was still sitting in the album. The swiper then filtered those photos out of
+     * the queue on the next launch and the user silently lost their work.
+     *
+     * These two values mean "the user asked for this, the disk has not been touched". They are the
+     * only values [isPendingExecution] accepts, and they are deliberately **not** final.
+     */
+    const val PENDING_DELETE = "PENDING_DELETE"
+    const val PENDING_MOVE = "PENDING_MOVE"
+
+    /**
+     * The complete vocabulary.
+     *
+     * Appended rather than reordered: the values are persisted by name on rows written by older
+     * versions, and nothing enumerates [ALL] positionally.
+     */
+    val ALL = listOf(KEEP, DELETE, MOVE, SKIP, PENDING, PENDING_DELETE, PENDING_MOVE)
+
+    /** Decisions that never need a disk operation for the photo to be "dealt with". */
+    val FINAL_DECISIONS = listOf(KEEP, DELETE, MOVE)
+
+    /** Decisions that describe a queued-and-not-yet-executed swipe. */
+    val PENDING_EXECUTION_DECISIONS = listOf(PENDING_DELETE, PENDING_MOVE)
 
     /**
      * A decision that means "the user has dealt with this item" as far as the
      * remaining queue is concerned.
      *
      * [SKIP] is deliberately NOT final: skipped items are kept around so they can
-     * be reviewed again later, and they still show up in the queue.
+     * be reviewed again later, and they still show up in the queue. For the same
+     * reason [PENDING_DELETE] and [PENDING_MOVE] are not final - the photo is still in
+     * its album until the batch is applied.
      */
     fun isFinal(decision: String?): Boolean =
         decision == KEEP || decision == DELETE || decision == MOVE
+
+    /**
+     * True for a swipe that is queued but whose file operation has not run yet.
+     *
+     * Such a row has to be turned back into a pending change when the task is reopened; treating it
+     * as final (the pre-1.2.1 behaviour) is what made unapplied photos disappear from the queue.
+     */
+    fun isPendingExecution(decision: String?): Boolean =
+        decision == PENDING_DELETE || decision == PENDING_MOVE
 }
 
 /**
@@ -77,4 +114,8 @@ data class TaskMediaStateEntity(
 ) {
     val isFinalDecision: Boolean
         get() = MediaDecision.isFinal(decision)
+
+    /** True when this row is a queued swipe whose file operation has not run yet. */
+    val isPendingExecutionDecision: Boolean
+        get() = MediaDecision.isPendingExecution(decision)
 }
