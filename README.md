@@ -8,7 +8,9 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 > 本项目基于 [loopotto/CleanSweep](https://github.com/loopotto/CleanSweep)（GPL-3.0）二次开发，详见文末[开源协议与上游归属](#开源协议与上游归属)。
 
-**当前版本：`v1.2.0`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+**当前版本：`v1.2.1`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+
+> `v1.2.1` 是一次「把话说准」的修复：清后台或强杀进程后，未确认的待删除 / 待移入操作会自动恢复；没真正执行的批次再也不会被当作已完成。详见 [v1.2.1 特性](#v121-清后台恢复与防假完成)。
 
 ---
 
@@ -63,6 +65,43 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 ---
 
 ## 版本特性
+
+### v1.2.1：清后台恢复与防假完成（方案 A-1）
+
+这一版集中修掉一个「看起来做完了、其实没做」的信任问题：旧逻辑在滑动时就把 `DELETE` / `MOVE` 写进了 `task_media_states`，与真正执行后写入的值一模一样。于是只要在「已滑动、未确认应用」时清后台或被系统强杀，重新打开任务就会把照片从队列里过滤掉，任务卡片宣称已完成，跳转面板写着「已删除」——可文件其实还躺在相册里。**零 Room schema 迁移，数据库仍保持 `version = 3`，老版本直接覆盖安装不丢任何任务与回收站数据。**
+
+#### 清后台 / 强杀进程后自动恢复未确认队列
+
+- `MediaDecision` 新增 **`PENDING_DELETE` / `PENDING_MOVE`** 两种「已排队、未执行」状态：滑动只写入待执行值，只有真正落盘成功才写成最终的 `DELETE` / `MOVE`；「保留」不产生磁盘副作用，仍立即记为最终态。
+- 重新打开任务时 `PendingRecoveryPolicy` 会按 `updatedAt` 顺序重建整批待确认操作，与 `SavedStateHandle` 去重；照片外部已消失的孤儿行自动清理，不留下指向不存在文件的幽灵任务。
+- 结算批次时 `SettlementPersistencePolicy` 会先清掉移动前的旧路径行、再在新路径写入最终 `MOVE`，路径变化后不会残留 `PENDING_MOVE` 幽灵记录。
+
+#### 整理页顶部非模态恢复横幅
+
+- 检测到恢复出的未确认操作时，整理页顶部弹出**非模态横幅**（中文 / English 双语），明确告知「已恢复 N 项未确认操作（含 M 项删除、K 项移入）」。
+- 横幅提供两个动作：**「查看并应用」**直接回到那批待确认操作，**「放弃」**清空这些待执行记录并把任务退回进行中，绝不擅自替用户执行删除。
+
+#### 外部删除或目标文件夹失效时精准退回
+
+- 照片在整理过程中被外部 App 删除 / 移动：恢复时自动清理对应的待执行记录，不再对不存在的文件反复尝试执行。
+- 移动目标相册被删除或卸载失效：对应的待移入记录会被清空、照片**退回待整理队列**，**不再偷偷重建已被删掉的目录**。
+
+#### 任务卡片拆分「已处理」与「待确认」，杜绝假完成
+
+- `TaskCompletionPolicy` 不再把只是排队、尚未执行的滑动计入「已处理」，并且只有当队列刷完且没有任何待确认操作时才写入 `COMPLETED`；从总结面板、恢复横幅或退出对话框放弃批次时，清理记录并把任务降回 `ACTIVE`。
+- 任务卡片新增独立**「待确认 N 项」**徽标，与「已处理」徽标并存且清晰区分，带待确认操作的任务**永远不会被归入已完成分组**。
+- 跳转面板的 `QueueItemStatus` 把两种 `PENDING_*` 值映射为「待删除 / 待移入」药丸，未执行的删除绝不会显示成「已删除」。
+
+#### 收窄清库兜底与清理遗留 schema
+
+- `DatabaseModule` 原先无条件启用 `fallbackToDestructiveMigration`，Release 构建一旦遇到 schema 意外就会静默丢掉任务列表与回收站。现在该兜底**仅在 Debug 构建生效**，Release 只保留全部显式迁移（1 → 3），出问题宁可显式报错也不清库。
+- 删除误留的 `app/schemas/.../5.json`（数据库实际仍是 `version = 3`），schema 目录回归 1 / 2 / 3 三份真实历史。
+- 新增 6 组纯 JVM 单元测试覆盖上述策略，**543 / 543 全部通过，0 失败**。
+
+#### 保持不变的部分
+
+- **完全离线**：Release Manifest 中 `INTERNET` 权限仍为 **0 处**，没有任何网络请求、遥测或上传。
+- **开源与联动**：依旧以 **GPL-3.0** 发布，基于上游 [loopotto/CleanSweep](https://github.com/loopotto/CleanSweep) 二次开发并保留原始归属声明；与 [ACG Image Tracer](https://github.com/AsCrovo/acg-image-tracer) 的跨 App 溯源联动（`<queries><package android:name="com.ascrovo.acgtracer" /></queries>`）完全保留。
 
 ### v1.2.0：云同步防护 & 媒体库原子操作
 
@@ -125,11 +164,11 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 前往 [Releases](https://github.com/AsCrovo/PhotoSweep/releases) 页面下载最新的 `photosweep-vX.Y.Z-release.apk`，直接在设备上安装即可。
 
-当前版本请下载 **[`photosweep-v1.2.0-release.apk`](https://github.com/AsCrovo/PhotoSweep/releases/download/v1.2.0/photosweep-v1.2.0-release.apk)**，同页附 `SHA256SUMS.txt` 可用于校验完整性：
+当前版本请下载 **[`photosweep-v1.2.1-release.apk`](https://github.com/AsCrovo/PhotoSweep/releases/download/v1.2.1/photosweep-v1.2.1-release.apk)**，同页附 `SHA256SUMS.txt` 可用于校验完整性：
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\photosweep-v1.2.0-release.apk -Algorithm SHA256
+Get-FileHash .\photosweep-v1.2.1-release.apk -Algorithm SHA256
 ```
 
 ```bash
@@ -137,7 +176,7 @@ Get-FileHash .\photosweep-v1.2.0-release.apk -Algorithm SHA256
 sha256sum -c SHA256SUMS.txt
 ```
 
-Release APK 沿用与历史版本**完全相同的签名证书**，可直接覆盖安装，已有整理任务、进度与设置都会保留，无需卸载。
+Release APK 沿用与历史版本**完全相同的签名证书**，可直接覆盖安装，已有整理任务、进度、回收站数据与设置都会保留，无需卸载（`v1.2.1` 数据库仍为 `version = 3`，零 schema 迁移）。
 
 ### 必须授予「所有文件访问权限」
 
@@ -223,7 +262,7 @@ keytool -genkeypair -v \
 ./gradlew.bat assembleRelease
 ```
 
-产物：`app/build/outputs/apk/release/photosweep-v1.2.0-release.apk`
+产物：`app/build/outputs/apk/release/photosweep-v1.2.1-release.apk`
 
 Release 构建默认开启 **R8 代码混淆 + 资源压缩**（`isMinifyEnabled = true`、`isShrinkResources = true`）。
 
@@ -274,6 +313,8 @@ PhotoSweep 在原项目基础上做了以下方向的重构：
 - 新增 `MediaStore` 原子移动与批量授权删除，解决云同步相册回补重复副本问题（`v1.2.0`）
 - 新增系统级标记（`.trashed-*` / `.pending-*` / `._*`）扫描过滤，避免已删照片回流（`v1.2.0`）
 - 新增与 ACG Image Tracer 的跨 App 溯源联动（`v1.2.0`）
+- 新增待删除 / 待移入的「待确认」持久化，清后台或强杀进程后自动恢复未确认队列，并拆分任务卡片的「已处理 / 待确认」徽标杜绝假完成（`v1.2.1`）
+- 新增整理页非模态恢复横幅、目标文件夹失效时退回待整理、Release 收窄 `fallbackToDestructiveMigration` 清库兜底（`v1.2.1`）
 - 完成全量简体中文本地化
 
 依据 GPL-3.0 的要求，本项目同样以 **GPL-3.0** 发布，完整许可证文本见 [LICENSE](LICENSE)。原始版权声明（Copyright © 2025 LoopOtto）已在源文件头部保留。任何基于本项目的衍生作品也必须以 GPL-3.0 开源。
