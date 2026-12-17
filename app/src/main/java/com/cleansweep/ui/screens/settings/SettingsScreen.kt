@@ -39,15 +39,45 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwipeDown
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewCompact
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -60,6 +90,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -88,11 +119,17 @@ import com.cleansweep.data.repository.FolderSelectionMode
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
+import com.cleansweep.ui.components.AmbientBackdrop
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.BrandAppIcon
+import com.cleansweep.ui.components.ColoredIconBadge
 import com.cleansweep.ui.components.FolderSearchDialog
+import com.cleansweep.ui.components.SemanticTagPill
+import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.LocalAppTheme
 import com.cleansweep.ui.theme.predefinedAccentColors
+import com.cleansweep.ui.theme.semanticColors
 import com.cleansweep.util.rememberIsUsingGestureNavigation
 import kotlinx.coroutines.launch
 import java.io.File
@@ -146,6 +183,8 @@ private data class SettingContent(
     val titleRes: Int,
     val summaryAnnotated: AnnotatedString? = null,
     val keywords: List<String> = emptyList(),
+    val icon: ImageVector? = null,
+    val iconTint: (@Composable () -> Color)? = null,
     val isVisible: () -> Boolean = { true },
     val content: @Composable () -> Unit
 )
@@ -251,507 +290,682 @@ fun SettingsScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (uiState.isSearchActive) {
-                        TextField(
-                            value = uiState.searchQuery,
-                            onValueChange = viewModel::onSearchQueryChanged,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester),
-                            placeholder = { Text(stringResource(R.string.search_settings_placeholder)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent
-                            )
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.settings),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateUp) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.navigate_back)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = viewModel::toggleSearch) {
-                        Icon(
-                            imageVector = if (uiState.isSearchActive) Icons.Default.Clear else Icons.Default.Search,
-                            contentDescription = if (uiState.isSearchActive) stringResource(R.string.close_search) else stringResource(R.string.search_settings_icon_desc)
-                        )
-                    }
-                }
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { paddingValues ->
-        val settingSections = remember {
-            listOf(
-                SettingSection(
-                    titleRes = R.string.appearance_section_title,
-                    items = listOf(
-                        SettingContent(titleRes = R.string.language_title, keywords = listOf("translation", "it", "en")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.language_title,
-                                descriptionRes = R.string.language_desc,
-                                options = AppLocale.entries,
-                                selectedOption = currentLocale,
-                                onOptionSelected = { viewModel.setAppLocale(it) },
-                                getDisplayName = { getAppLocaleDisplayName(it) })
-                        },
-                        SettingContent(titleRes = R.string.theme_title, keywords = listOf("dark", "light", "amoled", "system")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.theme_title,
-                                descriptionRes = getThemeDescriptionRes(currentTheme),
-                                options = AppTheme.entries,
-                                selectedOption = currentTheme,
-                                onOptionSelected = { viewModel.setTheme(it) },
-                                getDisplayName = { getThemeDisplayName(it) })
-                        },
-                        SettingContent(titleRes = R.string.dynamic_colors_title, keywords = listOf("system theme", "material you")) {
-                            val desc = if (supportsDynamicColors) stringResource(R.string.dynamic_colors_desc) else stringResource(R.string.dynamic_colors_req_android_12)
-                            SettingSwitch(
-                                titleRes = R.string.dynamic_colors_title,
-                                description = desc,
-                                checked = useDynamicColors,
-                                onCheckedChange = { viewModel.setUseDynamicColors(it) },
-                                enabled = supportsDynamicColors
-                            )
-                        },
-                        SettingContent(
-                            titleRes = R.string.accent_color_title,
-                            keywords = listOf("customize colors"),
-                            isVisible = { !useDynamicColors || !supportsDynamicColors }
-                        ) {
-                            AccentColorSetting(
-                                currentAccentKey = accentColorKey,
-                                onClick = viewModel::showAccentColorDialog
-                            )
-                        },
-                        SettingContent(titleRes = R.string.compact_folder_view_title, keywords = listOf("list style")) {
-                            SettingSwitch(
-                                titleRes = R.string.compact_folder_view_title,
-                                descriptionRes = R.string.compact_folder_view_desc,
-                                checked = compactFolderView,
-                                onCheckedChange = { viewModel.setCompactFolderView(it) })
-                        },
-                        SettingContent(titleRes = R.string.hide_media_filename_title, keywords = listOf("overlay")) {
-                            SettingSwitch(
-                                titleRes = R.string.hide_media_filename_title,
-                                descriptionRes = R.string.hide_media_filename_desc,
-                                checked = hideFilename,
-                                onCheckedChange = { viewModel.setHideFilename(it) })
-                        },
-                        SettingContent(titleRes = R.string.folder_bar_layout_title, keywords = listOf("horizontal", "vertical", "scrolling")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.folder_bar_layout_title,
-                                descriptionRes = R.string.folder_bar_layout_desc,
-                                options = FolderBarLayout.entries,
-                                selectedOption = folderBarLayout,
-                                onOptionSelected = { viewModel.setFolderBarLayout(it) },
-                                getDisplayName = { layout ->
-                                    when (layout) {
-                                        FolderBarLayout.HORIZONTAL -> stringResource(R.string.layout_horizontal)
-                                        FolderBarLayout.VERTICAL -> stringResource(R.string.layout_vertical)
-                                    }
-                                })
-                        },
-                        SettingContent(titleRes = R.string.reset_action_bar_layout_title, keywords = listOf("button", "order", "action bar", "restore")) {
-                            ResetActionBarLayoutSetting(viewModel)
-                        },
-                    )
-                ),
-                SettingSection(
-                    titleRes = R.string.behavior_section_title,
-                    items = listOf(
-                        SettingContent(titleRes = R.string.swipe_sensitivity_title, keywords = listOf("low", "medium", "high")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.swipe_sensitivity_title,
-                                descriptionRes = R.string.swipe_sensitivity_desc,
-                                options = SwipeSensitivity.entries,
-                                selectedOption = swipeSensitivity,
-                                onOptionSelected = { viewModel.setSwipeSensitivity(it) },
-                                getDisplayName = { getSwipeSensitivityDisplayName(it) })
-                        },
-                        SettingContent(titleRes = R.string.swipe_down_action_title, keywords = listOf("gesture", "shortcut", "edit", "skip", "add folder", "share", "open")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.swipe_down_action_title,
-                                descriptionRes = R.string.swipe_down_action_desc,
-                                options = SwipeDownAction.entries,
-                                selectedOption = swipeDownAction,
-                                onOptionSelected = { viewModel.setSwipeDownAction(it) },
-                                getDisplayName = { getSwipeDownActionDisplayName(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.full_screen_swipe_title, keywords = listOf("gesture area", "background")) {
-                            SettingSwitch(
-                                titleRes = R.string.full_screen_swipe_title,
-                                descriptionRes = R.string.full_screen_swipe_desc,
-                                checked = fullScreenSwipe,
-                                onCheckedChange = { viewModel.setFullScreenSwipe(it) })
-                        },
-                        SettingContent(titleRes = R.string.default_video_speed_title, keywords = listOf("playback")) {
-                            val videoSpeedOptions = listOf(1.0f, 1.5f, 2.0f)
-                            ExposedDropdownMenu(
-                                titleRes = R.string.default_video_speed_title,
-                                descriptionRes = R.string.default_video_speed_desc,
-                                options = videoSpeedOptions,
-                                selectedOption = defaultVideoSpeed,
-                                onOptionSelected = { viewModel.setDefaultVideoSpeed(it) },
-                                getDisplayName = { speed -> "${speed}x" }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.screenshot_deletes_video_title, keywords = listOf("screenshot also deletes original video")) {
-                            SettingSwitch(
-                                titleRes = R.string.screenshot_deletes_video_title,
-                                descriptionRes = R.string.screenshot_deletes_video_desc,
-                                checked = screenshotDeletesVideo,
-                                onCheckedChange = { viewModel.setScreenshotDeletesVideo(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.screenshot_quality_title, keywords = listOf("jpeg")) {
-                            val qualityOptions = listOf("95", "90", "85", "75")
-                            ExposedDropdownMenu(
-                                titleRes = R.string.screenshot_quality_title,
-                                descriptionRes = R.string.screenshot_quality_desc,
-                                options = qualityOptions,
-                                selectedOption = screenshotJpegQuality,
-                                onOptionSelected = { viewModel.setScreenshotJpegQuality(it) },
-                                getDisplayName = { quality ->
-                                    when(quality) {
-                                        "95" -> stringResource(R.string.quality_high)
-                                        "90" -> stringResource(R.string.quality_good)
-                                        "85" -> stringResource(R.string.quality_balanced)
-                                        "75" -> stringResource(R.string.quality_low)
-                                        else -> quality
-                                    }
-                                }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.invert_swipe_title, keywords = listOf("left", "right", "keep", "delete")) {
-                            SettingSwitch(
-                                titleRes = R.string.invert_swipe_title,
-                                descriptionRes = R.string.invert_swipe_desc,
-                                checked = invertSwipe,
-                                onCheckedChange = { viewModel.setInvertSwipe(it) })
-                        },
-                        SettingContent(titleRes = R.string.merge_keep_skip_title, keywords = listOf("skip", "keep", "merge", "combined", "progress")) {
-                            SettingSwitch(
-                                titleRes = R.string.merge_keep_skip_title,
-                                descriptionRes = R.string.merge_keep_skip_desc,
-                                checked = mergeKeepAndSkip,
-                                onCheckedChange = { viewModel.setMergeKeepAndSkip(it) })
-                        },
-                        SettingContent(titleRes = R.string.default_album_location_title, keywords = listOf("pictures", "dcim", "movies", "custom folder")) {
-                            DefaultAlbumLocationSetting(viewModel, defaultPath, pathOptions)
-                        },
-                        SettingContent(titleRes = R.string.remember_organized_media_title, keywords = listOf("remember organized media", "skip media", "reset history")) {
-                            RememberMediaSetting(viewModel, rememberProcessedMedia)
-                        },
-                        SettingContent(titleRes = R.string.external_new_media_title, keywords = listOf("new photos", "external", "camera", "wechat", "auto append", "manual")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.external_new_media_title,
-                                descriptionRes = R.string.external_new_media_desc,
-                                options = ExternalNewMediaStrategy.entries,
-                                selectedOption = externalNewMediaStrategy,
-                                onOptionSelected = { viewModel.setExternalNewMediaStrategy(it) },
-                                getDisplayName = { getExternalNewMediaStrategyDisplayName(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.delete_mode_title, keywords = listOf("delete", "trash", "recycle bin", "remove", "permanent", "system trash")) {
-                            DeleteModeSetting(viewModel, deleteMode)
-                        },
-                        SettingContent(titleRes = R.string.move_mode_title, keywords = listOf("move", "move method", "xiaomi", "mi cloud", "cloud sync", "duplicate", "copy", "silent", "atomic")) {
-                            MoveModeSetting(viewModel, moveMode)
-                        },
-                        SettingContent(titleRes = R.string.trash_title, keywords = listOf("trash", "recycle bin", "restore", "recover", "deleted")) {
-                            SettingsItem(
-                                title = stringResource(R.string.trash_title),
-                                summary = if (trashCount > 0) {
-                                    pluralStringResource(R.plurals.trash_entry_summary_count, trashCount, trashCount)
-                                } else {
-                                    stringResource(R.string.trash_entry_summary_empty)
-                                },
-                                onClick = onNavigateToTrash
-                            )
-                        },
-                    )
-                ),
-                SettingSection(
-                    titleRes = R.string.advanced_section_title,
-                    items = listOf(
-                        SettingContent(titleRes = R.string.media_indexing_status_title, keywords = listOf("mediastore", "scan")) {
-                            MediaIndexingStatusItem(
-                                status = uiState.indexingStatus,
-                                checkedAtMillis = uiState.indexingStatusCheckedAt,
-                                isStatusLoading = uiState.isIndexingStatusLoading,
-                                isScanning = uiState.isIndexing,
-                                onRefresh = viewModel::refreshIndexingStatus,
-                                onScan = viewModel::triggerFullScan
-                            )
-                        },
-                        SettingContent(titleRes = R.string.export_target_favorites_title, keywords = listOf("save", "backup")) {
-                            SettingsItem(
-                                title = stringResource(R.string.export_target_favorites_title),
-                                summary = stringResource(R.string.export_target_favorites_desc),
-                                onClick = { exportFavoritesLauncher.launch(defaultExportFilename) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.import_target_favorites_title, keywords = listOf("load", "restore")) {
-                            SettingsItem(
-                                title = stringResource(R.string.import_target_favorites_title),
-                                summary = stringResource(R.string.import_target_favorites_desc),
-                                onClick = { importFavoritesLauncher.launch(arrayOf("application/json", "text/plain")) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.confirm_dangerous_operations_title, keywords = listOf("confirmation", "dangerous", "reset history")) {
-                            SettingSwitch(
-                                titleRes = R.string.confirm_dangerous_operations_title,
-                                descriptionRes = R.string.confirm_dangerous_operations_desc,
-                                checked = showConfirmDangerous,
-                                onCheckedChange = { viewModel.setShowConfirmDangerousOperations(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.confirm_general_operations_title, keywords = listOf("confirmation", "mark as sorted", "forget folder")) {
-                            SettingSwitch(
-                                titleRes = R.string.confirm_general_operations_title,
-                                descriptionRes = R.string.confirm_general_operations_desc,
-                                checked = showConfirmGeneral,
-                                onCheckedChange = { viewModel.setShowConfirmGeneralOperations(it) }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.reset_dialog_warnings_title, keywords = listOf("confirmation")) {
-                            Row(
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+
+    AmbientBackdrop {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    ),
+                    title = {
+                        if (uiState.isSearchActive) {
+                            TextField(
+                                value = uiState.searchQuery,
+                                onValueChange = viewModel::onSearchQueryChanged,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.resetDialogWarnings() },
-                                verticalAlignment = Alignment.CenterVertically
+                                    .focusRequester(focusRequester),
+                                placeholder = { Text(stringResource(R.string.search_settings_placeholder)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    disabledIndicatorColor = Color.Transparent
+                                )
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.settings),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateUp) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.navigate_back)
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = viewModel::toggleSearch) {
+                            Icon(
+                                imageVector = if (uiState.isSearchActive) Icons.Default.Clear else Icons.Default.Search,
+                                contentDescription = if (uiState.isSearchActive) stringResource(R.string.close_search) else stringResource(R.string.search_settings_icon_desc)
+                            )
+                        }
+                    }
+                )
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { paddingValues ->
+            val settingSections = remember {
+                listOf(
+                    SettingSection(
+                        titleRes = R.string.appearance_section_title,
+                        items = listOf(
+                            SettingContent(
+                                titleRes = R.string.language_title,
+                                keywords = listOf("translation", "it", "en"),
+                                icon = Icons.Default.Language,
+                                iconTint = { MaterialTheme.colorScheme.primary }
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.reset_dialog_warnings_title),
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = stringResource(R.string.reset_dialog_warnings_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.language_title,
+                                    descriptionRes = R.string.language_desc,
+                                    options = AppLocale.entries,
+                                    selectedOption = currentLocale,
+                                    onOptionSelected = { viewModel.setAppLocale(it) },
+                                    getDisplayName = { getAppLocaleDisplayName(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.theme_title,
+                                keywords = listOf("dark", "light", "amoled", "system"),
+                                icon = Icons.Default.DarkMode,
+                                iconTint = { Color(0xFF6366F1) }
+                            ) {
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.theme_title,
+                                    descriptionRes = getThemeDescriptionRes(currentTheme),
+                                    options = AppTheme.entries,
+                                    selectedOption = currentTheme,
+                                    onOptionSelected = { viewModel.setTheme(it) },
+                                    getDisplayName = { getThemeDisplayName(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.dynamic_colors_title,
+                                keywords = listOf("system theme", "material you"),
+                                icon = Icons.Default.AutoAwesome,
+                                iconTint = { MaterialTheme.semanticColors.accentCyan }
+                            ) {
+                                val desc = if (supportsDynamicColors) stringResource(R.string.dynamic_colors_desc) else stringResource(R.string.dynamic_colors_req_android_12)
+                                SettingSwitch(
+                                    titleRes = R.string.dynamic_colors_title,
+                                    description = desc,
+                                    checked = useDynamicColors,
+                                    onCheckedChange = { viewModel.setUseDynamicColors(it) },
+                                    enabled = supportsDynamicColors
                                 )
-                            }
-                        }
-                    )
-                ),
-                SettingSection(
-                    titleRes = R.string.help_support_section_title,
-                    items = listOf(
-                        SettingContent(titleRes = R.string.onboarding_tutorial_title, keywords = listOf("replay", "help")) {
-                            Column {
-                                Text(stringResource(R.string.onboarding_tutorial_title), style = MaterialTheme.typography.titleMedium)
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    stringResource(R.string.onboarding_tutorial_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            SettingContent(
+                                titleRes = R.string.accent_color_title,
+                                keywords = listOf("customize colors"),
+                                icon = Icons.Default.Palette,
+                                iconTint = { MaterialTheme.colorScheme.primary },
+                                isVisible = { !useDynamicColors || !supportsDynamicColors }
+                            ) {
+                                AccentColorSetting(
+                                    currentAccentKey = accentColorKey,
+                                    onClick = viewModel::showAccentColorDialog
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = { viewModel.resetOnboarding() },
-                                    shape = CircleShape,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(stringResource(R.string.replay_tutorial_button))
-                                }
-                            }
-                        }
-                    )
-                ),
-                SettingSection(
-                    titleRes = R.string.about_section_title,
-                    items = listOf(
-                        SettingContent(titleRes = R.string.version_title, keywords = listOf("build")) {
-                            val versionString = viewModel.appVersion
-                            val copyMessage = stringResource(R.string.app_version_copied, versionString)
-                            SettingsItem(
-                                title = stringResource(R.string.version_title),
-                                summary = versionString,
-                                onLongClick = {
-                                    scope.launch {
-                                        val clipData = ClipData.newPlainText("label", versionString)
-                                        val clipEntry = ClipEntry(clipData)
-                                        clipboard.setClipEntry(clipEntry)
-                                        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-                                            android.widget.Toast.makeText(context, copyMessage, android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            SettingContent(
+                                titleRes = R.string.compact_folder_view_title,
+                                keywords = listOf("list style"),
+                                icon = Icons.Default.ViewCompact,
+                                iconTint = { MaterialTheme.colorScheme.secondary }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.compact_folder_view_title,
+                                    descriptionRes = R.string.compact_folder_view_desc,
+                                    checked = compactFolderView,
+                                    onCheckedChange = { viewModel.setCompactFolderView(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.hide_media_filename_title,
+                                keywords = listOf("overlay"),
+                                icon = Icons.Default.VisibilityOff,
+                                iconTint = { MaterialTheme.colorScheme.secondary }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.hide_media_filename_title,
+                                    descriptionRes = R.string.hide_media_filename_desc,
+                                    checked = hideFilename,
+                                    onCheckedChange = { viewModel.setHideFilename(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.folder_bar_layout_title,
+                                keywords = listOf("horizontal", "vertical", "scrolling"),
+                                icon = Icons.Default.ViewAgenda,
+                                iconTint = { MaterialTheme.semanticColors.move }
+                            ) {
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.folder_bar_layout_title,
+                                    descriptionRes = R.string.folder_bar_layout_desc,
+                                    options = FolderBarLayout.entries,
+                                    selectedOption = folderBarLayout,
+                                    onOptionSelected = { viewModel.setFolderBarLayout(it) },
+                                    getDisplayName = { layout ->
+                                        when (layout) {
+                                            FolderBarLayout.HORIZONTAL -> stringResource(R.string.layout_horizontal)
+                                            FolderBarLayout.VERTICAL -> stringResource(R.string.layout_vertical)
+                                        }
+                                    })
+                            },
+                            SettingContent(
+                                titleRes = R.string.reset_action_bar_layout_title,
+                                keywords = listOf("button", "order", "action bar", "restore"),
+                                icon = Icons.Default.RestartAlt,
+                                iconTint = { MaterialTheme.semanticColors.warning }
+                            ) {
+                                ResetActionBarLayoutSetting(viewModel)
+                            },
+                        )
+                    ),
+                    SettingSection(
+                        titleRes = R.string.behavior_section_title,
+                        items = listOf(
+                            SettingContent(
+                                titleRes = R.string.swipe_sensitivity_title,
+                                keywords = listOf("low", "medium", "high"),
+                                icon = Icons.Default.TouchApp,
+                                iconTint = { MaterialTheme.colorScheme.primary }
+                            ) {
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.swipe_sensitivity_title,
+                                    descriptionRes = R.string.swipe_sensitivity_desc,
+                                    options = SwipeSensitivity.entries,
+                                    selectedOption = swipeSensitivity,
+                                    onOptionSelected = { viewModel.setSwipeSensitivity(it) },
+                                    getDisplayName = { getSwipeSensitivityDisplayName(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.swipe_down_action_title,
+                                keywords = listOf("gesture", "shortcut", "edit", "skip", "add folder", "share", "open"),
+                                icon = Icons.Default.SwipeDown,
+                                iconTint = { MaterialTheme.semanticColors.accentCyan }
+                            ) {
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.swipe_down_action_title,
+                                    descriptionRes = R.string.swipe_down_action_desc,
+                                    options = SwipeDownAction.entries,
+                                    selectedOption = swipeDownAction,
+                                    onOptionSelected = { viewModel.setSwipeDownAction(it) },
+                                    getDisplayName = { getSwipeDownActionDisplayName(it) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.full_screen_swipe_title,
+                                keywords = listOf("gesture area", "background"),
+                                icon = Icons.Default.OpenInFull,
+                                iconTint = { Color(0xFF6366F1) }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.full_screen_swipe_title,
+                                    descriptionRes = R.string.full_screen_swipe_desc,
+                                    checked = fullScreenSwipe,
+                                    onCheckedChange = { viewModel.setFullScreenSwipe(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.default_video_speed_title,
+                                keywords = listOf("playback"),
+                                icon = Icons.Default.Speed,
+                                iconTint = { Color(0xFF8B5CF6) }
+                            ) {
+                                val videoSpeedOptions = listOf(1.0f, 1.5f, 2.0f)
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.default_video_speed_title,
+                                    descriptionRes = R.string.default_video_speed_desc,
+                                    options = videoSpeedOptions,
+                                    selectedOption = defaultVideoSpeed,
+                                    onOptionSelected = { viewModel.setDefaultVideoSpeed(it) },
+                                    getDisplayName = { speed -> "${speed}x" }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.screenshot_deletes_video_title,
+                                keywords = listOf("screenshot also deletes original video"),
+                                icon = Icons.Default.DeleteForever,
+                                iconTint = { MaterialTheme.semanticColors.delete }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.screenshot_deletes_video_title,
+                                    descriptionRes = R.string.screenshot_deletes_video_desc,
+                                    checked = screenshotDeletesVideo,
+                                    onCheckedChange = { viewModel.setScreenshotDeletesVideo(it) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.screenshot_quality_title,
+                                keywords = listOf("jpeg"),
+                                icon = Icons.Default.HighQuality,
+                                iconTint = { MaterialTheme.semanticColors.warning }
+                            ) {
+                                val qualityOptions = listOf("95", "90", "85", "75")
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.screenshot_quality_title,
+                                    descriptionRes = R.string.screenshot_quality_desc,
+                                    options = qualityOptions,
+                                    selectedOption = screenshotJpegQuality,
+                                    onOptionSelected = { viewModel.setScreenshotJpegQuality(it) },
+                                    getDisplayName = { quality ->
+                                        when(quality) {
+                                            "95" -> stringResource(R.string.quality_high)
+                                            "90" -> stringResource(R.string.quality_good)
+                                            "85" -> stringResource(R.string.quality_balanced)
+                                            "75" -> stringResource(R.string.quality_low)
+                                            else -> quality
                                         }
                                     }
-                                }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.about_cleansweep_title, keywords = listOf("info")) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showAboutSortMediaDialog = true },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                BrandAppIcon(
-                                    size = 48.dp,
-                                    contentDescription = stringResource(R.string.app_name)
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.about_cleansweep_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                            },
+                            SettingContent(
+                                titleRes = R.string.invert_swipe_title,
+                                keywords = listOf("left", "right", "keep", "delete"),
+                                icon = Icons.Default.SwapHoriz,
+                                iconTint = { Color(0xFFEA580C) }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.invert_swipe_title,
+                                    descriptionRes = R.string.invert_swipe_desc,
+                                    checked = invertSwipe,
+                                    onCheckedChange = { viewModel.setInvertSwipe(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.merge_keep_skip_title,
+                                keywords = listOf("skip", "keep", "merge", "combined", "progress"),
+                                icon = Icons.Default.MergeType,
+                                iconTint = { MaterialTheme.semanticColors.keep }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.merge_keep_skip_title,
+                                    descriptionRes = R.string.merge_keep_skip_desc,
+                                    checked = mergeKeepAndSkip,
+                                    onCheckedChange = { viewModel.setMergeKeepAndSkip(it) })
+                            },
+                            SettingContent(
+                                titleRes = R.string.default_album_location_title,
+                                keywords = listOf("pictures", "dcim", "movies", "custom folder"),
+                                icon = Icons.Default.Folder,
+                                iconTint = { MaterialTheme.semanticColors.move }
+                            ) {
+                                DefaultAlbumLocationSetting(viewModel, defaultPath, pathOptions)
+                            },
+                            SettingContent(
+                                titleRes = R.string.remember_organized_media_title,
+                                keywords = listOf("remember organized media", "skip media", "reset history"),
+                                icon = Icons.Default.History,
+                                iconTint = { MaterialTheme.semanticColors.accentCyan }
+                            ) {
+                                RememberMediaSetting(viewModel, rememberProcessedMedia)
+                            },
+                            SettingContent(
+                                titleRes = R.string.external_new_media_title,
+                                keywords = listOf("new photos", "external", "camera", "wechat", "auto append", "manual"),
+                                icon = Icons.Default.NewReleases,
+                                iconTint = { MaterialTheme.colorScheme.primary }
+                            ) {
+                                ExposedDropdownMenu(
+                                    titleRes = R.string.external_new_media_title,
+                                    descriptionRes = R.string.external_new_media_desc,
+                                    options = ExternalNewMediaStrategy.entries,
+                                    selectedOption = externalNewMediaStrategy,
+                                    onOptionSelected = { viewModel.setExternalNewMediaStrategy(it) },
+                                    getDisplayName = { getExternalNewMediaStrategyDisplayName(it) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.delete_mode_title,
+                                keywords = listOf("delete", "trash", "recycle bin", "remove", "permanent", "system trash"),
+                                icon = Icons.Default.Delete,
+                                iconTint = { MaterialTheme.semanticColors.delete }
+                            ) {
+                                DeleteModeSetting(viewModel, deleteMode)
+                            },
+                            SettingContent(
+                                titleRes = R.string.move_mode_title,
+                                keywords = listOf("move", "move method", "xiaomi", "mi cloud", "cloud sync", "duplicate", "copy", "silent", "atomic"),
+                                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                                iconTint = { MaterialTheme.semanticColors.keep }
+                            ) {
+                                MoveModeSetting(viewModel, moveMode)
+                            },
+                            SettingContent(
+                                titleRes = R.string.trash_title,
+                                keywords = listOf("trash", "recycle bin", "restore", "recover", "deleted"),
+                                icon = Icons.Default.DeleteSweep,
+                                iconTint = { MaterialTheme.semanticColors.warning }
+                            ) {
+                                SettingsItem(
+                                    title = stringResource(R.string.trash_title),
+                                    summary = if (trashCount > 0) {
+                                        pluralStringResource(R.plurals.trash_entry_summary_count, trashCount, trashCount)
+                                    } else {
+                                        stringResource(R.string.trash_entry_summary_empty)
+                                    },
+                                    onClick = onNavigateToTrash
+                                )
+                            },
+                        )
+                    ),
+                    SettingSection(
+                        titleRes = R.string.advanced_section_title,
+                        items = listOf(
+                            SettingContent(
+                                titleRes = R.string.media_indexing_status_title,
+                                keywords = listOf("mediastore", "scan"),
+                                icon = null
+                            ) {
+                                MediaIndexingStatusItem(
+                                    status = uiState.indexingStatus,
+                                    checkedAtMillis = uiState.indexingStatusCheckedAt,
+                                    isStatusLoading = uiState.isIndexingStatusLoading,
+                                    isScanning = uiState.isIndexing,
+                                    onRefresh = viewModel::refreshIndexingStatus,
+                                    onScan = viewModel::triggerFullScan
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.export_target_favorites_title,
+                                keywords = listOf("save", "backup"),
+                                icon = Icons.Default.Upload,
+                                iconTint = { MaterialTheme.semanticColors.keep }
+                            ) {
+                                SettingsItem(
+                                    title = stringResource(R.string.export_target_favorites_title),
+                                    summary = stringResource(R.string.export_target_favorites_desc),
+                                    onClick = { exportFavoritesLauncher.launch(defaultExportFilename) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.import_target_favorites_title,
+                                keywords = listOf("load", "restore"),
+                                icon = Icons.Default.Download,
+                                iconTint = { MaterialTheme.semanticColors.move }
+                            ) {
+                                SettingsItem(
+                                    title = stringResource(R.string.import_target_favorites_title),
+                                    summary = stringResource(R.string.import_target_favorites_desc),
+                                    onClick = { importFavoritesLauncher.launch(arrayOf("application/json", "text/plain")) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.confirm_dangerous_operations_title,
+                                keywords = listOf("confirmation", "dangerous", "reset history"),
+                                icon = Icons.Default.Shield,
+                                iconTint = { MaterialTheme.semanticColors.delete }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.confirm_dangerous_operations_title,
+                                    descriptionRes = R.string.confirm_dangerous_operations_desc,
+                                    checked = showConfirmDangerous,
+                                    onCheckedChange = { viewModel.setShowConfirmDangerousOperations(it) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.confirm_general_operations_title,
+                                keywords = listOf("confirmation", "mark as sorted", "forget folder"),
+                                icon = Icons.Default.VerifiedUser,
+                                iconTint = { MaterialTheme.semanticColors.warning }
+                            ) {
+                                SettingSwitch(
+                                    titleRes = R.string.confirm_general_operations_title,
+                                    descriptionRes = R.string.confirm_general_operations_desc,
+                                    checked = showConfirmGeneral,
+                                    onCheckedChange = { viewModel.setShowConfirmGeneralOperations(it) }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.reset_dialog_warnings_title,
+                                keywords = listOf("confirmation"),
+                                icon = Icons.Default.Warning,
+                                iconTint = { Color(0xFFEA580C) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.resetDialogWarnings() },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.reset_dialog_warnings_title),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = stringResource(R.string.reset_dialog_warnings_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                    ),
+                    SettingSection(
+                        titleRes = R.string.help_support_section_title,
+                        items = listOf(
+                            SettingContent(
+                                titleRes = R.string.onboarding_tutorial_title,
+                                keywords = listOf("replay", "help"),
+                                icon = Icons.Default.School,
+                                iconTint = { MaterialTheme.semanticColors.accentCyan }
+                            ) {
+                                Column {
+                                    Text(stringResource(R.string.onboarding_tutorial_title), style = MaterialTheme.typography.titleMedium)
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = stringResource(R.string.about_cleansweep_desc),
+                                        stringResource(R.string.onboarding_tutorial_desc),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { viewModel.resetOnboarding() },
+                                        shape = CircleShape,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(stringResource(R.string.replay_tutorial_button))
+                                    }
                                 }
                             }
-                        },
-                        SettingContent(titleRes = R.string.github_summary, keywords = listOf("source code")) {
-                            val uriHandler = LocalUriHandler.current
-                            val url = stringResource(R.string.github_summary)
-                            SettingsItem(
-                                title = stringResource(R.string.github_title),
-                                summary = url,
-                                onClick = { uriHandler.openUri("https://$url") }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.about_upstream_title, keywords = listOf("upstream", "cleansweep", "credit")) {
-                            val uriHandler = LocalUriHandler.current
-                            SettingsItem(
-                                title = stringResource(R.string.about_upstream_title),
-                                summary = stringResource(R.string.about_upstream_summary),
-                                onClick = { uriHandler.openUri("https://github.com/LoopOtto/CleanSweep") }
-                            )
-                        },
-                        SettingContent(titleRes = R.string.about_license_title, keywords = listOf("gpl", "license")) {
-                            SettingsItem(
-                                title = stringResource(R.string.about_license_title),
-                                summary = stringResource(R.string.about_license_summary),
-                                onClick = onNavigateToLibraries
-                            )
-                        },
-                        SettingContent(titleRes = R.string.open_source_licenses_title, keywords = listOf("libraries")) {
-                            SettingsItem(
-                                title = stringResource(R.string.open_source_licenses_title),
-                                summary = stringResource(R.string.open_source_licenses_desc),
-                                onClick = onNavigateToLibraries
-                            )
-                        }
+                        )
+                    ),
+                    SettingSection(
+                        titleRes = R.string.about_section_title,
+                        items = listOf(
+                            SettingContent(
+                                titleRes = R.string.about_cleansweep_title,
+                                keywords = listOf("info", "version", "build"),
+                                icon = null
+                            ) {
+                                val versionString = viewModel.appVersion
+                                val copyMessage = stringResource(R.string.app_version_copied, versionString)
+                                AboutBrandShowcaseCard(
+                                    versionString = versionString,
+                                    onClick = { showAboutSortMediaDialog = true },
+                                    onLongClickVersion = {
+                                        scope.launch {
+                                            val clipData = ClipData.newPlainText("label", versionString)
+                                            val clipEntry = ClipEntry(clipData)
+                                            clipboard.setClipEntry(clipEntry)
+                                            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                                                android.widget.Toast.makeText(context, copyMessage, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.github_summary,
+                                keywords = listOf("source code"),
+                                icon = Icons.Default.Code,
+                                iconTint = { MaterialTheme.colorScheme.primary }
+                            ) {
+                                val uriHandler = LocalUriHandler.current
+                                val url = stringResource(R.string.github_summary)
+                                SettingsItem(
+                                    title = stringResource(R.string.github_title),
+                                    summary = url,
+                                    onClick = { uriHandler.openUri("https://$url") }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.about_upstream_title,
+                                keywords = listOf("upstream", "cleansweep", "credit"),
+                                icon = Icons.Default.Info,
+                                iconTint = { MaterialTheme.colorScheme.secondary }
+                            ) {
+                                val uriHandler = LocalUriHandler.current
+                                SettingsItem(
+                                    title = stringResource(R.string.about_upstream_title),
+                                    summary = stringResource(R.string.about_upstream_summary),
+                                    onClick = { uriHandler.openUri("https://github.com/LoopOtto/CleanSweep") }
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.about_license_title,
+                                keywords = listOf("gpl", "license"),
+                                icon = Icons.Default.Gavel,
+                                iconTint = { MaterialTheme.semanticColors.warning }
+                            ) {
+                                SettingsItem(
+                                    title = stringResource(R.string.about_license_title),
+                                    summary = stringResource(R.string.about_license_summary),
+                                    onClick = onNavigateToLibraries
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.open_source_licenses_title,
+                                keywords = listOf("libraries"),
+                                icon = Icons.Default.Description,
+                                iconTint = { MaterialTheme.semanticColors.accentCyan }
+                            ) {
+                                SettingsItem(
+                                    title = stringResource(R.string.open_source_licenses_title),
+                                    summary = stringResource(R.string.open_source_licenses_desc),
+                                    onClick = onNavigateToLibraries
+                                )
+                            }
+                        )
                     )
                 )
-            )
-        }
+            }
 
-        val resources = LocalResources.current
-        val filteredSections = remember(debouncedSearchQuery, settingSections, configuration) {
-            if (debouncedSearchQuery.isBlank()) {
-                settingSections
-            } else {
-                settingSections.mapNotNull { section ->
-                    val sectionTitle = resources.getString(section.titleRes)
-                    val sectionTitleMatches = sectionTitle.contains(debouncedSearchQuery, ignoreCase = true)
-                    val matchingItems = section.items.filter { item ->
-                        val itemTitle = resources.getString(item.titleRes)
-                        itemTitle.contains(debouncedSearchQuery, ignoreCase = true) ||
-                                item.keywords.any { it.contains(debouncedSearchQuery, ignoreCase = true) }
-                    }
-                    if (sectionTitleMatches || matchingItems.isNotEmpty()) {
-                        section.copy(items = if (sectionTitleMatches) section.items else matchingItems)
-                    } else {
-                        null
+            val resources = LocalResources.current
+            val filteredSections = remember(debouncedSearchQuery, settingSections, configuration) {
+                if (debouncedSearchQuery.isBlank()) {
+                    settingSections
+                } else {
+                    settingSections.mapNotNull { section ->
+                        val sectionTitle = resources.getString(section.titleRes)
+                        val sectionTitleMatches = sectionTitle.contains(debouncedSearchQuery, ignoreCase = true)
+                        val matchingItems = section.items.filter { item ->
+                            val itemTitle = resources.getString(item.titleRes)
+                            itemTitle.contains(debouncedSearchQuery, ignoreCase = true) ||
+                                    item.keywords.any { it.contains(debouncedSearchQuery, ignoreCase = true) }
+                        }
+                        if (sectionTitleMatches || matchingItems.isNotEmpty()) {
+                            section.copy(items = if (sectionTitleMatches) section.items else matchingItems)
+                        } else {
+                            null
+                        }
                     }
                 }
             }
-        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = if (isGestureMode) 20.dp else 48.dp)
-        ) {
-            filteredSections.forEachIndexed { sectionIndex, section ->
-                val visibleItems = section.items.filter { it.isVisible() }
-                if (visibleItems.isNotEmpty()) {
-                    if (sectionIndex > 0) {
-                        Spacer(modifier = Modifier.height(20.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = if (isGestureMode) 20.dp else 48.dp)
+            ) {
+                filteredSections.forEachIndexed { sectionIndex, section ->
+                    val visibleItems = section.items.filter { it.isVisible() }
+                    if (visibleItems.isNotEmpty()) {
+                        if (sectionIndex > 0) {
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(14.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(section.titleRes),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (isAmoled) Color(0xFF07090D) else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = cardHairlineBorder(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                visibleItems.forEachIndexed { itemIndex, item ->
+                                    if (item.icon != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            ColoredIconBadge(
+                                                icon = item.icon,
+                                                tint = item.iconTint?.invoke() ?: MaterialTheme.colorScheme.primary,
+                                                size = 36.dp,
+                                                iconSize = 18.dp,
+                                                cornerRadius = 11.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                item.content()
+                                            }
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        ) {
+                                            item.content()
+                                        }
+                                    }
+                                    if (itemIndex < visibleItems.lastIndex) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+
+                if (filteredSections.isEmpty() && debouncedSearchQuery.isNotBlank()) {
                     Text(
-                        text = stringResource(section.titleRes),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                        text = stringResource(R.string.no_settings_found, debouncedSearchQuery),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            visibleItems.forEachIndexed { itemIndex, item ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                                ) {
-                                    item.content()
-                                }
-                                if (itemIndex < visibleItems.lastIndex) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
-            }
-
-            if (filteredSections.isEmpty() && debouncedSearchQuery.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.no_settings_found, debouncedSearchQuery),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
@@ -1078,7 +1292,105 @@ private fun MediaIndexingStatusItem(
 }
 
 @Composable
-private fun AccentColorSetting(    currentAccentKey: String,
+private fun AboutBrandShowcaseCard(
+    versionString: String,
+    onClick: () -> Unit,
+    onLongClickVersion: () -> Unit
+) {
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
+    val cardBrush = if (isAmoled) {
+        Brush.linearGradient(colors = listOf(Color(0xFF0A121E), Color.Black))
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                MaterialTheme.colorScheme.surfaceContainer,
+                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f)
+            )
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onClick() },
+                    onLongPress = { onLongClickVersion() }
+                )
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardBrush)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(70.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                Color.Transparent
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                BrandAppIcon(
+                    size = 56.dp,
+                    cornerRadius = 15.dp,
+                    contentDescription = stringResource(R.string.app_name)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    SemanticTagPill(
+                        text = "v$versionString",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = stringResource(R.string.about_brand_tagline),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.about_tap_to_copy_version),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantics.accentCyan
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentColorSetting(
+    currentAccentKey: String,
     onClick: () -> Unit
 ) {
     val currentAccent = predefinedAccentColors.find { it.key == currentAccentKey }
@@ -1104,11 +1416,12 @@ private fun AccentColorSetting(    currentAccentKey: String,
                 .size(32.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary)
-                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AccentColorDialog(
     currentAccentKey: String,
@@ -1135,12 +1448,47 @@ private fun AccentColorDialog(
                 predefinedAccentColors.map { if (isDark) it.darkColor else it.lightColor }
             }
 
-            Column {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    predefinedAccentColors.forEach { accent ->
+                        val swatchColor = if (isDark) accent.darkColor else accent.lightColor
+                        val isSelected = accent.key == localSelectedKey
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.2f),
+                                    shape = CircleShape
+                                )
+                                .clickable { localSelectedKey = accent.key },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = if (isDark) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
                 androidx.compose.foundation.Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .height(28.dp)
+                        .clip(CircleShape)
                         .pointerInput(Unit) {
                             detectTapGestures { offset ->
                                 val fraction = (offset.x / size.width).coerceIn(0f, 1f)
@@ -1151,40 +1499,44 @@ private fun AccentColorDialog(
                 ) {
                     drawRoundRect(
                         brush = Brush.linearGradient(colors = gradientColors),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(20.dp.toPx())
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
                     )
 
                     val selectedIndex = predefinedAccentColors.indexOfFirst { it.key == localSelectedKey }
                     if (selectedIndex != -1) {
                         val positionFraction = selectedIndex.toFloat() / (gradientColors.size - 1).toFloat()
-                        val indicatorX = (size.width * positionFraction).coerceIn(12.dp.toPx(), size.width - 12.dp.toPx())
+                        val indicatorX = (size.width * positionFraction).coerceIn(10.dp.toPx(), size.width - 10.dp.toPx())
 
                         drawCircle(
                             color = Color.White,
-                            radius = 12.dp.toPx(),
+                            radius = 9.dp.toPx(),
                             center = Offset(indicatorX, size.height / 2)
                         )
                         drawCircle(
                             color = gradientColors[selectedIndex],
-                            radius = 8.dp.toPx(),
+                            radius = 5.5.dp.toPx(),
                             center = Offset(indicatorX, size.height / 2)
-                        )
-                        drawCircle(
-                            color = Color.Black.copy(alpha = 0.2f),
-                            radius = 12.dp.toPx(),
-                            center = Offset(indicatorX, size.height / 2),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
-                    text = selectedColorForHex.toHexString(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = selectedAccent.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    SemanticTagPill(
+                        text = selectedColorForHex.toHexString(),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         buttons = {
@@ -1215,11 +1567,25 @@ private fun <T> ExposedDropdownMenu(
      * where the user picks, instead of after they have already discovered the hard way that a
      * "deleted" photo came back.
      */
-    getOptionDescription: (@Composable (T) -> String)? = null
+    getOptionDescription: (@Composable (T) -> String)? = null,
+    recommendedOption: T? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val semantics = MaterialTheme.semanticColors
     Column {
-        Text(text = stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(text = stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
+            if (recommendedOption != null && selectedOption == recommendedOption) {
+                SemanticTagPill(
+                    text = stringResource(R.string.badge_recommended),
+                    containerColor = semantics.keepContainer,
+                    contentColor = semantics.onKeepContainer
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = stringResource(descriptionRes),
@@ -1248,17 +1614,28 @@ private fun <T> ExposedDropdownMenu(
                 options.forEach { option ->
                     DropdownMenuItem(
                         text = {
-                            if (getOptionDescription != null) {
-                                Column {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Text(getDisplayName(option))
+                                    if (recommendedOption != null && option == recommendedOption) {
+                                        SemanticTagPill(
+                                            text = stringResource(R.string.badge_recommended),
+                                            containerColor = semantics.keepContainer,
+                                            contentColor = semantics.onKeepContainer
+                                        )
+                                    }
+                                }
+                                if (getOptionDescription != null) {
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = getOptionDescription(option),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            } else {
-                                Text(getDisplayName(option))
                             }
                         },
                         onClick = {
@@ -1557,6 +1934,8 @@ private fun MoveModeSetting(
     viewModel: SettingsViewModel,
     selectedMode: MoveMode
 ) {
+    val semantics = MaterialTheme.semanticColors
+    val isCloudSafe = selectedMode == MoveMode.MEDIA_STORE_ATOMIC
     Column {
         ExposedDropdownMenu(
             titleRes = R.string.move_mode_title,
@@ -1565,21 +1944,32 @@ private fun MoveModeSetting(
             selectedOption = selectedMode,
             onOptionSelected = { viewModel.setMoveMode(it) },
             getDisplayName = { getMoveModeDisplayName(it) },
-            getOptionDescription = { stringResource(getMoveModeDescriptionRes(it)) }
+            getOptionDescription = { stringResource(getMoveModeDescriptionRes(it)) },
+            recommendedOption = MoveMode.MEDIA_STORE_ATOMIC
         )
         Spacer(modifier = Modifier.height(8.dp))
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+            shape = RoundedCornerShape(12.dp),
+            color = if (isCloudSafe) semantics.keepContainer.copy(alpha = 0.65f) else semantics.warningContainer.copy(alpha = 0.65f),
+            border = BorderStroke(
+                0.85.dp,
+                (if (isCloudSafe) semantics.keep else semantics.warning).copy(alpha = 0.35f)
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = stringResource(getMoveModeDescriptionRes(selectedMode)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                SemanticTagPill(
+                    text = stringResource(if (isCloudSafe) R.string.badge_cloud_safe else R.string.badge_cloud_risk),
+                    containerColor = if (isCloudSafe) semantics.keepContainer else semantics.warningContainer,
+                    contentColor = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(getMoveModeDescriptionRes(selectedMode)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
+                )
+            }
         }
     }
 }
@@ -1638,6 +2028,8 @@ private fun DeleteModeSetting(
     selectedMode: DeleteMode
 ) {
     val systemBinAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    val semantics = MaterialTheme.semanticColors
+    val isCloudSafe = selectedMode != DeleteMode.APP_TRASH
     Column {
         ExposedDropdownMenu(
             titleRes = R.string.delete_mode_title,
@@ -1646,21 +2038,32 @@ private fun DeleteModeSetting(
             selectedOption = selectedMode,
             onOptionSelected = { viewModel.setDeleteMode(it) },
             getDisplayName = { getDeleteModeDisplayName(it) },
-            getOptionDescription = { stringResource(getDeleteModeDescriptionRes(it)) }
+            getOptionDescription = { stringResource(getDeleteModeDescriptionRes(it)) },
+            recommendedOption = DeleteMode.SYSTEM_TRASH
         )
         Spacer(modifier = Modifier.height(8.dp))
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+            shape = RoundedCornerShape(12.dp),
+            color = if (isCloudSafe) semantics.keepContainer.copy(alpha = 0.65f) else semantics.warningContainer.copy(alpha = 0.65f),
+            border = BorderStroke(
+                0.85.dp,
+                (if (isCloudSafe) semantics.keep else semantics.warning).copy(alpha = 0.35f)
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = stringResource(getDeleteModeDescriptionRes(selectedMode)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                SemanticTagPill(
+                    text = stringResource(if (isCloudSafe) R.string.badge_cloud_safe else R.string.badge_cloud_risk),
+                    containerColor = if (isCloudSafe) semantics.keepContainer else semantics.warningContainer,
+                    contentColor = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(getDeleteModeDescriptionRes(selectedMode)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
+                )
+            }
         }
         // A system-backed mode that the running release cannot offer would otherwise look chosen
         // while the pipeline silently uses the app bin; say so instead of failing quietly.

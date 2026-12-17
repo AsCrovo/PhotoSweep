@@ -749,6 +749,39 @@
         <item quantity="one">Permanently delete %1$d photo? This cannot be undone.</item>
         <item quantity="other">Permanently delete %1$d photos? This cannot be undone.</item>
     </plurals>
+
+    <!-- UI Polish (v1.3.0 visual upgrade) -->
+    <string name="task_hero_active_title">Photo Cleanup</string>
+    <string name="task_hero_all_done_title">All Caught Up</string>
+    <string name="task_hero_subtitle">%1$d active · %2$d / %3$d photos</string>
+    <string name="task_hero_pending_pill">%1$d pending</string>
+    <string name="task_hero_completed_pill">%1$d done</string>
+    <string name="task_hero_remaining_count">%1$d left</string>
+
+    <string name="summary_stat_keep">Keep</string>
+    <string name="summary_stat_move">Move</string>
+    <string name="summary_stat_delete">Delete</string>
+    <string name="summary_stat_convert">Convert</string>
+
+    <string name="swipe_stamp_keep">KEEP</string>
+    <string name="swipe_stamp_delete">DELETE</string>
+    <string name="queue_jump_pill_cta">Jump</string>
+
+    <string name="trash_hero_title">In-App Recycle Bin</string>
+    <string name="trash_policy_pill">30-day retention</string>
+
+    <string name="badge_recommended">Recommended</string>
+    <string name="badge_cloud_safe">Cloud-safe</string>
+    <string name="badge_cloud_risk">Cloud risk</string>
+    <string name="about_brand_tagline">100% Offline · Gesture Album Organizer</string>
+    <string name="about_tap_to_copy_version">Long press to copy version</string>
+
+    <string name="onboarding_badge_offline">100% Offline</string>
+    <string name="onboarding_badge_gestures">Swipe Gestures</string>
+    <string name="onboarding_badge_albums">One-Tap Move</string>
+    <string name="onboarding_badge_favorites">Pin Favorites</string>
+    <string name="onboarding_badge_no_prompts">Smooth Batching</string>
+    <string name="onboarding_badge_local_index">Full Local Index</string>
 </resources>
 
 

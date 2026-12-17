@@ -72,6 +72,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.ui.components.AmbientBackdrop
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
@@ -238,7 +239,9 @@ fun SessionSetupScreen(
         }
     }
 
+    AmbientBackdrop {
     Scaffold(
+        containerColor = Color.Transparent,
         modifier = Modifier.pointerInput(Unit) {
             detectTapGestures(onTap = {
                 focusManager.clearFocus()
@@ -522,6 +525,7 @@ fun SessionSetupScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -631,6 +635,10 @@ private fun DefaultTopAppBar(
     onNavigateToSettings: () -> Unit
 ) {
     TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent
+        ),
         title = {
             Text(
                 text = stringResource(R.string.select_folders_title),

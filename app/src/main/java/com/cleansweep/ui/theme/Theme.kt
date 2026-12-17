@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -40,6 +41,68 @@ enum class AppTheme {
     DARKER,
     AMOLED
 }
+
+/**
+ * Semantic accent tokens shared across cards, badges, swipe stamps and summary stats so every
+ * theme mode (including AMOLED and Dynamic Color) maintains balanced contrast and calm saturation.
+ */
+@Immutable
+data class SemanticColors(
+    val keep: Color,
+    val keepContainer: Color,
+    val onKeepContainer: Color,
+    val delete: Color,
+    val deleteContainer: Color,
+    val onDeleteContainer: Color,
+    val move: Color,
+    val moveContainer: Color,
+    val onMoveContainer: Color,
+    val warning: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val accentCyan: Color
+)
+
+private val LightSemanticColors = SemanticColors(
+    keep = Color(0xFF158055),
+    keepContainer = Color(0xFFDDF5EA),
+    onKeepContainer = Color(0xFF063924),
+    delete = Color(0xFFC62828),
+    deleteContainer = Color(0xFFFDE4E4),
+    onDeleteContainer = Color(0xFF530909),
+    move = Color(0xFF0E6BA8),
+    moveContainer = Color(0xFFDCF0FF),
+    onMoveContainer = Color(0xFF062C47),
+    warning = Color(0xFFB26A00),
+    warningContainer = Color(0xFFFEF0D1),
+    onWarningContainer = Color(0xFF472800),
+    accentCyan = Color(0xFF0891B2)
+)
+
+private val DarkSemanticColors = SemanticColors(
+    keep = Color(0xFF52E0A2),
+    keepContainer = Color(0xFF103125),
+    onKeepContainer = Color(0xFFBDF5DC),
+    delete = Color(0xFFFF8A80),
+    deleteContainer = Color(0xFF391419),
+    onDeleteContainer = Color(0xFFFFD8D5),
+    move = Color(0xFF74C7FF),
+    moveContainer = Color(0xFF0E2B42),
+    onMoveContainer = Color(0xFFCBEAFF),
+    warning = Color(0xFFFCD34D),
+    warningContainer = Color(0xFF33260C),
+    onWarningContainer = Color(0xFFFEF0C3),
+    accentCyan = Color(0xFF38BDF8)
+)
+
+private val AmoledSemanticColors = DarkSemanticColors.copy(
+    keepContainer = Color(0xFF081F17),
+    deleteContainer = Color(0xFF260B0F),
+    moveContainer = Color(0xFF071B2C),
+    warningContainer = Color(0xFF221806)
+)
+
+val LocalSemanticColors = staticCompositionLocalOf { LightSemanticColors }
 
 private val LightColorScheme = lightColorScheme(
     primary = Color(0xFF1356A4),
@@ -253,7 +316,16 @@ fun CleanSweepTheme(
         }
     }
 
-    CompositionLocalProvider(LocalAppTheme provides theme) {
+    val semanticColors = when {
+        theme == AppTheme.AMOLED -> AmoledSemanticColors
+        darkTheme -> DarkSemanticColors
+        else -> LightSemanticColors
+    }
+
+    CompositionLocalProvider(
+        LocalAppTheme provides theme,
+        LocalSemanticColors provides semanticColors
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,
@@ -262,6 +334,11 @@ fun CleanSweepTheme(
         )
     }
 }
+
+val MaterialTheme.semanticColors: SemanticColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalSemanticColors.current
 
 val AppTheme.isDark: Boolean
     @Composable

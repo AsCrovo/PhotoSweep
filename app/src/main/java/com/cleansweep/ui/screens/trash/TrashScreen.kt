@@ -82,6 +82,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -104,7 +105,14 @@ import coil.request.ImageRequest
 import com.cleansweep.R
 import com.cleansweep.data.repository.DeleteMode
 import com.cleansweep.domain.trash.TrashPathHelper
+import com.cleansweep.ui.components.AmbientBackdrop
 import com.cleansweep.ui.components.AppDialog
+import com.cleansweep.ui.components.ColoredIconBadge
+import com.cleansweep.ui.components.SemanticTagPill
+import com.cleansweep.ui.components.cardHairlineBorder
+import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.semanticColors
 import java.io.File
 
 /**
@@ -166,103 +174,110 @@ fun TrashScreen(
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            if (uiState.isSelectionMode) {
-                SelectionTopBar(
-                    selectedCount = uiState.selectedIds.size,
-                    allSelected = uiState.allSelected,
-                    onClose = viewModel::clearSelection,
-                    onToggleAll = viewModel::selectAll
-                )
-            } else {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.trash_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateUp) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.back)
+    AmbientBackdrop {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                if (uiState.isSelectionMode) {
+                    SelectionTopBar(
+                        selectedCount = uiState.selectedIds.size,
+                        allSelected = uiState.allSelected,
+                        onClose = viewModel::clearSelection,
+                        onToggleAll = viewModel::selectAll
+                    )
+                } else {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent
+                        ),
+                        title = {
+                            Text(
+                                text = stringResource(R.string.trash_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
-                    },
-                    actions = {
-                        if (uiState.items.isNotEmpty()) {
-                            IconButton(onClick = viewModel::requestEmptyTrash) {
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onNavigateUp) {
                                 Icon(
-                                    Icons.Default.DeleteSweep,
-                                    contentDescription = stringResource(R.string.trash_empty_action)
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back)
                                 )
                             }
-                        }
-                    }
-                )
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            TrashHeader(
-                count = uiState.count,
-                totalBytes = uiState.totalBytes,
-                allSelected = uiState.allSelected,
-                // In selection mode the top bar already owns "select all / deselect all"; two of
-                // them on screen would let the user undo their own tap twice over.
-                showSelectAll = !uiState.isSelectionMode,
-                onSelectAll = viewModel::selectAll
-            )
-
-            if (uiState.isEmpty) {
-                EmptyTrashState(modifier = Modifier.fillMaxSize(), deleteMode = uiState.deleteMode)
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 108.dp),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 6.dp,
-                        bottom = if (uiState.isSelectionMode) 16.dp else 20.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    // weight, not fillMaxSize: the selection bar below must keep its room.
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
-                    items(uiState.items, key = { it.id }) { row ->
-                        TrashGridItem(
-                            row = row,
-                            isSelected = uiState.selectedIds.contains(row.id),
-                            onClick = { viewModel.onItemTapped(row.id) },
-                            onLongClick = {
-                                // The mode change is invisible while the eye is on the photo, so
-                                // the long press has to be felt as well as seen.
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.enterSelection(row.id)
+                        },
+                        actions = {
+                            if (uiState.items.isNotEmpty()) {
+                                IconButton(onClick = viewModel::requestEmptyTrash) {
+                                    Icon(
+                                        Icons.Default.DeleteSweep,
+                                        contentDescription = stringResource(R.string.trash_empty_action)
+                                    )
+                                }
                             }
-                        )
-                    }
+                        }
+                    )
                 }
             }
-
-            if (uiState.isSelectionMode) {
-                SelectionActionBar(
-                    selectedCount = uiState.selectedIds.size,
-                    onRestore = viewModel::restoreSelected,
-                    onDelete = viewModel::requestDeleteSelected,
-                    onClear = viewModel::clearSelection
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                TrashHeader(
+                    count = uiState.count,
+                    totalBytes = uiState.totalBytes,
+                    allSelected = uiState.allSelected,
+                    // In selection mode the top bar already owns "select all / deselect all"; two of
+                    // them on screen would let the user undo their own tap twice over.
+                    showSelectAll = !uiState.isSelectionMode,
+                    onSelectAll = viewModel::selectAll
                 )
+
+                if (uiState.isEmpty) {
+                    EmptyTrashState(modifier = Modifier.fillMaxSize(), deleteMode = uiState.deleteMode)
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 108.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 6.dp,
+                            bottom = if (uiState.isSelectionMode) 16.dp else 20.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        // weight, not fillMaxSize: the selection bar below must keep its room.
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(uiState.items, key = { it.id }) { row ->
+                            TrashGridItem(
+                                row = row,
+                                isSelected = uiState.selectedIds.contains(row.id),
+                                onClick = { viewModel.onItemTapped(row.id) },
+                                onLongClick = {
+                                    // The mode change is invisible while the eye is on the photo, so
+                                    // the long press has to be felt as well as seen.
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.enterSelection(row.id)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.isSelectionMode) {
+                    SelectionActionBar(
+                        selectedCount = uiState.selectedIds.size,
+                        onRestore = viewModel::restoreSelected,
+                        onDelete = viewModel::requestDeleteSelected,
+                        onClear = viewModel::clearSelection
+                    )
+                }
             }
         }
     }
@@ -579,7 +594,7 @@ private fun PreviewMetaLine(label: String, value: String) {
     }
 }
 
-/** `12 items · 24.3 MB · cleaned up automatically after 30 days`, plus the select-all toggle. */
+/** Hero summary card for the in-app recycle bin: item count, recoverable space & retention policy. */
 @Composable
 private fun TrashHeader(
     count: Int,
@@ -588,10 +603,24 @@ private fun TrashHeader(
     showSelectAll: Boolean = true,
     onSelectAll: () -> Unit
 ) {
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
+    val heroBrush = if (isAmoled) {
+        Brush.linearGradient(colors = listOf(Color(0xFF140D08), Color.Black))
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                semantics.warningContainer.copy(alpha = 0.62f),
+                MaterialTheme.colorScheme.surfaceContainerLow,
+                semantics.deleteContainer.copy(alpha = 0.35f)
+            )
+        )
+    }
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        border = cardHairlineBorder(emphasized = count > 0, accentColor = semantics.warning),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -599,41 +628,40 @@ private fun TrashHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .background(heroBrush)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AutoDelete,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            ColoredIconBadge(
+                icon = Icons.Default.AutoDelete,
+                tint = semantics.warning,
+                size = 44.dp,
+                iconSize = 22.dp,
+                cornerRadius = 14.dp
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = pluralStringResource(R.plurals.trash_summary_count, count, count),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(
-                        R.string.trash_summary_meta,
-                        TrashPathHelper.formatSize(totalBytes)
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SemanticTagPill(
+                        text = TrashPathHelper.formatSize(totalBytes),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    SemanticTagPill(
+                        text = stringResource(R.string.trash_policy_pill),
+                        containerColor = semantics.warningContainer,
+                        contentColor = semantics.onWarningContainer
+                    )
+                }
             }
             if (count > 0 && showSelectAll) {
                 Spacer(modifier = Modifier.width(8.dp))
@@ -664,27 +692,40 @@ private fun TrashGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
     val scale by animateFloatAsState(
         targetValue = if (isSelected) 0.95f else 1f,
         animationSpec = tween(durationMillis = 180),
         label = "trashItemScale"
     )
+    val retentionText = if (row.expiresToday) {
+        stringResource(R.string.trash_expires_today)
+    } else {
+        pluralStringResource(
+            R.plurals.trash_expires_in_days,
+            row.remainingDays,
+            row.remainingDays
+        )
+    }
+    val urgentExpiry = row.expiresToday || row.remainingDays <= 3
+
     Card(
         shape = shape,
         border = BorderStroke(
-            width = if (isSelected) 2.dp else 1.dp,
+            width = if (isSelected) 2.dp else 0.85.dp,
             color = if (isSelected) {
                 MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoled) 0.55f else 0.42f)
             }
         ),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = when {
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isAmoled) 0.35f else 0.92f)
+                isAmoled -> Color(0xFF07090D)
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
             }
         ),
         modifier = Modifier
@@ -718,8 +759,9 @@ private fun TrashGridItem(
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(30.dp)
-                            .background(Color.Black.copy(alpha = 0.5f), CircleShape),
+                            .size(32.dp)
+                            .background(Color.Black.copy(alpha = 0.54f), CircleShape)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -729,6 +771,28 @@ private fun TrashGridItem(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+                // Frosted remaining-days overlay badge on bottom-left
+                Surface(
+                    shape = CircleShape,
+                    color = if (urgentExpiry) {
+                        semantics.delete.copy(alpha = 0.88f)
+                    } else {
+                        Color.Black.copy(alpha = 0.58f)
+                    },
+                    contentColor = Color.White,
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = retentionText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
                 }
                 if (isSelected) {
                     Box(
@@ -755,11 +819,12 @@ private fun TrashGridItem(
                 Text(
                     text = row.displayName,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (row.albumName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = row.albumName,
                         style = MaterialTheme.typography.labelSmall,
@@ -768,24 +833,6 @@ private fun TrashGridItem(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (row.expiresToday) {
-                        stringResource(R.string.trash_expires_today)
-                    } else {
-                        pluralStringResource(
-                            R.plurals.trash_expires_in_days,
-                            row.remainingDays,
-                            row.remainingDays
-                        )
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
             }
         }
     }

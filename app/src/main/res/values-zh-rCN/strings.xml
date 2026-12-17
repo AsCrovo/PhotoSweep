@@ -711,4 +711,37 @@
     <plurals name="trash_delete_confirm_body">
         <item quantity="other">确定要彻底删除这 %1$d 张照片吗？此操作无法撤销。</item>
     </plurals>
+
+    <!-- 视觉升级新增双语文案 (v1.3.0) -->
+    <string name="task_hero_active_title">相册整理概览</string>
+    <string name="task_hero_all_done_title">全部整理完毕</string>
+    <string name="task_hero_subtitle">进行中 %1$d 项 · 已处理 %2$d / %3$d 张</string>
+    <string name="task_hero_pending_pill">待确认 %1$d 项</string>
+    <string name="task_hero_completed_pill">已完成 %1$d 项</string>
+    <string name="task_hero_remaining_count">待整理 %1$d 张</string>
+
+    <string name="summary_stat_keep">保留</string>
+    <string name="summary_stat_move">移入</string>
+    <string name="summary_stat_delete">删除</string>
+    <string name="summary_stat_convert">转换</string>
+
+    <string name="swipe_stamp_keep">保留</string>
+    <string name="swipe_stamp_delete">删除</string>
+    <string name="queue_jump_pill_cta">跳转</string>
+
+    <string name="trash_hero_title">应用内回收站</string>
+    <string name="trash_policy_pill">保留 30 天</string>
+
+    <string name="badge_recommended">推荐</string>
+    <string name="badge_cloud_safe">兼容云同步</string>
+    <string name="badge_cloud_risk">云同步慎用</string>
+    <string name="about_brand_tagline">纯离线本地相册 · 极速手势分拣</string>
+    <string name="about_tap_to_copy_version">长按可复制版本号</string>
+
+    <string name="onboarding_badge_offline">100% 离线隐私</string>
+    <string name="onboarding_badge_gestures">顺滑手势分拣</string>
+    <string name="onboarding_badge_albums">一键归档相册</string>
+    <string name="onboarding_badge_favorites">常用相册置顶</string>
+    <string name="onboarding_badge_no_prompts">流畅批量处理</string>
+    <string name="onboarding_badge_local_index">完整本地索引</string>
 </resources>

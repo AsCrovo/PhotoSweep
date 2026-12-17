@@ -22,7 +22,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,15 +70,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,8 +90,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -103,10 +108,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cleansweep.R
 import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.ui.components.AmbientBackdrop
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.BrandAppIcon
+import com.cleansweep.ui.components.ColoredIconBadge
+import com.cleansweep.ui.components.GradientProgressBar
+import com.cleansweep.ui.components.SemanticTagPill
+import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
+import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.semanticColors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -143,128 +156,177 @@ fun TaskListScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        BrandAppIcon(size = 28.dp)
-                        Text(
-                            text = stringResource(R.string.task_list_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onNavigateToTrash) {
-                        BadgedBox(
-                            badge = {
-                                if (trashCount > 0) {
-                                    Badge { Text(trashCount.toString()) }
-                                }
-                            }
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+
+    AmbientBackdrop {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    ),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                Icons.Default.DeleteSweep,
-                                contentDescription = stringResource(R.string.trash_title)
+                            BrandAppIcon(size = 30.dp)
+                            Text(
+                                text = stringResource(R.string.task_list_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                    }
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = stringResource(R.string.settings)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onCreateTask,
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.task_new_task),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            SegmentedPillTabs(
-                selectedTab = uiState.selectedTab,
-                activeCount = uiState.activeTasks.size,
-                finishedCount = uiState.finishedTasks.size,
-                onSelectTab = viewModel::selectTab,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-
-            val tasks = uiState.visibleTasks
-            when {
-                uiState.isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-
-                tasks.isEmpty() -> EmptyTaskList(
-                    isActiveTab = uiState.selectedTab == TaskListTab.ACTIVE,
-                    onCreateTask = onCreateTask
-                )
-
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(tasks, key = { it.taskId }) { card ->
-                        TaskCard(
-                            card = card,
-                            menuExpanded = cardMenuForId == card.taskId,
-                            onOpenMenu = { cardMenuForId = card.taskId },
-                            onDismissMenu = { cardMenuForId = null },
-                            onClick = { onOpenTask(card.taskId) },
-                            onContinue = {
-                                cardMenuForId = null
-                                onOpenTask(card.taskId)
-                            },
-                            onRename = {
-                                cardMenuForId = null
-                                viewModel.showRenameDialog(card)
-                            },
-                            onChangeSort = {
-                                cardMenuForId = null
-                                viewModel.showSortDialog(card)
-                            },
-                            onReset = {
-                                cardMenuForId = null
-                                viewModel.showResetDialog(card)
-                            },
-                            onToggleArchive = {
-                                cardMenuForId = null
-                                viewModel.toggleArchive(card)
-                            },
-                            onDelete = {
-                                cardMenuForId = null
-                                viewModel.showDeleteDialog(card)
+                    },
+                    actions = {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                            border = cardHairlineBorder(),
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            IconButton(
+                                onClick = onNavigateToTrash,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (trashCount > 0) {
+                                            Badge {
+                                                Text(
+                                                    text = trashCount.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                                                )
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.DeleteSweep,
+                                        contentDescription = stringResource(R.string.trash_title),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                        )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                            border = cardHairlineBorder(),
+                            modifier = Modifier.padding(end = 10.dp)
+                        ) {
+                            IconButton(
+                                onClick = onNavigateToSettings,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = stringResource(R.string.settings),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                )
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = onCreateTask,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = if (isAmoled) 0.dp else 4.dp,
+                        pressedElevation = if (isAmoled) 0.dp else 6.dp
+                    )
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.task_new_task),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                if (!uiState.isLoading && (uiState.activeTasks.isNotEmpty() || uiState.finishedTasks.isNotEmpty())) {
+                    TaskOverviewHeroCard(
+                        activeTasks = uiState.activeTasks,
+                        finishedTasks = uiState.finishedTasks,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+
+                SegmentedPillTabs(
+                    selectedTab = uiState.selectedTab,
+                    activeCount = uiState.activeTasks.size,
+                    finishedCount = uiState.finishedTasks.size,
+                    onSelectTab = viewModel::selectTab,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+
+                val tasks = uiState.visibleTasks
+                when {
+                    uiState.isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+
+                    tasks.isEmpty() -> EmptyTaskList(
+                        isActiveTab = uiState.selectedTab == TaskListTab.ACTIVE,
+                        onCreateTask = onCreateTask
+                    )
+
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(tasks, key = { it.taskId }) { card ->
+                            TaskCard(
+                                card = card,
+                                menuExpanded = cardMenuForId == card.taskId,
+                                onOpenMenu = { cardMenuForId = card.taskId },
+                                onDismissMenu = { cardMenuForId = null },
+                                onClick = { onOpenTask(card.taskId) },
+                                onContinue = {
+                                    cardMenuForId = null
+                                    onOpenTask(card.taskId)
+                                },
+                                onRename = {
+                                    cardMenuForId = null
+                                    viewModel.showRenameDialog(card)
+                                },
+                                onChangeSort = {
+                                    cardMenuForId = null
+                                    viewModel.showSortDialog(card)
+                                },
+                                onReset = {
+                                    cardMenuForId = null
+                                    viewModel.showResetDialog(card)
+                                },
+                                onToggleArchive = {
+                                    cardMenuForId = null
+                                    viewModel.toggleArchive(card)
+                                },
+                                onDelete = {
+                                    cardMenuForId = null
+                                    viewModel.showDeleteDialog(card)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -320,6 +382,158 @@ fun TaskListScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskOverviewHeroCard(
+    activeTasks: List<TaskCardUi>,
+    finishedTasks: List<TaskCardUi>,
+    modifier: Modifier = Modifier
+) {
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
+    val allTasks = activeTasks + finishedTasks
+    val totalProcessed = allTasks.sumOf { it.processedCount }
+    val totalPhotos = allTasks.sumOf { it.totalCount }
+    val remainingPhotos = (totalPhotos - totalProcessed).coerceAtLeast(0)
+    val pendingConfirmTotal = activeTasks.sumOf { it.pendingCount }
+    val overallFraction = if (totalPhotos <= 0) 0f else (totalProcessed.toFloat() / totalPhotos).coerceIn(0f, 1f)
+    val animatedOverall by animateFloatAsState(
+        targetValue = overallFraction,
+        animationSpec = tween(durationMillis = 500),
+        label = "heroOverallProgress"
+    )
+    val percentInt = (overallFraction * 100f).roundToInt()
+
+    val heroShape = RoundedCornerShape(24.dp)
+    val heroBrush = if (isAmoled) {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF0A121E), Color.Black)
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f),
+                MaterialTheme.colorScheme.surfaceContainerLow,
+                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.52f)
+            )
+        )
+    }
+
+    val ringStart = MaterialTheme.colorScheme.primary
+    val ringEnd = semantics.accentCyan
+    val trackColor = if (isAmoled) {
+        Color(0xFF1A222E)
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = heroShape,
+        color = Color.Transparent,
+        border = cardHairlineBorder(emphasized = isAmoled, accentColor = MaterialTheme.colorScheme.primary)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(heroBrush)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(60.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 5.5.dp.toPx()
+                    drawArc(
+                        color = trackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    if (animatedOverall > 0f) {
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(ringStart, ringEnd, ringStart)
+                            ),
+                            startAngle = -90f,
+                            sweepAngle = animatedOverall * 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.task_progress_percent, percentInt),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (activeTasks.isEmpty() && finishedTasks.isNotEmpty()) {
+                        stringResource(R.string.task_hero_all_done_title)
+                    } else {
+                        stringResource(R.string.task_hero_active_title)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(
+                        R.string.task_hero_subtitle,
+                        activeTasks.size,
+                        totalProcessed,
+                        totalPhotos
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (remainingPhotos > 0) {
+                        SemanticTagPill(
+                            text = stringResource(R.string.task_hero_remaining_count, remainingPhotos),
+                            containerColor = semantics.moveContainer,
+                            contentColor = semantics.onMoveContainer
+                        )
+                    }
+                    if (pendingConfirmTotal > 0) {
+                        SemanticTagPill(
+                            text = stringResource(R.string.task_hero_pending_pill, pendingConfirmTotal),
+                            icon = Icons.Default.PendingActions,
+                            containerColor = semantics.warningContainer,
+                            contentColor = semantics.onWarningContainer
+                        )
+                    }
+                    if (finishedTasks.isNotEmpty()) {
+                        SemanticTagPill(
+                            text = stringResource(R.string.task_hero_completed_pill, finishedTasks.size),
+                            icon = Icons.Default.CheckCircle,
+                            containerColor = semantics.keepContainer,
+                            contentColor = semantics.onKeepContainer
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SegmentedPillTabs(
     selectedTab: TaskListTab,
@@ -328,11 +542,12 @@ private fun SegmentedPillTabs(
     onSelectTab: (TaskListTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        color = if (isAmoled) Color(0xFF0C0F14) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+        border = cardHairlineBorder()
     ) {
         Row(
             modifier = Modifier
@@ -392,6 +607,11 @@ private fun SegmentedPillTabItem(
             .clickable(onClick = onClick),
         shape = CircleShape,
         color = containerColor,
+        border = if (selected) {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+        } else {
+            null
+        },
         shadowElevation = if (selected) 1.dp else 0.dp
     ) {
         Row(
@@ -418,7 +638,7 @@ private fun SegmentedPillTabItem(
                 ) {
                     Text(
                         text = count.toString(),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = contentColor,
                         maxLines = 1
@@ -440,30 +660,48 @@ private fun EmptyTaskList(isActiveTab: Boolean, onCreateTask: () -> Unit) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 modifier = Modifier
-                    .size(104.dp)
+                    .size(124.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f),
+                                Color.Transparent
+                            )
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PhotoLibrary,
-                        contentDescription = null,
-                        modifier = Modifier.size(34.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                if (isActiveTab) {
+                    BrandAppIcon(
+                        size = 76.dp,
+                        cornerRadius = 20.dp,
+                        contentDescription = stringResource(R.string.app_name)
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                            .border(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
             Text(
                 text = if (isActiveTab) stringResource(R.string.task_list_empty_title) else stringResource(R.string.task_no_finished),
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
             if (isActiveTab) {
@@ -504,7 +742,9 @@ private fun TaskCard(
     onToggleArchive: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(22.dp)
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
     val animatedProgress by animateFloatAsState(
         targetValue = card.progressFraction.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 450),
@@ -512,15 +752,41 @@ private fun TaskCard(
     )
     val percentInt = (card.progressFraction.coerceIn(0f, 1f) * 100).roundToInt()
 
+    val badgeIcon = when {
+        card.isArchived -> Icons.Default.Archive
+        card.isCompleted -> Icons.Default.CheckCircle
+        card.hasPendingWork -> Icons.Default.PendingActions
+        else -> Icons.Default.PhotoLibrary
+    }
+    val badgeTint = when {
+        card.isArchived -> MaterialTheme.colorScheme.secondary
+        card.isCompleted -> semantics.keep
+        card.hasPendingWork -> semantics.warning
+        else -> MaterialTheme.colorScheme.primary
+    }
+
     Card(
         onClick = onClick,
         shape = cardShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = cardHairlineBorder(
+            emphasized = card.hasPendingWork && !card.isArchived,
+            accentColor = semantics.warning
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isAmoled) Color(0xFF07090D) else MaterialTheme.colorScheme.surfaceContainerLow
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                ColoredIconBadge(
+                    icon = badgeIcon,
+                    tint = badgeTint,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    cornerRadius = 13.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = card.title,
@@ -529,7 +795,7 @@ private fun TaskCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = buildString {
                             append(stringResource(R.string.task_album_count, card.albumCount))
@@ -543,7 +809,7 @@ private fun TaskCard(
                     )
                 }
                 if (card.isArchived) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     StatusPill(
                         text = stringResource(R.string.task_status_archived),
                         icon = Icons.Default.Archive,
@@ -551,12 +817,12 @@ private fun TaskCard(
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 } else if (card.isCompleted) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     StatusPill(
                         text = stringResource(R.string.task_status_completed),
                         icon = Icons.Default.CheckCircle,
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        containerColor = semantics.keepContainer,
+                        contentColor = semantics.onKeepContainer
                     )
                 }
                 // Plan A-1: a task whose photos are queued but not applied is neither active-looking
@@ -564,7 +830,7 @@ private fun TaskCard(
                 // user still has to confirm - and it is suppressed for an archived task, whose pill
                 // already occupies this slot.
                 if (card.hasPendingWork && !card.isArchived) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     StatusPill(
                         text = pluralStringResource(
                             R.plurals.task_pending_count_badge,
@@ -572,14 +838,14 @@ private fun TaskCard(
                             card.pendingCount
                         ),
                         icon = Icons.Default.PendingActions,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = semantics.warningContainer,
+                        contentColor = semantics.onWarningContainer
                     )
                 }
                 Box {
                     IconButton(
                         onClick = onOpenMenu,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             Icons.Default.MoreVert,
@@ -656,36 +922,35 @@ private fun TaskCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(8.dp)
-                        .clip(CircleShape),
-                    color = if (card.isCompleted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
+                GradientProgressBar(
+                    progress = animatedProgress,
+                    height = 8.dp,
+                    startColor = if (card.isCompleted) semantics.keep else MaterialTheme.colorScheme.primary,
+                    endColor = if (card.isCompleted) MaterialTheme.colorScheme.tertiary else semantics.accentCyan,
+                    modifier = Modifier.weight(1f)
                 )
                 Surface(
                     shape = CircleShape,
                     color = if (card.isCompleted) {
-                        MaterialTheme.colorScheme.tertiaryContainer
+                        semantics.keepContainer
                     } else {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                     },
                     contentColor = if (card.isCompleted) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
+                        semantics.onKeepContainer
                     } else {
                         MaterialTheme.colorScheme.onPrimaryContainer
-                    }
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        (if (card.isCompleted) semantics.keep else MaterialTheme.colorScheme.primary).copy(alpha = 0.25f)
+                    )
                 ) {
                     Text(
                         text = stringResource(R.string.task_progress_percent, percentInt),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -702,7 +967,7 @@ private fun TaskCard(
                         card.processedCount,
                         card.totalCount
                     ),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
@@ -732,13 +997,14 @@ private fun StatusPill(
     Surface(
         shape = CircleShape,
         color = containerColor,
-        contentColor = contentColor
+        contentColor = contentColor,
+        border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.24f))
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp))
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = text,
@@ -753,9 +1019,10 @@ private fun StatusPill(
 @Composable
 private fun AlbumTag(text: String, showIcon: Boolean) {
     Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

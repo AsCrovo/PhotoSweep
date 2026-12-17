@@ -17,13 +17,19 @@
 
 package com.cleansweep.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -47,6 +53,12 @@ fun SheetItemCard(
         SummaryViewMode.COMPACT -> 60.dp
         SummaryViewMode.LIST -> 48.dp
     }
+    val cornerRadius = when (viewMode) {
+        SummaryViewMode.GRID -> 12.dp
+        SummaryViewMode.COMPACT -> 10.dp
+        SummaryViewMode.LIST -> 10.dp
+    }
+    val shape = RoundedCornerShape(cornerRadius)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -64,14 +76,19 @@ fun SheetItemCard(
                     Modifier.border(
                         width = 2.dp,
                         color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = shape
                     )
                 } else {
                     Modifier
                 }
             )
         Card(
-            shape = RoundedCornerShape(10.dp),
+            shape = shape,
+            border = if (!isNewExternal) {
+                BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            } else {
+                null
+            },
             modifier = cardModifier
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -84,6 +101,23 @@ fun SheetItemCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (item.isVideo && viewMode != SummaryViewMode.COMPACT) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .background(Color.Black.copy(alpha = 0.56f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
                 if (isNewExternal) {
                     Surface(
                         shape = RoundedCornerShape(percent = 50),

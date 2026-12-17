@@ -37,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -46,8 +47,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cleansweep.R
 import com.cleansweep.data.repository.SummaryViewMode
+import com.cleansweep.ui.components.ColoredIconBadge
 import com.cleansweep.ui.components.FastScrollbar
 import com.cleansweep.ui.components.SheetItemCard
+import com.cleansweep.ui.components.cardHairlineBorder
+import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.semanticColors
 import com.cleansweep.util.rememberIsUsingGestureNavigation
 import kotlin.math.ceil
 
@@ -298,6 +304,9 @@ private fun SummarySheetContent(
     }
 
     val actionsEnabled = !isApplyingChanges
+    val semantics = MaterialTheme.semanticColors
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val totalMoves = remember(groupedMoves) { groupedMoves.sumOf { it.second.size } }
 
     Column(modifier = containerModifier) {
         Row(
@@ -312,14 +321,73 @@ private fun SummarySheetContent(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalIconButton(onClick = onToggleViewMode) {
-                Icon(
-                    imageVector = when (viewMode) {
-                        SummaryViewMode.LIST -> Icons.AutoMirrored.Filled.List
-                        SummaryViewMode.GRID -> Icons.Default.GridView
-                        SummaryViewMode.COMPACT -> Icons.Default.Apps
-                    },
-                    contentDescription = stringResource(R.string.toggle_view_mode)
+            Surface(
+                onClick = onToggleViewMode,
+                shape = CircleShape,
+                color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                border = cardHairlineBorder()
+            ) {
+                Box(
+                    modifier = Modifier.size(38.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = when (viewMode) {
+                            SummaryViewMode.LIST -> Icons.AutoMirrored.Filled.List
+                            SummaryViewMode.GRID -> Icons.Default.GridView
+                            SummaryViewMode.COMPACT -> Icons.Default.Apps
+                        },
+                        contentDescription = stringResource(R.string.toggle_view_mode),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Color-coded semantic summary cards with tabular numbers
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SummarySemanticStatCard(
+                label = stringResource(R.string.summary_stat_keep),
+                count = toKeep.size,
+                icon = Icons.Default.Check,
+                accentColor = semantics.keep,
+                containerColor = semantics.keepContainer,
+                contentColor = semantics.onKeepContainer,
+                modifier = Modifier.weight(1f)
+            )
+            SummarySemanticStatCard(
+                label = stringResource(R.string.summary_stat_move),
+                count = totalMoves,
+                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                accentColor = semantics.move,
+                containerColor = semantics.moveContainer,
+                contentColor = semantics.onMoveContainer,
+                modifier = Modifier.weight(1f)
+            )
+            SummarySemanticStatCard(
+                label = stringResource(R.string.summary_stat_delete),
+                count = toDelete.size,
+                icon = Icons.Default.Delete,
+                accentColor = semantics.delete,
+                containerColor = semantics.deleteContainer,
+                contentColor = semantics.onDeleteContainer,
+                modifier = Modifier.weight(1f)
+            )
+            if (toConvert.isNotEmpty()) {
+                SummarySemanticStatCard(
+                    label = stringResource(R.string.summary_stat_convert),
+                    count = toConvert.size,
+                    icon = Icons.Default.Image,
+                    accentColor = semantics.warning,
+                    containerColor = semantics.warningContainer,
+                    contentColor = semantics.onWarningContainer,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -513,19 +581,63 @@ private fun SummarySheetContent(
             ) {
                 Text(cancelChangesButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Button(
-                onClick = onConfirm,
-                shape = CircleShape,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                enabled = !isApplyingChanges && pendingChanges.isNotEmpty()
-            ) {
-                if (isApplyingChanges) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
+            val confirmEnabled = !isApplyingChanges && pendingChanges.isNotEmpty()
+            val ctaBrush = Brush.horizontalGradient(
+                colors = if (confirmEnabled) {
+                    listOf(MaterialTheme.colorScheme.primary, semantics.accentCyan)
+                } else {
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.surfaceVariant
+                    )
                 }
-                Text(applyChangesButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            )
+            Surface(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                shape = CircleShape,
+                color = Color.Transparent,
+                contentColor = if (confirmEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                shadowElevation = if (confirmEnabled && !isAmoled) 4.dp else 0.dp,
+                modifier = Modifier
+                    .weight(1.2f)
+                    .height(48.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ctaBrush)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (isApplyingChanges) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.DoneAll,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = applyChangesButtonLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }
@@ -588,6 +700,68 @@ private fun SummaryGridRow(
 }
 
 @Composable
+private fun SummarySemanticStatCard(
+    label: String,
+    count: Int,
+    icon: ImageVector,
+    accentColor: Color,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor.copy(alpha = if (count > 0) 0.92f else 0.45f),
+        contentColor = contentColor,
+        border = BorderStroke(
+            width = 0.85.dp,
+            color = accentColor.copy(alpha = if (count > 0) 0.34f else 0.16f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
     Column {
         Spacer(modifier = Modifier.height(10.dp))
@@ -597,15 +771,13 @@ private fun CategoryHeader(title: String, icon: ImageVector, iconTint: Color) {
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(iconTint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
-            }
+            ColoredIconBadge(
+                icon = icon,
+                tint = iconTint,
+                size = 32.dp,
+                iconSize = 17.dp,
+                cornerRadius = 10.dp
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
@@ -634,10 +806,18 @@ private fun MediaItemRow(
     onDismissMenu: () -> Unit
 ) {
     val isNewExternal = change.item.id in LocalNewExternalPaths.current
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
+    val rowAccent = when (change.category) {
+        PendingChangeCategory.KEEP -> semantics.keep
+        PendingChangeCategory.DELETE, PendingChangeCategory.CONVERT_AND_DELETE -> semantics.delete
+        PendingChangeCategory.MOVE -> semantics.move
+        PendingChangeCategory.CONVERT -> semantics.warning
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.85.dp, rowAccent.copy(alpha = 0.22f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)

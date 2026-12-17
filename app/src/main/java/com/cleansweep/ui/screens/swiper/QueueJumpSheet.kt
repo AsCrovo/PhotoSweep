@@ -59,9 +59,11 @@ import com.cleansweep.domain.search.QueueDateGrouping
 import com.cleansweep.domain.search.QueueItemMatch
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
+import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.LocalAppTheme
-import com.cleansweep.ui.theme.isDark
+import com.cleansweep.ui.theme.semanticColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -211,12 +213,13 @@ fun QueueJumpSheet(
         )
 
         // ----- Slider scrubber -----
+        val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
         if (total > 1) {
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(22.dp),
+                color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
@@ -242,8 +245,9 @@ fun QueueJumpSheet(
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(60.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
                             )
                             Column(
                                 modifier = Modifier
@@ -256,7 +260,7 @@ fun QueueJumpSheet(
                                         sliderIndex + 1,
                                         total
                                     ),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -529,45 +533,45 @@ fun QueueJumpSheet(
 private fun QueueStatusPill(status: QueueItemStatus?, modifier: Modifier = Modifier) {
     if (status == null || status is QueueItemStatus.Unprocessed) return
 
-    val isDark = LocalAppTheme.current.isDark
+    val semantics = MaterialTheme.semanticColors
     val (accent, label) = when (status) {
         is QueueItemStatus.PendingKeep, is QueueItemStatus.AppliedKeep ->
-            Color(if (isDark) 0xFF6EE7B7 else 0xFF157A4C) to stringResource(
+            semantics.keep to stringResource(
                 if (status.isPending) R.string.queue_status_pending_keep else R.string.queue_status_applied_keep
             )
         is QueueItemStatus.PendingDelete ->
             // Plan A-1: a delete that is queued but not executed says "Delete" (pending), never
             // "Deleted" - the photo is still in the album, and claiming otherwise is the lie this
             // fix removes. `of()` maps the restored PENDING_DELETE rows here as well.
-            Color(if (isDark) 0xFFFCA5A5 else 0xFFC62828) to stringResource(
+            semantics.delete to stringResource(
                 R.string.queue_status_pending_delete
             )
         is QueueItemStatus.AppliedDelete ->
-            Color(if (isDark) 0xFFFCA5A5 else 0xFFC62828) to stringResource(
+            semantics.delete to stringResource(
                 R.string.queue_status_applied_delete
             )
         is QueueItemStatus.PendingMove ->
-            MaterialTheme.colorScheme.primary to stringResource(
+            semantics.move to stringResource(
                 R.string.queue_status_pending_move,
                 status.targetFolderName
             )
         is QueueItemStatus.AppliedMove ->
-            MaterialTheme.colorScheme.primary to stringResource(R.string.queue_status_applied_move)
+            semantics.move to stringResource(R.string.queue_status_applied_move)
         is QueueItemStatus.Skipped ->
-            Color(if (isDark) 0xFFFCD34D else 0xFFB26A00) to stringResource(R.string.queue_status_skipped)
+            semantics.warning to stringResource(R.string.queue_status_skipped)
         else -> MaterialTheme.colorScheme.outline to ""
     }
 
     Surface(
         shape = CircleShape,
         color = accent.copy(alpha = if (status.isPending) 0.18f else 0.10f),
-        border = if (status.isPending) null else BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        border = BorderStroke(0.75.dp, accent.copy(alpha = if (status.isPending) 0.42f else 0.30f)),
         modifier = modifier
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (status.isPending) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (status.isPending) FontWeight.SemiBold else FontWeight.Medium,
             color = accent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -586,11 +590,12 @@ private fun QueueJumpResultRow(
     onClick: () -> Unit
 ) {
     val item = match.item
-    val rowShape = RoundedCornerShape(14.dp)
-    val background = if (isCurrent) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+    val rowShape = RoundedCornerShape(16.dp)
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val background = when {
+        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isAmoled) 0.28f else 0.55f)
+        isAmoled -> Color(0xFF0A0D12)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 
     Row(
@@ -600,11 +605,11 @@ private fun QueueJumpResultRow(
             .clip(rowShape)
             .background(background)
             .border(
-                width = 1.dp,
+                width = if (isCurrent) 1.5.dp else 0.85.dp,
                 color = if (isCurrent) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                 } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
                 },
                 shape = rowShape
             )
@@ -621,7 +626,14 @@ private fun QueueJumpResultRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(11.dp))
+                    .then(
+                        if (isCurrent) {
+                            Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(11.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
             )
             if (isNewExternal) {
                 Surface(

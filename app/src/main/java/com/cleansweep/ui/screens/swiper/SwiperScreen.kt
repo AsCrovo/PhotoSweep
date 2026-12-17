@@ -124,12 +124,17 @@ import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.domain.swiper.SwiperBarAction
+import com.cleansweep.ui.components.AmbientBackdrop
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
+import com.cleansweep.ui.components.GradientProgressBar
 import com.cleansweep.ui.components.RenameFolderDialog
+import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
 import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.semanticColors
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -336,201 +341,303 @@ fun SwiperScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-            TopAppBar(
-                title = {
-                    Column(modifier = Modifier.padding(end = 4.dp)) {
-                        Text(
-                            text = uiState.taskTitle.ifBlank { stringResource(R.string.app_name) },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (uiState.taskId > 0L && uiState.totalCount > 0) {
-                            Text(
-                                text = stringResource(
-                                    R.string.task_progress_numbers,
-                                    uiState.processedCount,
-                                    uiState.totalCount
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                            positioning = TooltipAnchorPosition.Above,
-                            spacingBetweenTooltipAndAnchor = 4.dp
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val nextItem = uiState.allMediaItems.getOrNull(uiState.currentIndex + 1)
+    val hasThirdCard = uiState.currentIndex + 2 < uiState.allMediaItems.size
+
+    AmbientBackdrop {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent
                         ),
-                        tooltip = { PlainTooltip { Text(stringResource(R.string.navigate_back)) } },
-                        state = rememberTooltipState()
-                    ) {
-                        IconButton(onClick = { viewModel.onNavigateUp() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.navigate_back))
-                        }
-                    }
-                },
-                actions = {
-                    // No search icon here: the progress bar right below is the entry point to the
-                    // jump sheet, and a second icon for the same destination only cost toolbar space.
-                    Box {
-                        TooltipBox(
-                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                                positioning = TooltipAnchorPosition.Above,
-                                spacingBetweenTooltipAndAnchor = 4.dp
-                            ),
-                            tooltip = { PlainTooltip { Text(stringResource(R.string.sort_order_title)) } },
-                            state = rememberTooltipState()
-                        ) {
-                            IconButton(onClick = { viewModel.toggleSortOrderMenu() }) {
-                                Icon(
-                                    Icons.Default.Sort,
-                                    contentDescription = stringResource(R.string.sort_order_title),
-                                    tint = if (uiState.showSortOrderMenu) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                        title = {
+                            Column(modifier = Modifier.padding(end = 4.dp)) {
+                                Text(
+                                    text = uiState.taskTitle.ifBlank { stringResource(R.string.app_name) },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                        }
-                        AppDropdownMenu(
-                            expanded = uiState.showSortOrderMenu,
-                            onDismissRequest = { viewModel.dismissSortOrderMenu() }
-                        ) {
-                            Text(
-                                text = stringResource(R.string.sort_order_title),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                            MediaSortOrder.entries.forEach { order ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(sortOrderLabelRes(order))) },
-                                    leadingIcon = {
-                                        if (uiState.sortOrder == order) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    },
-                                    onClick = { viewModel.changeSortOrder(order) }
-                                )
-                            }
-                        }
-                    }
-                    TooltipBox(
-                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                            positioning = TooltipAnchorPosition.Above,
-                            spacingBetweenTooltipAndAnchor = 4.dp
-                        ),
-                        tooltip = { PlainTooltip { Text(stringResource(R.string.settings)) } },
-                        state = rememberTooltipState()
-                    ) {
-                        IconButton(onClick = onNavigateToSettings) { Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings)) }
-                    }
-                    Box {
-                        TooltipBox(
-                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                                positioning = TooltipAnchorPosition.Above,
-                                spacingBetweenTooltipAndAnchor = 4.dp
-                            ),
-                            tooltip = { PlainTooltip { Text(stringResource(R.string.more_options)) } },
-                            state = rememberTooltipState()
-                        ) {
-                            IconButton(onClick = { showOverflowMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
-                            }
-                        }
-                        AppDropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.reset_action_bar_layout_title)) },
-                                leadingIcon = { Icon(Icons.Default.RestartAlt, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    viewModel.resetActionBarLayout()
+                                if (uiState.taskId > 0L && uiState.totalCount > 0) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.task_progress_numbers,
+                                            uiState.processedCount,
+                                            uiState.totalCount
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            )
-                        }
-                    }
-                }
-            )
-                QueueTopProgressBar(
-                    uiState = uiState,
-                    onClick = { viewModel.showQueueJump() }
-                )
-            }
-        }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = paddingValues.calculateTopPadding())
-                .focusRequester(focusRequester)
-                .focusable()
-                .onKeyEvent { event ->
-                    if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                            if (uiState.isVideoMuted) {
-                                val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
-                                viewModel.toggleMute(hasAudio)
                             }
-                            return@onKeyEvent true
+                        },
+                        navigationIcon = {
+                            TooltipBox(
+                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                    positioning = TooltipAnchorPosition.Above,
+                                    spacingBetweenTooltipAndAnchor = 4.dp
+                                ),
+                                tooltip = { PlainTooltip { Text(stringResource(R.string.navigate_back)) } },
+                                state = rememberTooltipState()
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                                    border = cardHairlineBorder(),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { viewModel.onNavigateUp() },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = stringResource(R.string.navigate_back),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        actions = {
+                            // No search icon here: the progress bar right below is the entry point to the
+                            // jump sheet, and a second icon for the same destination only cost toolbar space.
+                            Box {
+                                TooltipBox(
+                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                        positioning = TooltipAnchorPosition.Above,
+                                        spacingBetweenTooltipAndAnchor = 4.dp
+                                    ),
+                                    tooltip = { PlainTooltip { Text(stringResource(R.string.sort_order_title)) } },
+                                    state = rememberTooltipState()
+                                ) {
+                                    IconButton(onClick = { viewModel.toggleSortOrderMenu() }) {
+                                        Icon(
+                                            Icons.Default.Sort,
+                                            contentDescription = stringResource(R.string.sort_order_title),
+                                            tint = if (uiState.showSortOrderMenu) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                        )
+                                    }
+                                }
+                                AppDropdownMenu(
+                                    expanded = uiState.showSortOrderMenu,
+                                    onDismissRequest = { viewModel.dismissSortOrderMenu() }
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.sort_order_title),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                    MediaSortOrder.entries.forEach { order ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(sortOrderLabelRes(order))) },
+                                            leadingIcon = {
+                                                if (uiState.sortOrder == order) {
+                                                    Icon(
+                                                        Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            },
+                                            onClick = { viewModel.changeSortOrder(order) }
+                                        )
+                                    }
+                                }
+                            }
+                            TooltipBox(
+                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                    positioning = TooltipAnchorPosition.Above,
+                                    spacingBetweenTooltipAndAnchor = 4.dp
+                                ),
+                                tooltip = { PlainTooltip { Text(stringResource(R.string.settings)) } },
+                                state = rememberTooltipState()
+                            ) {
+                                IconButton(onClick = onNavigateToSettings) {
+                                    Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
+                                }
+                            }
+                            Box {
+                                TooltipBox(
+                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                        positioning = TooltipAnchorPosition.Above,
+                                        spacingBetweenTooltipAndAnchor = 4.dp
+                                    ),
+                                    tooltip = { PlainTooltip { Text(stringResource(R.string.more_options)) } },
+                                    state = rememberTooltipState()
+                                ) {
+                                    IconButton(onClick = { showOverflowMenu = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
+                                    }
+                                }
+                                AppDropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.reset_action_bar_layout_title)) },
+                                        leadingIcon = { Icon(Icons.Default.RestartAlt, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.resetActionBarLayout()
+                                        }
+                                    )
+                                }
+                            }
                         }
-                    }
-                    false
+                    )
+                    QueueTopProgressBar(
+                        uiState = uiState,
+                        onClick = { viewModel.showQueueJump() }
+                    )
                 }
-        ) {
-            when {
-                uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                uiState.error != null -> ErrorMessage(message = uiState.error!!, onRetry = { viewModel.retryLoad() })
-                uiState.currentItem != null -> {
-                    if (isExpandedScreen) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            MainContent(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .zIndex(1f),
-                                currentItem = uiState.currentItem!!,
-                                exoPlayer = exoPlayer,
-                                imageLoader = viewModel.imageLoader,
-                                gifImageLoader = viewModel.gifImageLoader,
-                                onSwipeLeft = viewModel::handleSwipeLeft,
-                                onSwipeRight = viewModel::handleSwipeRight,
-                                onSwipeDown = viewModel::handleSwipeDown,
-                                onLongPress = viewModel::showMediaItemMenu,
-                                hideFilename = uiState.hideFilename,
-                                invertSwipe = invertSwipe,
-                                sensitivity = swipeSensitivity,
-                                swipeDownAction = swipeDownAction,
-                                videoPlaybackSpeed = uiState.videoPlaybackSpeed,
-                                onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
-                                isVideoMuted = uiState.isVideoMuted,
-                                onToggleMute = {
+            }
+        ) { paddingValues ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = paddingValues.calculateTopPadding())
+                    .focusRequester(focusRequester)
+                    .focusable()
+                    .onKeyEvent { event ->
+                        if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                            if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                                if (uiState.isVideoMuted) {
                                     val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
                                     viewModel.toggleMute(hasAudio)
-                                },
-                                onTap = {
-                                    if (it.isVideo) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    }
-                                },
-                                isPendingConversion = uiState.isCurrentItemPendingConversion,
-                                screenshotDeletesVideo = screenshotDeletesVideo,
-                                folderNameLayout = folderNameLayout,
-                                fullScreenSwipe = uiState.fullScreenSwipe,
-                                isNewExternal = uiState.currentItemIsNewExternal
-                            )
-                            Box(modifier = Modifier
-                                .fillMaxHeight()
-                                .width(340.dp)) {
+                                }
+                                return@onKeyEvent true
+                            }
+                        }
+                        false
+                    }
+            ) {
+                when {
+                    uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    uiState.error != null -> ErrorMessage(message = uiState.error!!, onRetry = { viewModel.retryLoad() })
+                    uiState.currentItem != null -> {
+                        if (isExpandedScreen) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                MainContent(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .zIndex(1f),
+                                    currentItem = uiState.currentItem!!,
+                                    nextItem = nextItem,
+                                    hasThirdCard = hasThirdCard,
+                                    exoPlayer = exoPlayer,
+                                    imageLoader = viewModel.imageLoader,
+                                    gifImageLoader = viewModel.gifImageLoader,
+                                    onSwipeLeft = viewModel::handleSwipeLeft,
+                                    onSwipeRight = viewModel::handleSwipeRight,
+                                    onSwipeDown = viewModel::handleSwipeDown,
+                                    onLongPress = viewModel::showMediaItemMenu,
+                                    hideFilename = uiState.hideFilename,
+                                    invertSwipe = invertSwipe,
+                                    sensitivity = swipeSensitivity,
+                                    swipeDownAction = swipeDownAction,
+                                    videoPlaybackSpeed = uiState.videoPlaybackSpeed,
+                                    onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
+                                    isVideoMuted = uiState.isVideoMuted,
+                                    onToggleMute = {
+                                        val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+                                        viewModel.toggleMute(hasAudio)
+                                    },
+                                    onTap = {
+                                        if (it.isVideo) {
+                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        }
+                                    },
+                                    isPendingConversion = uiState.isCurrentItemPendingConversion,
+                                    screenshotDeletesVideo = screenshotDeletesVideo,
+                                    folderNameLayout = folderNameLayout,
+                                    fullScreenSwipe = uiState.fullScreenSwipe,
+                                    isNewExternal = uiState.currentItemIsNewExternal
+                                )
+                                Box(modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(340.dp)) {
+                                    BottomFolderBar(
+                                        targetFolders = uiState.targetFolders,
+                                        compactFoldersView = uiState.compactFoldersView,
+                                        isFolderBarExpanded = uiState.isFolderBarExpanded,
+                                        onSetExpanded = viewModel::setFolderBarExpanded,
+                                        currentTheme = uiState.currentTheme,
+                                        useLegacyFolderIcons = uiState.useLegacyFolderIcons,
+                                        pendingChangesCount = uiState.pendingChanges.size,
+                                        currentItem = uiState.currentItem,
+                                        targetFavorites = uiState.targetFavorites,
+                                        isSkipButtonHidden = uiState.isSkipButtonHidden,
+                                        isCurrentItemPendingConversion = uiState.isCurrentItemPendingConversion,
+                                        onSelectFolder = viewModel::moveToFolder,
+                                        onLongPressFolder = viewModel::showFolderMenu,
+                                        onCreateNewAlbum = viewModel::showAddTargetFolderDialog,
+                                        onToggleExpansion = viewModel::toggleFolderBarExpansion,
+                                        onShowSummary = viewModel::showSummarySheet,
+                                        onUndo = viewModel::revertLastChange,
+                                        onSkip = viewModel::handleSkip,
+                                        onKeep = viewModel::keepCurrentItem,
+                                        onDelete = viewModel::deleteCurrentItem,
+                                        onShare = viewModel::shareCurrentItem,
+                                        onOpen = viewModel::openCurrentItem,
+                                        onMoveToEdit = viewModel::moveToEditFolder,
+                                        onScreenshot = { viewModel.addScreenshotChange(exoPlayer.currentPosition * 1000) },
+                                        onTrace = viewModel::traceCurrentItem,
+                                        actionBarLayout = actionBarLayout,
+                                        onMoveActionBarItem = { from, to -> actionBarLayout = ActionBarLayout.moveAction(actionBarLayout, from, to) },
+                                        onActionBarDragFinished = { if (actionBarLayout != storedActionBarLayout) viewModel.setActionBarLayout(actionBarLayout) },
+                                        // Fix 7: follow the stored preference instead of forcing a layout,
+                                        // so the horizontal/vertical setting finally does something here.
+                                        layout = folderBarLayout,
+                                        folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                MainContent(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .zIndex(1f),
+                                    currentItem = uiState.currentItem!!,
+                                    nextItem = nextItem,
+                                    hasThirdCard = hasThirdCard,
+                                    exoPlayer = exoPlayer,
+                                    imageLoader = viewModel.imageLoader,
+                                    gifImageLoader = viewModel.gifImageLoader,
+                                    onSwipeLeft = viewModel::handleSwipeLeft,
+                                    onSwipeRight = viewModel::handleSwipeRight,
+                                    onSwipeDown = viewModel::handleSwipeDown,
+                                    onLongPress = viewModel::showMediaItemMenu,
+                                    hideFilename = uiState.hideFilename,
+                                    invertSwipe = invertSwipe,
+                                    sensitivity = swipeSensitivity,
+                                    swipeDownAction = swipeDownAction,
+                                    videoPlaybackSpeed = uiState.videoPlaybackSpeed,
+                                    onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
+                                    isVideoMuted = uiState.isVideoMuted,
+                                    onToggleMute = {
+                                        val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+                                        viewModel.toggleMute(hasAudio)
+                                    },
+                                    onTap = {
+                                        if (it.isVideo) {
+                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        }
+                                    },
+                                    isPendingConversion = uiState.isCurrentItemPendingConversion,
+                                    screenshotDeletesVideo = screenshotDeletesVideo,
+                                    folderNameLayout = folderNameLayout,
+                                    fullScreenSwipe = uiState.fullScreenSwipe,
+                                    isNewExternal = uiState.currentItemIsNewExternal
+                                )
                                 BottomFolderBar(
                                     targetFolders = uiState.targetFolders,
                                     compactFoldersView = uiState.compactFoldersView,
@@ -560,117 +667,45 @@ fun SwiperScreen(
                                     actionBarLayout = actionBarLayout,
                                     onMoveActionBarItem = { from, to -> actionBarLayout = ActionBarLayout.moveAction(actionBarLayout, from, to) },
                                     onActionBarDragFinished = { if (actionBarLayout != storedActionBarLayout) viewModel.setActionBarLayout(actionBarLayout) },
-                                    // Fix 7: follow the stored preference instead of forcing a layout,
-                                    // so the horizontal/vertical setting finally does something here.
                                     layout = folderBarLayout,
                                     folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
                                 )
                             }
                         }
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            MainContent(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .zIndex(1f),
-                                currentItem = uiState.currentItem!!,
-                                exoPlayer = exoPlayer,
-                                imageLoader = viewModel.imageLoader,
-                                gifImageLoader = viewModel.gifImageLoader,
-                                onSwipeLeft = viewModel::handleSwipeLeft,
-                                onSwipeRight = viewModel::handleSwipeRight,
-                                onSwipeDown = viewModel::handleSwipeDown,
-                                onLongPress = viewModel::showMediaItemMenu,
-                                hideFilename = uiState.hideFilename,
-                                invertSwipe = invertSwipe,
-                                sensitivity = swipeSensitivity,
-                                swipeDownAction = swipeDownAction,
-                                videoPlaybackSpeed = uiState.videoPlaybackSpeed,
-                                onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
-                                isVideoMuted = uiState.isVideoMuted,
-                                onToggleMute = {
-                                    val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
-                                    viewModel.toggleMute(hasAudio)
-                                },
-                                onTap = {
-                                    if (it.isVideo) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    }
-                                },
-                                isPendingConversion = uiState.isCurrentItemPendingConversion,
-                                screenshotDeletesVideo = screenshotDeletesVideo,
-                                folderNameLayout = folderNameLayout,
-                                fullScreenSwipe = uiState.fullScreenSwipe,
-                                isNewExternal = uiState.currentItemIsNewExternal
+                    }
+                    uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
+                        val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
+                        if (uiState.taskId > 0L) {
+                            // A task run ends on its own screen: the user goes back to the to-do list and
+                            // the task is already stored as COMPLETED, so no "start over" buttons here.
+                            TaskCompletedPanel(
+                                taskTitle = uiState.taskTitle,
+                                processedCount = uiState.processedCount,
+                                totalCount = uiState.totalCount,
+                                skippedCount = uiState.sessionSkippedMediaIds.size,
+                                onReviewSkipped = viewModel::reviewSkippedItems,
+                                onBackToTaskList = onNavigateUp,
+                                onClose = { (appContext as? Activity)?.finish() }
                             )
-                            BottomFolderBar(
-                                targetFolders = uiState.targetFolders,
-                                compactFoldersView = uiState.compactFoldersView,
-                                isFolderBarExpanded = uiState.isFolderBarExpanded,
-                                onSetExpanded = viewModel::setFolderBarExpanded,
-                                currentTheme = uiState.currentTheme,
-                                useLegacyFolderIcons = uiState.useLegacyFolderIcons,
-                                pendingChangesCount = uiState.pendingChanges.size,
-                                currentItem = uiState.currentItem,
-                                targetFavorites = uiState.targetFavorites,
-                                isSkipButtonHidden = uiState.isSkipButtonHidden,
-                                isCurrentItemPendingConversion = uiState.isCurrentItemPendingConversion,
-                                onSelectFolder = viewModel::moveToFolder,
-                                onLongPressFolder = viewModel::showFolderMenu,
-                                onCreateNewAlbum = viewModel::showAddTargetFolderDialog,
-                                onToggleExpansion = viewModel::toggleFolderBarExpansion,
-                                onShowSummary = viewModel::showSummarySheet,
-                                onUndo = viewModel::revertLastChange,
-                                onSkip = viewModel::handleSkip,
-                                onKeep = viewModel::keepCurrentItem,
-                                onDelete = viewModel::deleteCurrentItem,
-                                onShare = viewModel::shareCurrentItem,
-                                onOpen = viewModel::openCurrentItem,
-                                onMoveToEdit = viewModel::moveToEditFolder,
-                                onScreenshot = { viewModel.addScreenshotChange(exoPlayer.currentPosition * 1000) },
-                                onTrace = viewModel::traceCurrentItem,
-                                actionBarLayout = actionBarLayout,
-                                onMoveActionBarItem = { from, to -> actionBarLayout = ActionBarLayout.moveAction(actionBarLayout, from, to) },
-                                onActionBarDragFinished = { if (actionBarLayout != storedActionBarLayout) viewModel.setActionBarLayout(actionBarLayout) },
-                                layout = folderBarLayout,
-                                folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
+                        } else {
+                            AlreadyOrganizedDialog(
+                                onSelectNewFolders = onNavigateUpAndReset,
+                                showResetHistoryButton = rememberProcessedMedia,
+                                onResetHistory = viewModel::resetProcessedMedia,
+                                onResetSingleFolderHistory = viewModel::showForgetMediaInFolderDialog,
+                                skippedCount = uiState.sessionSkippedMediaIds.size,
+                                onReviewSkipped = viewModel::reviewSkippedItems,
+                                onClose = { (appContext as? Activity)?.finish() }
                             )
                         }
                     }
-                }
-                uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
-                    val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
-                    if (uiState.taskId > 0L) {
-                        // A task run ends on its own screen: the user goes back to the to-do list and
-                        // the task is already stored as COMPLETED, so no "start over" buttons here.
-                        TaskCompletedPanel(
-                            taskTitle = uiState.taskTitle,
-                            processedCount = uiState.processedCount,
-                            totalCount = uiState.totalCount,
-                            skippedCount = uiState.sessionSkippedMediaIds.size,
-                            onReviewSkipped = viewModel::reviewSkippedItems,
-                            onBackToTaskList = onNavigateUp,
-                            onClose = { (appContext as? Activity)?.finish() }
-                        )
-                    } else {
-                        AlreadyOrganizedDialog(
-                            onSelectNewFolders = onNavigateUpAndReset,
-                            showResetHistoryButton = rememberProcessedMedia,
-                            onResetHistory = viewModel::resetProcessedMedia,
-                            onResetSingleFolderHistory = viewModel::showForgetMediaInFolderDialog,
-                            skippedCount = uiState.sessionSkippedMediaIds.size,
-                            onReviewSkipped = viewModel::reviewSkippedItems,
-                            onClose = { (appContext as? Activity)?.finish() }
+                    else -> {
+                        NoMoreItemsMessage(
+                            pendingChanges = uiState.pendingChanges,
+                            onShowSummarySheet = viewModel::showSummarySheet
                         )
                     }
                 }
-                else -> {
-                    NoMoreItemsMessage(
-                        pendingChanges = uiState.pendingChanges,
-                        onShowSummarySheet = viewModel::showSummarySheet
-                    )
-                }
-            }
             // Photos that appeared in the album while the task was open. With the manual strategy
             // they wait here until the user pulls them into the queue.
             if (uiState.pendingExternalNewMedia.isNotEmpty()) {
@@ -870,6 +905,7 @@ fun SwiperScreen(
                 )
             }
         }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -890,6 +926,8 @@ private fun QueueTopProgressBar(
 ) {
     val total = uiState.allMediaItems.size
     if (total <= 0 || uiState.currentItem == null) return
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
     val position = uiState.currentPositionOneBased
     val counterLabel = stringResource(R.string.queue_progress_counter, position, total)
     val animatedProgress by animateFloatAsState(
@@ -901,12 +939,12 @@ private fun QueueTopProgressBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+            border = cardHairlineBorder(),
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CircleShape)
@@ -919,41 +957,53 @@ private fun QueueTopProgressBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text(
-                    text = counterLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ) {
+                    Text(
+                        text = counterLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                GradientProgressBar(
+                    progress = animatedProgress,
+                    height = 6.dp,
+                    startColor = MaterialTheme.colorScheme.primary,
+                    endColor = semantics.accentCyan,
+                    modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 ) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = stringResource(R.string.queue_jump_open),
-                        modifier = Modifier
-                            .padding(5.dp)
-                            .size(14.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = stringResource(R.string.queue_jump_open),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.queue_jump_pill_cta),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -964,6 +1014,8 @@ private fun QueueTopProgressBar(
 private fun MainContent(
     modifier: Modifier = Modifier,
     currentItem: MediaItem,
+    nextItem: MediaItem?,
+    hasThirdCard: Boolean,
     exoPlayer: ExoPlayer,
     imageLoader: ImageLoader,
     gifImageLoader: ImageLoader,
@@ -995,6 +1047,8 @@ private fun MainContent(
         key(currentItem.id) {
             MediaItemCard(
                 item = currentItem,
+                nextItem = nextItem,
+                hasThirdCard = hasThirdCard,
                 exoPlayer = exoPlayer,
                 imageLoader = imageLoader,
                 gifImageLoader = gifImageLoader,
@@ -1023,16 +1077,28 @@ private fun MainContent(
 
 @Composable
 private fun FolderNameHeader(folderName: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = folderName,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(12.dp),
-            textAlign = TextAlign.Center
-        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            border = cardHairlineBorder()
+        ) {
+            Text(
+                text = folderName,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1250,7 +1316,7 @@ private fun ControlBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(58.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
@@ -1294,13 +1360,14 @@ private fun ControlBar(
         }
 
         // ----- Row 2: compact quick tools, previously buried in the long-press menu -----
+        val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f),
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+            color = if (isAmoled) Color(0xFF0E1218) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
+            border = cardHairlineBorder(),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp)
+                .padding(horizontal = 12.dp, vertical = 3.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -1507,19 +1574,34 @@ private fun ActionBarItemButton(
             SwiperBarAction.TRACE_SOURCE -> Icon(Icons.Default.TravelExplore, contentDescription)
         }
     }
+    val semantics = MaterialTheme.semanticColors
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val isHeroAction = action == SwiperBarAction.KEEP || action == SwiperBarAction.DELETE
     // Destructive and confirming decisions keep their filled weight wherever they are dropped; the
-    // rest stay quiet icon buttons so a tool dragged into the decision row does not shout.
+    // rest stay quiet tonal/icon buttons so a tool dragged into the decision row does not shout.
     val containerColor = when (action) {
-        SwiperBarAction.DELETE -> MaterialTheme.colorScheme.errorContainer
-        SwiperBarAction.KEEP -> MaterialTheme.colorScheme.primary
-        else -> null
+        SwiperBarAction.DELETE -> semantics.deleteContainer
+        SwiperBarAction.KEEP -> Color(0xFF17925F)
+        else -> if (!compact) {
+            if (isAmoled) Color(0xFF12161E) else MaterialTheme.colorScheme.surfaceContainerHigh
+        } else null
     }
     val contentColor = when (action) {
-        SwiperBarAction.DELETE -> MaterialTheme.colorScheme.onErrorContainer
-        SwiperBarAction.KEEP -> MaterialTheme.colorScheme.onPrimary
+        SwiperBarAction.DELETE -> semantics.delete
+        SwiperBarAction.KEEP -> Color.White
+        else -> if (!compact) MaterialTheme.colorScheme.onSurface else null
+    }
+    val borderStroke = when {
+        action == SwiperBarAction.DELETE -> BorderStroke(1.dp, semantics.delete.copy(alpha = 0.36f))
+        action == SwiperBarAction.KEEP -> BorderStroke(1.dp, Color(0xFF4ADEA0).copy(alpha = 0.38f))
+        !compact -> cardHairlineBorder()
         else -> null
     }
-    val buttonSize = if (compact) 36.dp else 44.dp
+    val buttonSize = when {
+        compact -> 36.dp
+        isHeroAction -> 50.dp
+        else -> 42.dp
+    }
 
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
@@ -1531,16 +1613,19 @@ private fun ActionBarItemButton(
     ) {
         val button: @Composable () -> Unit = {
             if (containerColor != null && contentColor != null) {
-                FilledIconButton(
+                Surface(
                     onClick = onClick,
                     enabled = enabled,
-                    modifier = Modifier.size(buttonSize),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = containerColor,
-                        contentColor = contentColor
-                    )
+                    shape = CircleShape,
+                    color = containerColor,
+                    contentColor = contentColor,
+                    border = borderStroke,
+                    shadowElevation = if (isHeroAction && !isAmoled) 3.dp else 0.dp,
+                    modifier = Modifier.size(buttonSize)
                 ) {
-                    icon()
+                    Box(contentAlignment = Alignment.Center) {
+                        icon()
+                    }
                 }
             } else {
                 IconButton(
@@ -1557,7 +1642,12 @@ private fun ActionBarItemButton(
             BadgedBox(
                 badge = {
                     if (pendingChangesCount > 0) {
-                        Badge { Text(pendingChangesCount.toString()) }
+                        Badge {
+                            Text(
+                                text = pendingChangesCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                            )
+                        }
                     }
                 }
             ) {
@@ -1653,16 +1743,17 @@ private fun BottomFolderBar(
         }
 
         val isAmoled = currentTheme == AppTheme.AMOLED
-        val barColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
-        val barElevation = if (isAmoled) 0.dp else 2.dp
-        val barShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+        val barColor = if (isAmoled) Color(0xFF040609) else MaterialTheme.colorScheme.surfaceContainerLow
+        val barElevation = if (isAmoled) 0.dp else 4.dp
+        val barShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = barShape,
             color = barColor,
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoled) 0.35f else 0.25f)),
-            tonalElevation = barElevation
+            border = cardHairlineBorder(emphasized = isAmoled),
+            tonalElevation = barElevation,
+            shadowElevation = if (isAmoled) 0.dp else 6.dp
         ) {
             Column(
                 modifier = Modifier
@@ -1864,10 +1955,11 @@ private fun FolderChip(
     isCompact: Boolean,
     isEnabled: Boolean = true
 ) {
-    val alpha = if (isEnabled) 1f else 0.5f
-    val color = MaterialTheme.colorScheme.secondaryContainer
+    val alpha = if (isEnabled) 1f else 0.45f
+    val color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
     val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
     val textStyle = if (isCompact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall
+    val iconShape = RoundedCornerShape(if (isCompact) 11.dp else 15.dp)
     Column(
         modifier = modifier
             .width(chipWidth)
@@ -1880,7 +1972,7 @@ private fun FolderChip(
                 )
             },
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center
@@ -1888,9 +1980,24 @@ private fun FolderChip(
             Box(
                 modifier = Modifier
                     .size(iconSize)
-                    .clip(CircleShape)
-                    .background(color)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), CircleShape),
+                    .clip(iconShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                color,
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 0.85.dp,
+                        color = if (isFavorite) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        },
+                        shape = iconShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (useLegacyIcon) {
@@ -1899,6 +2006,7 @@ private fun FolderChip(
                             .take(1)
                             .uppercase(),
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = contentColor
                     )
                 } else {
@@ -1906,7 +2014,7 @@ private fun FolderChip(
                         imageVector = Icons.Default.Folder,
                         contentDescription = name,
                         tint = contentColor,
-                        modifier = Modifier.size(iconSize * 0.6f)
+                        modifier = Modifier.size(iconSize * 0.56f)
                     )
                 }
             }
@@ -1918,7 +2026,7 @@ private fun FolderChip(
                         .size(iconSize / 2.1f)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
-                        .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1933,6 +2041,7 @@ private fun FolderChip(
         Text(
             text = name,
             style = textStyle,
+            fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -2163,6 +2272,8 @@ private fun NewExternalBadge(modifier: Modifier = Modifier) {
 @Composable
 private fun MediaItemCard(
     item: MediaItem,
+    nextItem: MediaItem? = null,
+    hasThirdCard: Boolean = false,
     exoPlayer: ExoPlayer,
     imageLoader: ImageLoader,
     gifImageLoader: ImageLoader,
@@ -2207,8 +2318,13 @@ private fun MediaItemCard(
 
     val leftBorderAlpha = if (swipeOffsetX < 0) (abs(swipeOffsetX) / swipeThreshold).coerceIn(0f, 1f) else 0f
     val rightBorderAlpha = if (swipeOffsetX > 0) (swipeOffsetX / swipeThreshold).coerceIn(0f, 1f) else 0f
-    val keepTone = Color(0xFF22A670)
-    val deleteTone = Color(0xFFE04848)
+    val downProgress = if (swipeOffsetY > 0 && swipeDownAction != SwipeDownAction.NONE) {
+        (swipeOffsetY / swipeDownThreshold).coerceIn(0f, 1f)
+    } else 0f
+    val semantics = MaterialTheme.semanticColors
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val keepTone = Color(0xFF17925F)
+    val deleteTone = Color(0xFFD63B3B)
     val leftIsKeep = invertSwipe
     val leftColor = if (leftIsKeep) keepTone else deleteTone
     val rightColor = if (leftIsKeep) deleteTone else keepTone
@@ -2334,11 +2450,99 @@ private fun MediaItemCard(
             }
         }
 
+        val frameShape = RoundedCornerShape(20.dp)
+        val swipeLift = maxOf(
+            (abs(animatedOffsetX) / swipeThreshold).coerceIn(0f, 1f),
+            (animatedOffsetY / swipeDownThreshold).coerceIn(0f, 1f)
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (fullScreenSwipe) gestureModifier else Modifier)
         ) {
+            // Stacked deck layers behind the active card for physical depth without obscuring the photo
+            if (animatedScale <= 1.01f && hasThirdCard) {
+                Surface(
+                    shape = frameShape,
+                    color = if (isAmoled) Color(0xFF07090D) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = cardHairlineBorder(),
+                    shadowElevation = if (isAmoled) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .width(cardWidth)
+                        .height(cardHeight)
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            val s = 0.89f + 0.03f * swipeLift
+                            scaleX = s
+                            scaleY = s
+                            translationY = (14.dp - 5.dp * swipeLift).toPx()
+                            rotationZ = -1.8f * (1f - swipeLift * 0.4f)
+                            alpha = 0.72f
+                        }
+                ) {}
+            }
+
+            if (animatedScale <= 1.01f && nextItem != null) {
+                val nextAspectRatio = if (nextItem.height > 0 && nextItem.width > 0) {
+                    nextItem.width.toFloat() / nextItem.height.toFloat()
+                } else {
+                    cardAspectRatio
+                }
+                val nextWByH = maxCardHeight * nextAspectRatio
+                val nextHByW = maxCardWidth / nextAspectRatio
+                val (nextCardWidth, nextCardHeight) = if (nextWByH <= maxCardWidth) {
+                    nextWByH to maxCardHeight
+                } else {
+                    maxCardWidth to nextHByW
+                }
+
+                Surface(
+                    shape = frameShape,
+                    color = if (isAmoled) Color(0xFF0B0E14) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = cardHairlineBorder(),
+                    shadowElevation = if (isAmoled) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .width(nextCardWidth)
+                        .height(nextCardHeight)
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            val s = 0.942f + 0.045f * swipeLift
+                            scaleX = s
+                            scaleY = s
+                            translationY = (7.dp - 5.dp * swipeLift).toPx()
+                            rotationZ = 1.4f * (1f - swipeLift)
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(frameShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!nextItem.isVideo) {
+                            val nextLoader = if (nextItem.mimeType == "image/gif") gifImageLoader else imageLoader
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(nextItem.uri).crossfade(false).build(),
+                                imageLoader = nextLoader,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.Center,
+                                alpha = 0.32f + 0.45f * swipeLift,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .width(cardWidth)
@@ -2357,15 +2561,30 @@ private fun MediaItemCard(
                         clip = false
                     },
             ) {
-                val frameShape = RoundedCornerShape(18.dp)
+                val activeHorizontalDrag = maxOf(leftBorderAlpha, rightBorderAlpha)
+                val borderColor = when {
+                    leftBorderAlpha > rightBorderAlpha && leftBorderAlpha > 0.08f -> leftColor.copy(alpha = 0.35f + 0.55f * leftBorderAlpha)
+                    rightBorderAlpha > leftBorderAlpha && rightBorderAlpha > 0.08f -> rightColor.copy(alpha = 0.35f + 0.55f * rightBorderAlpha)
+                    downProgress > 0.08f -> semantics.move.copy(alpha = 0.35f + 0.55f * downProgress)
+                    isAmoled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+                }
+                val borderWidth = if (activeHorizontalDrag > 0.08f || downProgress > 0.08f) {
+                    (1.dp + 1.5.dp * maxOf(activeHorizontalDrag, downProgress))
+                } else {
+                    1.dp
+                }
+
                 Card(
                     modifier = Modifier
                         .fillMaxSize()
                         .align(Alignment.Center),
                     shape = frameShape,
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
+                    elevation = CardDefaults.cardElevation(defaultElevation = if (isAmoled) 0.dp else 4.dp),
+                    border = BorderStroke(borderWidth, borderColor),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isAmoled) Color(0xFF040609) else MaterialTheme.colorScheme.surfaceContainerLowest
+                    )
                 ) {
                     Box(
                         modifier = Modifier
@@ -2401,36 +2620,83 @@ private fun MediaItemCard(
                             }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
-                            // Subtle corner action stamp during swipe without obscuring the photo center
+                            // Frosted corner action stamp during swipe without obscuring the photo center
                             val activeAlpha = maxOf(leftBorderAlpha, rightBorderAlpha)
                             if (activeAlpha > 0.12f) {
                                 val isSwipingLeft = leftBorderAlpha > rightBorderAlpha
                                 val stampIsKeep = if (isSwipingLeft) leftIsKeep else !leftIsKeep
                                 val stampColor = if (stampIsKeep) keepTone else deleteTone
-                                val stampAlpha = ((activeAlpha - 0.12f) / 0.88f).coerceIn(0f, 1f) * 0.92f
+                                val stampAlpha = ((activeAlpha - 0.12f) / 0.88f).coerceIn(0f, 1f) * 0.94f
                                 Surface(
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(14.dp),
                                     color = stampColor.copy(alpha = stampAlpha),
                                     contentColor = Color.White,
-                                    shadowElevation = 4.dp,
+                                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = stampAlpha * 0.75f)),
+                                    shadowElevation = 6.dp,
                                     modifier = Modifier
                                         .align(if (isSwipingLeft) Alignment.TopEnd else Alignment.TopStart)
-                                        .padding(12.dp)
+                                        .padding(14.dp)
+                                        .graphicsLayer {
+                                            rotationZ = if (isSwipingLeft) 7f else -7f
+                                        }
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                                     ) {
                                         Icon(
                                             imageVector = if (stampIsKeep) Icons.Default.Check else Icons.Default.Delete,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = stringResource(if (stampIsKeep) R.string.keep_item else R.string.delete_item),
+                                            text = stringResource(if (stampIsKeep) R.string.swipe_stamp_keep else R.string.swipe_stamp_delete),
                                             style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            } else if (downProgress > 0.15f) {
+                                val downLabelRes = when (swipeDownAction) {
+                                    SwipeDownAction.MOVE_TO_EDIT -> R.string.move_to_to_edit
+                                    SwipeDownAction.SKIP_ITEM -> R.string.skip_item
+                                    SwipeDownAction.ADD_TARGET_FOLDER -> R.string.add_target_folder
+                                    SwipeDownAction.SHARE -> R.string.share
+                                    SwipeDownAction.OPEN_WITH -> R.string.open_with
+                                    SwipeDownAction.TRACE_SOURCE -> R.string.trace_source
+                                    SwipeDownAction.NONE -> R.string.action_none
+                                }
+                                val downIcon = when (swipeDownAction) {
+                                    SwipeDownAction.MOVE_TO_EDIT -> Icons.Default.Edit
+                                    SwipeDownAction.SKIP_ITEM -> Icons.AutoMirrored.Filled.ArrowForwardIos
+                                    SwipeDownAction.ADD_TARGET_FOLDER -> Icons.Default.CreateNewFolder
+                                    SwipeDownAction.SHARE -> Icons.Default.Share
+                                    SwipeDownAction.OPEN_WITH -> Icons.AutoMirrored.Filled.OpenInNew
+                                    SwipeDownAction.TRACE_SOURCE -> Icons.Default.TravelExplore
+                                    SwipeDownAction.NONE -> Icons.Default.ArrowDownward
+                                }
+                                val downAlpha = ((downProgress - 0.15f) / 0.85f).coerceIn(0f, 1f) * 0.94f
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = semantics.moveContainer.copy(alpha = downAlpha),
+                                    contentColor = semantics.onMoveContainer,
+                                    border = BorderStroke(1.25.dp, semantics.move.copy(alpha = downAlpha * 0.8f)),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 14.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                    ) {
+                                        Icon(downIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(downLabelRes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
@@ -2527,24 +2793,33 @@ private fun MediaItemCard(
                                 }
 
                                 if (!hideFilename) {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
-                                        contentColor = MaterialTheme.colorScheme.onSurface
-                                    ) {
-                                        Column {
-                                            HorizontalDivider(
-                                                thickness = 0.5.dp,
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        Color.Black.copy(alpha = 0.56f)
+                                                    )
+                                                )
                                             )
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.54f),
+                                            contentColor = Color.White,
+                                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f))
+                                        ) {
                                             Text(
                                                 text = item.displayName,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                modifier = Modifier
-                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                                                    .fillMaxWidth(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                                 textAlign = TextAlign.Center,
-                                                maxLines = 2,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
