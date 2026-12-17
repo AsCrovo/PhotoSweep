@@ -28,6 +28,7 @@ import com.cleansweep.data.media.MediaStoreRowResolver
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.trash.AppTrashMoveVerification
 import com.cleansweep.domain.trash.TrashPathHelper
+import com.cleansweep.domain.trash.TrashItemRemovalPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -302,54 +303,77 @@ class TrashRepository @Inject constructor(
 
     // -------------------------------------------------------------- deletion
 
-    /** Physically deletes the selected rows' files and their database entries. */
+    /**
+     * Physically deletes the selected rows' files and their database entries.
+     *
+     * Only the rows whose file is provably gone leave `trash_items`. The old code dropped every
+     * requested row even when `File.delete()` had failed (a locked file, a permission error), so
+     * the photo was still in the hidden bin but had vanished from the list and could never be
+     * retried by hand. A failed file now keeps its row so the user can try again.
+     */
     suspend fun permanentlyDeleteItems(ids: List<Long>): TrashBatchResult = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext TrashBatchResult(0, 0)
 
         val rows = trashDao.getByIds(ids)
-        var deleted = 0
-        var failed = 0
+        val removal = TrashItemRemovalPolicy.plan(
+            rows = rows.map { TrashItemRemovalPolicy.Row(id = it.id, trashPath = it.trashPath) },
+            exists = { path -> runCatching { File(path).exists() }.getOrDefault(true) },
+            delete = { path ->
+                runCatching { File(path).delete() }.onFailure { e ->
+                    Log.e(logTag, "Failed to delete trashed file $path", e)
+                }.getOrDefault(false)
+            }
+        )
+        removal.failedIds.forEach { id ->
+            Log.e(logTag, "Failed to delete trashed file of row $id; keeping it in the trash list.")
+        }
 
-        rows.forEach { row ->
-            val file = File(row.trashPath)
-            val ok = !file.exists() || file.delete()
-            if (ok) {
-                deleted++
-            } else {
-                Log.e(logTag, "Failed to delete trashed file ${row.trashPath}")
-                failed++
+        // Successes *and* rows whose file had already vanished: a row without a file is stale
+        // garbage. A row whose file survived the delete is deliberately NOT dropped.
+        if (removal.succeededIds.isNotEmpty()) {
+            try {
+                trashDao.deleteByIds(removal.succeededIds)
+            } catch (e: Exception) {
+                Log.e(logTag, "Failed to drop ${removal.succeededIds.size} trashed rows", e)
             }
         }
 
-        // Drop every requested row, including ones whose file had already vanished: a row without
-        // a file is exactly the garbage `purgeExpiredAndOrphans` exists to remove.
-        try {
-            trashDao.deleteByIds(ids)
-        } catch (e: Exception) {
-            Log.e(logTag, "Failed to drop ${ids.size} trashed rows", e)
-        }
-
-        Log.d(logTag, "permanentlyDeleteItems: $deleted files deleted, $failed failed")
-        TrashBatchResult(deleted, failed)
+        Log.d(logTag, "permanentlyDeleteItems: ${removal.succeeded} files deleted, ${removal.failed} failed")
+        TrashBatchResult(removal.succeeded, removal.failed)
     }
 
-    /** Deletes everything in the bin. */
+    /**
+     * Deletes everything in the bin.
+     *
+     * Per-row removal, like [permanentlyDeleteItems]: only rows whose file really went are dropped,
+     * so a partial failure leaves the survivors listed instead of clearing the table with
+     * `deleteAll()` and hiding files that are still on disk.
+     */
     suspend fun emptyTrash(): TrashBatchResult = withContext(Dispatchers.IO) {
         val rows = trashDao.getAll()
         if (rows.isEmpty()) return@withContext TrashBatchResult(0, 0)
 
-        var deleted = 0
-        rows.forEach { row ->
-            val file = File(row.trashPath)
-            if (!file.exists() || file.delete()) deleted++
+        val removal = TrashItemRemovalPolicy.plan(
+            rows = rows.map { TrashItemRemovalPolicy.Row(id = it.id, trashPath = it.trashPath) },
+            exists = { path -> runCatching { File(path).exists() }.getOrDefault(true) },
+            delete = { path ->
+                runCatching { File(path).delete() }.onFailure { e ->
+                    Log.e(logTag, "Failed to delete trashed file $path", e)
+                }.getOrDefault(false)
+            }
+        )
+        removal.failedIds.forEach { id ->
+            Log.e(logTag, "emptyTrash: could not delete row $id; keeping it in the trash list.")
         }
-        try {
-            trashDao.deleteAll()
-        } catch (e: Exception) {
-            Log.e(logTag, "Failed to clear the trash table", e)
+        if (removal.succeededIds.isNotEmpty()) {
+            try {
+                trashDao.deleteByIds(removal.succeededIds)
+            } catch (e: Exception) {
+                Log.e(logTag, "Failed to drop ${removal.succeededIds.size} trashed rows", e)
+            }
         }
-        Log.d(logTag, "emptyTrash: $deleted of ${rows.size} files deleted")
-        TrashBatchResult(deleted, rows.size - deleted)
+        Log.d(logTag, "emptyTrash: ${removal.succeeded} of ${rows.size} files deleted")
+        TrashBatchResult(removal.succeeded, removal.failed)
     }
 
     // ------------------------------------------------------------- housekeeping

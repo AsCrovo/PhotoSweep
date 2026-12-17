@@ -679,13 +679,25 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Fix 9: turning this on also hides the skip button, so the two switches cannot contradict. */
+    /**
+     * Fix 9 / v1.2.2: merges "keep" and "skip" into one decision.
+     *
+     * Turning merged mode on must **not** write the standalone hide flag: while merged,
+     * [com.cleansweep.domain.swiper.SkipMergePolicy.isSkipButtonVisible] already returns `false`, so
+     * the button disappears on its own. The old code persisted `hideSkipButton = true`, which stuck
+     * after merged mode was switched back off and made the skip button vanish for good.
+     *
+     * Turning it off writes `hideSkipButton = false`, which also heals an install whose flag an
+     * older build had set: the user asked to merge, never to hide the button permanently.
+     */
     fun setMergeKeepAndSkip(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setMergeKeepAndSkip(enabled)
-            if (enabled) {
-                preferencesRepository.setHideSkipButton(true)
-            }
+            com.cleansweep.domain.swiper.SkipMergePolicy
+                .hideSkipButtonWriteOnToggle(enabled)
+                ?.let { hideSkipButton ->
+                    preferencesRepository.setHideSkipButton(hideSkipButton)
+                }
         }
     }
 

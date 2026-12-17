@@ -45,4 +45,18 @@ object SkipMergePolicy {
      */
     fun isSkipButtonVisible(hideSkipButton: Boolean, mergeKeepAndSkip: Boolean): Boolean =
         !hideSkipButton && !mergeKeepAndSkip
+
+    /**
+     * What the standalone `hideSkipButton` preference has to be written with when the user toggles
+     * [mergeKeepAndSkip] to [enabled], or `null` when nothing may be written.
+     *
+     * The old code wrote `true` when merged mode was switched on. That persisted a permanent hide
+     * flag on top of the merged mode's own hiding, so switching merged mode back **off** left the
+     * skip button hidden forever: the user had asked to merge, never to hide the button.
+     *
+     *  - enabling: write nothing - [isSkipButtonVisible] already hides the button while merged;
+     *  - disabling: write `false`, which also heals an old install whose flag was set to `true` by
+     *    the previous logic, so the button comes back.
+     */
+    fun hideSkipButtonWriteOnToggle(enabled: Boolean): Boolean? = if (enabled) null else false
 }

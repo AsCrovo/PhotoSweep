@@ -8,9 +8,9 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 > 本项目基于 [loopotto/CleanSweep](https://github.com/loopotto/CleanSweep)（GPL-3.0）二次开发，详见文末[开源协议与上游归属](#开源协议与上游归属)。
 
-**当前版本：`v1.2.1`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+**当前版本：`v1.2.2`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
 
-> `v1.2.1` 是一次「把话说准」的修复：清后台或强杀进程后，未确认的待删除 / 待移入操作会自动恢复；没真正执行的批次再也不会被当作已完成。详见 [v1.2.1 特性](#v121-清后台恢复与防假完成)。
+> `v1.2.2` 是一次「按“应用”必须有反应」的修复：纯保留、纯视频截帧、同目录移动点「应用更改」都会正常结算、清空队列并刷新进度；截帧失败再也不会误删原视频；应用过程中异常也不会再把「应用更改」按钮卡死。详见 [v1.2.2 特性](#v122-应用流水线与同类状态缺陷修复)。
 
 ---
 
@@ -65,6 +65,51 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 ---
 
 ## 版本特性
+
+### v1.2.2：应用流水线与同类状态缺陷修复
+
+这一版集中修掉一串「点了应用没反应 / 反应不对」的问题，根子都在应用流水线对「这批操作到底算不算有事要做」的判断，以及失败路径的状态清理。**零 Room schema 迁移，数据库仍保持 `version = 3`，老版本直接覆盖安装不丢任何任务与回收站数据。**
+
+#### 纯「保留」点应用静默无反应
+
+- `ApplyPipelinePolicy.Input` 新增 `noOpMoveCount`、`keepCount`、`conversionCount` 三个计数；`hasMoves` 把同目录移动算进来，并新增 `hasConversions` / `hasKeeps`。只有**真正空批**才返回 `NOTHING_TO_DO`，纯保留（批量或单条「立即执行」）都会进入 `EXECUTE` → 结算、清空待处理队列、关闭总结面板、刷新完成页与进度。
+- `needsMoveWriteRequest` 仍然**严格只看 `atomicMoveCount > 0`**：同目录移动不触发多余的 `createWriteRequest` 授权弹窗。
+- 纯「视频截帧」批次同样靠 `conversionCount` 进入 `EXECUTE`，正常结算并刷新截帧按钮状态。
+
+#### 截帧失败不再误删原视频（数据丢失修复）
+
+- 旧代码从 `moveFailures` 反推 `failedConversionPaths`，导致「转为图片并删除」在截帧失败时仍把原视频加进待删除列表。现在 `ApplyBatchPlanner` 直接按「转换成功的路径才算删除项」推导：`ScreenshotAndDelete` 只有真正产出了图片才会删除原视频；截帧失败时**原视频绝不进入任何删除 / 回收站 / 授权请求**，条目留在队列里等待重试或改判。
+- 转换成功与失败的路径在截帧完成后即精确记录，随批处理上下文一路传到结算，不再经过移动结果猜。
+
+#### 同目录移动（noOp）不再静默
+
+- 同目录移动计入 `hasMoves` 并进入 `EXECUTE`，由 `MediaMoveRepository.executeMoves()` 返回成功结果后正常结算、更新队列并提示；同时不会误导文件夹计数器（它既没离开也没到达任何相册）。
+
+#### 「应用更改」不再卡死
+
+- `applyChanges()`、`applySinglePendingChange()` 以及系统弹窗回调续跑全部改走 `ApplyRunPolicy`：异常时记录日志、清理悬空的批处理上下文、强制把 `isApplyingChanges` 复位并给出明确错误提示；协程取消按规范重抛。
+- `DirectMediaRepositoryImpl.scanPathsAndWait()` 加上 `12s` 超时兜底（`ScanWaitPolicy`）：系统 MediaScanner 没按预期回调时打警告并安全返回 `false`，不会再把应用流程永久挂起。
+
+#### 总结面板网格菜单、撤销竞态与失败提示
+
+- Grid / Compact 模式下点击卡片会真正弹出行操作菜单（「改为保留 / 改为删除 / 转换后删除」），不再点了没反应；执行期间卡片点击与撤销按钮一并禁用，与列表模式行为一致。
+- 执行中 `revertChange()` / `revertLastChange()` 加了防御守卫，不再与结算并发篡改队列。
+- 全部失败时除了 `error` 之外**同步写入 `toastMessage`**，总结面板还开着也能立刻看到失败反馈，不会再被弹窗盖住。
+- 截帧按钮状态改为从当前待处理队列**实时推导**（改判、从 `SavedStateHandle` 恢复、单条应用结算都会跟上）。
+
+#### 跳过按钮不再永久消失
+
+- 开启「合并“保留”与“跳过”」时不再顺手把独立的「隐藏跳过按钮」偏好写成 `true`；关闭合并时显式把该标志复位为 `false`，老用户升级后关掉开关就能找回跳过按钮。
+
+#### 回收站彻底删除失败保留数据库行
+
+- `TrashRepository.permanentlyDeleteItems()` 与 `emptyTrash()` 均逐项核查物理文件是否真的删除成功（或原本已不存在），**只对成功移除的 ID 调用 `trashDao.deleteByIds`**，彻底移除 `deleteAll()`；删不掉的文件保留在回收站列表里可以再次重试。
+- 需要系统授权的已入库删除在 `createTrashRequest` / `createDeleteRequest` 构造失败时，不再静默降级成应用内删除，而是按失败保留并弹 `delete_request_failed_toast`。
+
+#### 保持不变的部分
+
+- **完全离线**：Release Manifest 中 `INTERNET` 权限仍为 **0 处**，没有任何网络请求、遥测或上传。
+- **开源与联动**：依旧以 **GPL-3.0** 发布，与 [ACG Image Tracer](https://github.com/AsCrovo/acg-image-tracer) 的跨 App 溯源联动（`<queries><package android:name="com.ascrovo.acgtracer" /></queries>`）完全保留；数据库仍是 `version = 3`。
 
 ### v1.2.1：清后台恢复与防假完成（方案 A-1）
 
@@ -164,11 +209,11 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 前往 [Releases](https://github.com/AsCrovo/PhotoSweep/releases) 页面下载最新的 `photosweep-vX.Y.Z-release.apk`，直接在设备上安装即可。
 
-当前版本请下载 **[`photosweep-v1.2.1-release.apk`](https://github.com/AsCrovo/PhotoSweep/releases/download/v1.2.1/photosweep-v1.2.1-release.apk)**，同页附 `SHA256SUMS.txt` 可用于校验完整性：
+当前版本请下载 **[`photosweep-v1.2.2-release.apk`](https://github.com/AsCrovo/PhotoSweep/releases/download/v1.2.2/photosweep-v1.2.2-release.apk)**，同页附 `SHA256SUMS.txt` 可用于校验完整性：
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\photosweep-v1.2.1-release.apk -Algorithm SHA256
+Get-FileHash .\photosweep-v1.2.2-release.apk -Algorithm SHA256
 ```
 
 ```bash
@@ -176,7 +221,7 @@ Get-FileHash .\photosweep-v1.2.1-release.apk -Algorithm SHA256
 sha256sum -c SHA256SUMS.txt
 ```
 
-Release APK 沿用与历史版本**完全相同的签名证书**，可直接覆盖安装，已有整理任务、进度、回收站数据与设置都会保留，无需卸载（`v1.2.1` 数据库仍为 `version = 3`，零 schema 迁移）。
+Release APK 沿用与历史版本**完全相同的签名证书**，可直接覆盖安装，已有整理任务、进度、回收站数据与设置都会保留，无需卸载（`v1.2.2` 数据库仍为 `version = 3`，零 schema 迁移）。
 
 ### 必须授予「所有文件访问权限」
 
@@ -262,7 +307,7 @@ keytool -genkeypair -v \
 ./gradlew.bat assembleRelease
 ```
 
-产物：`app/build/outputs/apk/release/photosweep-v1.2.1-release.apk`
+产物：`app/build/outputs/apk/release/photosweep-v1.2.2-release.apk`
 
 Release 构建默认开启 **R8 代码混淆 + 资源压缩**（`isMinifyEnabled = true`、`isShrinkResources = true`）。
 
@@ -315,6 +360,7 @@ PhotoSweep 在原项目基础上做了以下方向的重构：
 - 新增与 ACG Image Tracer 的跨 App 溯源联动（`v1.2.0`）
 - 新增待删除 / 待移入的「待确认」持久化，清后台或强杀进程后自动恢复未确认队列，并拆分任务卡片的「已处理 / 待确认」徽标杜绝假完成（`v1.2.1`）
 - 新增整理页非模态恢复横幅、目标文件夹失效时退回待整理、Release 收窄 `fallbackToDestructiveMigration` 清库兜底（`v1.2.1`）
+- 修复纯保留 / 纯视频截帧 / 同目录移动点应用静默无反应，截帧失败误删原视频，应用锁卡死，网格菜单缺失，合并保留跳过重启丢失，回收站删失败仍清行（`v1.2.2`）
 - 完成全量简体中文本地化
 
 依据 GPL-3.0 的要求，本项目同样以 **GPL-3.0** 发布，完整许可证文本见 [LICENSE](LICENSE)。原始版权声明（Copyright © 2025 LoopOtto）已在源文件头部保留。任何基于本项目的衍生作品也必须以 GPL-3.0 开源。

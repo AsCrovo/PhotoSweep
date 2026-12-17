@@ -17,6 +17,7 @@
 
 package com.cleansweep.domain.swiper
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,5 +56,57 @@ class SkipMergePolicyTest {
     fun `both switches on stay coherent`() {
         assertTrue(SkipMergePolicy.skipActsAsKeep(mergeKeepAndSkip = true))
         assertFalse(SkipMergePolicy.isSkipButtonVisible(hideSkipButton = true, mergeKeepAndSkip = true))
+    }
+
+    // ------------------------------------------- v1.2.2 settings toggle regression
+
+    @Test
+    fun `turning merged mode on writes no hide flag`() {
+        // The old code persisted `hideSkipButton = true` when merged mode was enabled. That flag
+        // outlived the merged mode and removed the skip button for good.
+        assertEquals(null, SkipMergePolicy.hideSkipButtonWriteOnToggle(enabled = true))
+    }
+
+    @Test
+    fun `turning merged mode off resets the hide flag`() {
+        // Disabling writes `false`, which also heals an install whose flag an older build set.
+        assertEquals(false, SkipMergePolicy.hideSkipButtonWriteOnToggle(enabled = false))
+    }
+
+    @Test
+    fun `toggling merged mode on and then off restores the skip button`() {
+        // Simulates the stored preferences exactly the way `SettingsViewModel.setMergeKeepAndSkip`
+        // drives them: start from the default visible button, enable, then disable.
+        var hideSkipButton = false
+        var mergeKeepAndSkip = false
+
+        // Before anything is toggled the button is visible.
+        assertTrue(SkipMergePolicy.isSkipButtonVisible(hideSkipButton, mergeKeepAndSkip))
+
+        // Enable merged mode: the policy writes nothing to the hide flag.
+        mergeKeepAndSkip = true
+        SkipMergePolicy.hideSkipButtonWriteOnToggle(true)?.let { hideSkipButton = it }
+        assertFalse(SkipMergePolicy.isSkipButtonVisible(hideSkipButton, mergeKeepAndSkip))
+        assertFalse("enabling merge must not persist a hide flag", hideSkipButton)
+
+        // Disable merged mode: the policy resets the hide flag, so the button comes back.
+        mergeKeepAndSkip = false
+        SkipMergePolicy.hideSkipButtonWriteOnToggle(false)?.let { hideSkipButton = it }
+        assertTrue(SkipMergePolicy.isSkipButtonVisible(hideSkipButton, mergeKeepAndSkip))
+    }
+
+    @Test
+    fun `an old install with the stuck hide flag gets its skip button back on disable`() {
+        // Upgrade case: a previous build left `hideSkipButton = true` behind after the user had
+        // once enabled merged mode. Switching merged mode off must clear it.
+        var hideSkipButton = true
+        var mergeKeepAndSkip = true
+        assertFalse(SkipMergePolicy.isSkipButtonVisible(hideSkipButton, mergeKeepAndSkip))
+
+        mergeKeepAndSkip = false
+        SkipMergePolicy.hideSkipButtonWriteOnToggle(false)?.let { hideSkipButton = it }
+
+        assertFalse(hideSkipButton)
+        assertTrue(SkipMergePolicy.isSkipButtonVisible(hideSkipButton, mergeKeepAndSkip))
     }
 }

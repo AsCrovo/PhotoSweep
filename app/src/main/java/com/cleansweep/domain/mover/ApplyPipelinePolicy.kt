@@ -75,6 +75,15 @@ object ApplyPipelinePolicy {
         val atomicMoveCount: Int,
         /** Items that must take the file path (unindexed, cross-volume, non-standard directory). */
         val degradedMoveCount: Int,
+        /**
+         * Moves whose source already is the target folder.
+         *
+         * They change nothing on disk or in MediaStore, so they must never raise a platform write
+         * request, but they *are* a user decision that has to be settled and removed from the queue.
+         * Before this counter existed a pure same-folder move looked like an empty batch and the
+         * apply button silently did nothing.
+         */
+        val noOpMoveCount: Int = 0,
         /** Items to delete. */
         val deleteCount: Int,
         /**
@@ -85,11 +94,17 @@ object ApplyPipelinePolicy {
          * files must **not** raise a dialog: both request builders reject a batch with no media item
          * in it, and a dialog that can only fail would look like a bug to the user.
          */
-        val requestableDeleteCount: Int = deleteCount
+        val requestableDeleteCount: Int = deleteCount,
+        /** Queued "keep" decisions; they touch neither disk nor MediaStore but still settle. */
+        val keepCount: Int = 0,
+        /** Queued video-to-image conversions (`Screenshot` / `ScreenshotAndDelete`). */
+        val conversionCount: Int = 0
     ) {
-        val moveCount: Int get() = atomicMoveCount + degradedMoveCount
+        val moveCount: Int get() = atomicMoveCount + degradedMoveCount + noOpMoveCount
         val hasMoves: Boolean get() = moveCount > 0
         val hasDeletes: Boolean get() = deleteCount > 0
+        val hasConversions: Boolean get() = conversionCount > 0
+        val hasKeeps: Boolean get() = keepCount > 0
 
         /** True when at least one item of the batch can go through a platform delete request. */
         val hasRequestableDeletes: Boolean get() = deleteCount > 0 && requestableDeleteCount > 0
@@ -130,7 +145,10 @@ object ApplyPipelinePolicy {
      * writes first and its deletes second.
      */
     fun firstStep(input: Input): Step = when {
-        !input.hasMoves && !input.hasDeletes -> Step.NOTHING_TO_DO
+        // Only a truly empty batch has nothing to do. Keeps, conversions and same-folder moves
+        // still have to reach EXECUTE so the batch settles, the queue empties and the UI refreshes.
+        !input.hasMoves && !input.hasDeletes && !input.hasConversions && !input.hasKeeps ->
+            Step.NOTHING_TO_DO
         input.needsMoveWriteRequest -> Step.REQUEST_MOVE_WRITE
         input.needsDeleteRequest -> Step.REQUEST_DELETE
         else -> Step.EXECUTE

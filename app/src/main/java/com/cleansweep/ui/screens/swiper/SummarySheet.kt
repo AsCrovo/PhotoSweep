@@ -158,12 +158,13 @@ fun SummarySheet(
 private fun RevertableSheetItemCard(
     change: PendingChange,
     viewMode: SummaryViewMode,
+    actionsEnabled: Boolean = true,
     onRevert: () -> Unit,
     onOpenMenu: (() -> Unit)? = null
 ) {
     val newExternalPaths = LocalNewExternalPaths.current
     Box(
-        modifier = if (onOpenMenu != null) {
+        modifier = if (onOpenMenu != null && actionsEnabled) {
             Modifier.clickable(onClick = onOpenMenu)
         } else {
             Modifier
@@ -177,6 +178,7 @@ private fun RevertableSheetItemCard(
         )
         IconButton(
             onClick = onRevert,
+            enabled = actionsEnabled,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(4.dp)
@@ -367,7 +369,11 @@ private fun SummarySheetContent(
                                 row = row,
                                 columns = columns,
                                 viewMode = viewMode,
+                                actionsEnabled = actionsEnabled,
                                 onRevert = onRevertChange,
+                                onChangeAction = onChangePendingAction,
+                                actionMenuPath = actionMenuPath,
+                                onDismissActionMenu = onDismissActionMenu,
                                 onOpenMenu = { onShowActionMenu(it) }
                             )
                         }
@@ -398,7 +404,11 @@ private fun SummarySheetContent(
                                 row = row,
                                 columns = columns,
                                 viewMode = viewMode,
+                                actionsEnabled = actionsEnabled,
                                 onRevert = onRevertChange,
+                                onChangeAction = onChangePendingAction,
+                                actionMenuPath = actionMenuPath,
+                                onDismissActionMenu = onDismissActionMenu,
                                 onOpenMenu = { onShowActionMenu(it) }
                             )
                         }
@@ -429,7 +439,11 @@ private fun SummarySheetContent(
                                 row = row,
                                 columns = columns,
                                 viewMode = viewMode,
+                                actionsEnabled = actionsEnabled,
                                 onRevert = onRevertChange,
+                                onChangeAction = onChangePendingAction,
+                                actionMenuPath = actionMenuPath,
+                                onDismissActionMenu = onDismissActionMenu,
                                 onOpenMenu = { onShowActionMenu(it) }
                             )
                         }
@@ -460,7 +474,11 @@ private fun SummarySheetContent(
                                 row = row,
                                 columns = columns,
                                 viewMode = viewMode,
+                                actionsEnabled = actionsEnabled,
                                 onRevert = onRevertChange,
+                                onChangeAction = onChangePendingAction,
+                                actionMenuPath = actionMenuPath,
+                                onDismissActionMenu = onDismissActionMenu,
                                 onOpenMenu = { onShowActionMenu(it) }
                             )
                         }
@@ -521,7 +539,11 @@ private fun SummaryGridRow(
     row: List<PendingChange>,
     columns: Int,
     viewMode: SummaryViewMode,
+    actionsEnabled: Boolean,
     onRevert: (PendingChange) -> Unit,
+    onChangeAction: (PendingChange, SwiperAction?) -> Unit,
+    actionMenuPath: String?,
+    onDismissActionMenu: () -> Unit,
     onOpenMenu: (String) -> Unit
 ) {
     Row(
@@ -537,9 +559,23 @@ private fun SummaryGridRow(
                     RevertableSheetItemCard(
                         change = change,
                         viewMode = viewMode,
+                        actionsEnabled = actionsEnabled,
                         onRevert = { onRevert(change) },
                         onOpenMenu = { onOpenMenu(change.item.id) }
                     )
+                    // The action menu the list layout mounts next to its overflow button. Without
+                    // it a tap on a grid/compact tile set `summaryActionMenuPath` but nothing ever
+                    // rendered the menu, so the tap looked like it did nothing at all.
+                    Box(
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        PendingChangeActionMenu(
+                            change = change,
+                            expanded = actionMenuPath == change.item.id,
+                            onDismiss = onDismissActionMenu,
+                            onChangeAction = { newAction -> onChangeAction(change, newAction) }
+                        )
+                    }
                 }
             } else {
                 Spacer(modifier = Modifier.weight(1f))

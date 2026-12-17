@@ -38,6 +38,7 @@ import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.FileSortKey
 import com.cleansweep.domain.media.MediaBucketCache
 import com.cleansweep.domain.media.MediaScanFilter
+import com.cleansweep.domain.media.ScanWaitPolicy
 import com.cleansweep.domain.media.MediaTimestampNormalizer
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.IndexingStatus
@@ -1439,37 +1440,56 @@ class DirectMediaRepositoryImpl @Inject constructor(
         fileOperationsHelper.scanPaths(folderPaths)
     }
 
+    /**
+     * Asks MediaScanner to (re)index [paths] and waits - **bounded** - for the callbacks.
+     *
+     * The wait used to be unbounded: `MediaScannerConnection.scanFile` is fire-and-forget, and a
+     * ROM that dropped one callback left this suspended forever. The apply pipeline calls it
+     * through `synchronizeUnindexedChanges`, so the whole apply button stayed locked. The wait is
+     * now capped by [ScanWaitPolicy.DEFAULT_TIMEOUT_MS]; timing out is reported as `false` (not
+     * confirmed), which the caller already handles as a safe abort.
+     */
     override suspend fun scanPathsAndWait(paths: List<String>): Boolean = withContext(Dispatchers.IO) {
         if (paths.isEmpty()) return@withContext true
         Log.d(logTag, "Requesting synchronous MediaScanner for paths: $paths")
 
-        return@withContext suspendCancellableCoroutine { continuation ->
-            val pathsToScan = paths.toTypedArray()
-            val scanCount = AtomicInteger(paths.size)
+        val confirmed = ScanWaitPolicy.awaitCompletion(ScanWaitPolicy.DEFAULT_TIMEOUT_MS) {
+            suspendCancellableCoroutine { continuation ->
+                val pathsToScan = paths.toTypedArray()
+                val scanCount = AtomicInteger(paths.size)
 
-            val listener = MediaScannerConnection.OnScanCompletedListener { path, uri ->
-                Log.d(logTag, "MediaScanner finished for $path. New URI: $uri")
-                if (scanCount.decrementAndGet() == 0) {
+                val listener = MediaScannerConnection.OnScanCompletedListener { path, uri ->
+                    Log.d(logTag, "MediaScanner finished for $path. New URI: $uri")
+                    if (scanCount.decrementAndGet() == 0) {
+                        if (continuation.isActive) {
+                            continuation.resume(true)
+                        }
+                    }
+                }
+
+                continuation.invokeOnCancellation {
+                    // The coroutine was cancelled. We don't need to do anything special here as
+                    // the MediaScannerConnection is fire-and-forget from the API perspective.
+                }
+
+                try {
+                    MediaScannerConnection.scanFile(context, pathsToScan, null, listener)
+                } catch (e: Exception) {
+                    Log.e(logTag, "MediaScannerConnection.scanFile threw an exception", e)
                     if (continuation.isActive) {
-                        continuation.resume(true)
+                        continuation.resume(false)
                     }
                 }
             }
-
-            continuation.invokeOnCancellation {
-                // The coroutine was cancelled. We don't need to do anything special here as
-                // the MediaScannerConnection is fire-and-forget from the API perspective.
-            }
-
-            try {
-                MediaScannerConnection.scanFile(context, pathsToScan, null, listener)
-            } catch (e: Exception) {
-                Log.e(logTag, "MediaScannerConnection.scanFile threw an exception", e)
-                if (continuation.isActive) {
-                    continuation.resume(false)
-                }
-            }
         }
+        if (!confirmed) {
+            Log.w(
+                logTag,
+                "scanPathsAndWait: MediaScanner did not confirm ${paths.size} path(s) within " +
+                    "${ScanWaitPolicy.DEFAULT_TIMEOUT_MS} ms; continuing without confirmation."
+            )
+        }
+        return@withContext confirmed
     }
 
     override suspend fun getMediaItemsFromPaths(paths: List<String>): List<MediaItem> = withContext(Dispatchers.IO) {

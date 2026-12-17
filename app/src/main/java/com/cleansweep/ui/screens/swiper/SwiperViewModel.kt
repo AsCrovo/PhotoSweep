@@ -65,11 +65,14 @@ import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.MediaShareUriResolver
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.model.sortedByMediaOrder
+import com.cleansweep.domain.mover.ApplyBatchPlanner
 import com.cleansweep.domain.mover.ApplyPipelinePolicy
+import com.cleansweep.domain.mover.ApplyRunPolicy
 import com.cleansweep.domain.mover.BatchSettlementPolicy
 import com.cleansweep.domain.mover.DeleteModeCodec
 import com.cleansweep.domain.mover.DeleteRequestPolicy
 import com.cleansweep.domain.mover.MoveModeCodec
+import com.cleansweep.domain.mover.SettlementFeedbackPolicy
 import com.cleansweep.domain.mover.SettlementPersistencePolicy
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
@@ -81,6 +84,7 @@ import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.domain.swiper.ExternalRemovalFilter
 import com.cleansweep.domain.swiper.PendingChangePolicy
+import com.cleansweep.domain.swiper.PendingConversionPolicy
 import com.cleansweep.domain.swiper.PendingRecoveryPolicy
 import com.cleansweep.domain.swiper.ProgressSourcePolicy
 import com.cleansweep.domain.swiper.SkipMergePolicy
@@ -99,6 +103,7 @@ import com.cleansweep.util.ThumbnailPrewarmer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
@@ -589,7 +594,7 @@ class SwiperViewModel @Inject constructor(
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves
-                )
+                ).withDerivedConversionFlag()
             }
             refreshQueueItemStatuses()
         }
@@ -1287,7 +1292,7 @@ class SwiperViewModel @Inject constructor(
                             videoPlaybackPosition = 0L,
                             videoPlaybackSpeed = _defaultVideoSpeed,
                             isCurrentItemPendingConversion = false
-                        )
+                        ).withDerivedConversionFlag()
                     }
                     prewarmNextImages()
                 }
@@ -1593,8 +1598,32 @@ class SwiperViewModel @Inject constructor(
             toKeep = summary.toKeep,
             toConvert = summary.toConvert,
             groupedMoves = summary.groupedMoves
-        )
+        ).withDerivedConversionFlag()
     }
+
+    /**
+     * True for actions that wait for a video-frame conversion (`Screenshot` / `ScreenshotAndDelete`).
+     */
+    private fun PendingChange.isConversionAction(): Boolean =
+        action is SwiperAction.Screenshot || action is SwiperAction.ScreenshotAndDelete
+
+    /**
+     * Re-derives [SwiperUiState.isCurrentItemPendingConversion] from the pending queue.
+     *
+     * The flag drives whether the swipe-up / take-frame button of a video is enabled, so it must
+     * follow the queue rather than a one-off write: changing a queued row's action in the summary
+     * sheet, restoring the queue from `SavedStateHandle` or settling a single row can all change
+     * the answer while the video is in front of the user.
+     */
+    private fun SwiperUiState.withDerivedConversionFlag(): SwiperUiState =
+        copy(
+            isCurrentItemPendingConversion = PendingConversionPolicy.isCurrentItemPendingConversion(
+                currentPath = currentItem?.id,
+                pending = pendingChanges,
+                pathOf = PendingChange::itemPath,
+                isConversion = { change -> change.isConversionAction() }
+            )
+        )
 
     /**
      * Recomputes [SwiperUiState.itemStatusByPath], the per-photo state the jump sheet paints.
@@ -1705,13 +1734,12 @@ class SwiperViewModel @Inject constructor(
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true,
-                    isCurrentItemPendingConversion = false,
                     isTaskCompleted = isSortingComplete && newPendingChanges.isEmpty(),
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves
-                )
+                ).withDerivedConversionFlag()
             }
 
             // ----- Phase 2: remember the decision and the resume anchor right away -----
@@ -2083,7 +2111,7 @@ class SwiperViewModel @Inject constructor(
                 videoPlaybackSpeed = _defaultVideoSpeed,
                 isVideoMuted = true,
                 isCurrentItemPendingConversion = false
-            )
+            ).withDerivedConversionFlag()
         }
         // The card is about to show a photo far from the pre-warmed window, so pull both
         // neighbours in before the composable asks for them.
@@ -2321,6 +2349,7 @@ class SwiperViewModel @Inject constructor(
      * (missing-file handling, unindexed MediaStore sync, delete mode and system bin hand-off).
      */
     fun applyChanges() {
+        if (_uiState.value.isApplyingChanges) return
         viewModelScope.launch {
             _uiState.update { it.copy(isApplyingChanges = true) }
 
@@ -2331,7 +2360,9 @@ class SwiperViewModel @Inject constructor(
                 return@launch
             }
             Log.d(logTag, "applyChanges: Found ${initialChanges.size} initial pending changes.")
-            runApplyPipeline(initialChanges, isSingle = false)
+            runApplyPass {
+                runApplyPipeline(initialChanges, isSingle = false)
+            }
         }
     }
 
@@ -2349,7 +2380,51 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isApplyingChanges = true) }
             Log.d(logTag, "applySinglePendingChange: applying ${change.item.displayName} alone.")
-            runApplyPipeline(listOf(change), isSingle = true)
+            runApplyPass {
+                runApplyPipeline(listOf(change), isSingle = true)
+            }
+        }
+    }
+
+    /**
+     * Runs one apply pass under [ApplyRunPolicy]'s guarantees.
+     *
+     * Whatever happens inside [pipeline] - a returned early, a throw, a cancellation - the pass
+     * either hands the batch to a platform dialog (and stays "in flight" while that dialog is on
+     * screen) or leaves `isApplyingChanges` cleared and the dangling dialog contexts dropped. The
+     * old code only reset the flag on the happy paths, so one exception left the summary sheet's
+     * apply button spinning forever and every revert refused.
+     */
+    private suspend fun runApplyPass(pipeline: suspend () -> Unit) {
+        try {
+            ApplyRunPolicy.run(
+                isAwaitingPlatformDialog = { pendingMoveWriteBatch != null || pendingDeleteBatch != null },
+                onFailure = { t ->
+                    Log.e(logTag, "Apply pipeline failed; clearing the in-flight state.", t)
+                    pendingMoveWriteBatch = null
+                    pendingDeleteBatch = null
+                    _uiState.update {
+                        it.copy(
+                            isApplyingChanges = false,
+                            showSummarySheet = it.pendingChanges.isNotEmpty(),
+                            error = context.getString(R.string.failed_apply_changes),
+                            toastMessage = context.getString(R.string.failed_apply_changes)
+                        )
+                    }
+                },
+                onExit = {
+                    _uiState.update { it.copy(isApplyingChanges = false) }
+                },
+                pipeline = pipeline
+            )
+        } catch (e: CancellationException) {
+            // A cancelled pass is not waiting for a dialog any more (e.g. the screen left
+            // composition while the request was being emitted). Drop the hand-off context so the
+            // apply button can never stay locked, then keep the cancellation contract intact.
+            pendingMoveWriteBatch = null
+            pendingDeleteBatch = null
+            _uiState.update { it.copy(isApplyingChanges = false) }
+            throw e
         }
     }
 
@@ -2407,10 +2482,7 @@ class SwiperViewModel @Inject constructor(
         if (_uiState.value.isApplyingChanges) return
         _uiState.update { currentState ->
             val changes = PendingChangePolicy.removeByPath(currentState.pendingChanges, change.item.id, PendingChange::itemPath)
-            val withSummary = currentState.withPendingChanges(changes).copy(
-                isCurrentItemPendingConversion = currentState.isCurrentItemPendingConversion &&
-                    currentState.currentItem?.id != change.item.id
-            )
+            val withSummary = currentState.withPendingChanges(changes)
             showToastFor?.let { withSummary.copy(toastMessage = context.getString(it)) } ?: withSummary
         }
         savedStateHandle["pendingChanges"] = _uiState.value.pendingChanges
@@ -2489,6 +2561,10 @@ class SwiperViewModel @Inject constructor(
         val conversionActions = finalChanges.filter {
             it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
         }
+        // The exact set of paths that were asked to convert. `failedConversionPaths` is derived
+        // from it by subtraction below - never guessed from the move outcomes, which is what used
+        // to delete a video whose frame extraction had failed.
+        val conversionActionPaths = conversionActions.map { it.item.id }.toSet()
         val conversionResults = mutableMapOf<String, MediaItem>()
         if (conversionActions.isNotEmpty()) {
             val quality = screenshotJpegQuality.first().toIntOrNull() ?: 90
@@ -2507,42 +2583,40 @@ class SwiperViewModel @Inject constructor(
             conversionResults.putAll(conversionJobs.awaitAll().filterNotNull().toMap())
         }
 
-        val finalMoveMap = mutableMapOf<String, String>()
-        val itemsToDelete = mutableListOf<MediaItem>()
+        val succeededConversionPaths = conversionResults.keys.toSet()
+        val failedConversionPaths = conversionActionPaths - succeededConversionPaths
 
-        for ((itemId, changes) in finalChanges.groupBy { it.item.id }) {
-            val originalItem = changes.first().item
-            val wasConverted = conversionResults.containsKey(itemId)
-            val newImageItem = conversionResults[itemId]
-
-            val hasMove = changes.any { it.action is SwiperAction.Move }
-            val hasDelete = changes.any { it.action is SwiperAction.Delete }
-            val hasScreenshotAndDelete = changes.any { it.action is SwiperAction.ScreenshotAndDelete }
-
-            if (hasScreenshotAndDelete) {
-                itemsToDelete.add(originalItem)
-                if (newImageItem != null) {
-                    changes.find { it.action is SwiperAction.Move }?.let { moveChange ->
-                        val moveAction = moveChange.action as SwiperAction.Move
-                        finalMoveMap[newImageItem.id] = moveAction.targetFolderPath
-                    }
+        // The move / delete halves are computed by the tested [ApplyBatchPlanner]: a
+        // `ScreenshotAndDelete` whose conversion failed is kept in `failedConversionPaths` and
+        // never enters the delete half, so the original video is safe.
+        val batchPlan = ApplyBatchPlanner.plan(
+            finalChanges.groupBy { it.item.id }.map { (itemId, group) ->
+                val moveAction = group.firstOrNull { it.action is SwiperAction.Move }?.action
+                    as? SwiperAction.Move
+                val kind = when {
+                    group.any { it.action is SwiperAction.ScreenshotAndDelete } ->
+                        ApplyBatchPlanner.Kind.SCREENSHOT_AND_DELETE
+                    group.any { it.action is SwiperAction.Screenshot } ->
+                        ApplyBatchPlanner.Kind.SCREENSHOT
+                    group.any { it.action is SwiperAction.Delete } ->
+                        ApplyBatchPlanner.Kind.DELETE
+                    moveAction != null -> ApplyBatchPlanner.Kind.MOVE
+                    else -> ApplyBatchPlanner.Kind.KEEP
                 }
-            } else if (wasConverted && newImageItem != null) {
-                if (hasMove) {
-                    val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
-                    finalMoveMap[newImageItem.id] = moveAction.targetFolderPath
-                }
-                if (hasDelete) {
-                    itemsToDelete.add(originalItem)
-                }
-            } else {
-                if (hasMove) {
-                    val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
-                    finalMoveMap[originalItem.id] = moveAction.targetFolderPath
-                } else if (hasDelete) {
-                    itemsToDelete.add(originalItem)
-                }
+                ApplyBatchPlanner.RequestedChange(
+                    itemPath = itemId,
+                    kind = kind,
+                    targetFolderPath = moveAction?.targetFolderPath,
+                    convertedImagePath = conversionResults[itemId]?.id
+                )
             }
+        )
+
+        val finalMoveMap: Map<String, String> = batchPlan.moveTargets
+        // Every path in `deletePaths` belongs to one of the planned changes, so the queued
+        // MediaItem is always available; no fallback item is invented for a deleted file.
+        val itemsToDelete: List<MediaItem> = batchPlan.deletePaths.mapNotNull { path ->
+            finalChanges.firstOrNull { it.item.id == path }?.item
         }
 
         // The delete mode comes from DataStore, read directly: a WhileSubscribed StateFlow has no
@@ -2603,10 +2677,13 @@ class SwiperViewModel @Inject constructor(
             sdkInt = Build.VERSION.SDK_INT,
             atomicMoveCount = prepared.atomicMoves.size,
             degradedMoveCount = prepared.degradedMoves.size,
+            noOpMoveCount = prepared.noOps.size,
             deleteCount = itemsToDelete.size,
             // Only the indexed half can raise a dialog; a batch of purely unindexed files has
             // nothing for the platform to confirm, so no dialog must be shown for it.
-            requestableDeleteCount = deletePlan.requestPaths.size
+            requestableDeleteCount = deletePlan.requestPaths.size,
+            keepCount = finalChanges.count { it.action is SwiperAction.Keep },
+            conversionCount = conversionActionPaths.size
         )
 
         val plan = BatchPlan(
@@ -2616,7 +2693,8 @@ class SwiperViewModel @Inject constructor(
             preparedMoves = prepared,
             deletePlan = deletePlan,
             effectiveDeleteMode = effectiveMode,
-            isSingle = isSingle
+            isSingle = isSingle,
+            failedConversionPaths = failedConversionPaths
         )
 
         advancePipeline(plan, pipelineInput)
@@ -2742,7 +2820,16 @@ class SwiperViewModel @Inject constructor(
         val preparedMoves: MediaMoveRepository.PreparedMoves,
         val deletePlan: MediaDeleteRepository.DeletePlan,
         val effectiveDeleteMode: DeleteMode,
-        val isSingle: Boolean
+        val isSingle: Boolean,
+        /**
+         * Exact paths whose video-to-image conversion failed in this pass.
+         *
+         * Recorded when the frame extractions finish (`conversionActionPaths - conversionResults`)
+         * and carried across the platform dialogs so settlement uses the real answer instead of
+         * the old guess that misread the move outcomes. A failed `ScreenshotAndDelete` is never
+         * in [itemsToDelete] and stays queued for a retry.
+         */
+        val failedConversionPaths: Set<String> = emptySet()
     ) {
         /** The queued items of the paths the platform request covers. */
         val platformDeleteItems: List<MediaItem>
@@ -2779,13 +2866,15 @@ class SwiperViewModel @Inject constructor(
                 "onMoveWriteConfirmed: executing ${batch.plan.preparedMoves.atomicMoves.size} atomic move(s)."
             )
             // Moves run first, then the delete half continues through its own dialog if it needs one.
-            executeAndSettle(
-                plan = batch.plan,
-                applyMoves = true,
-                moveOutcomes = null,
-                platformDeleteGranted = false,
-                movesAlreadyApplied = false
-            )
+            runApplyPass {
+                executeAndSettle(
+                    plan = batch.plan,
+                    applyMoves = true,
+                    moveOutcomes = null,
+                    platformDeleteGranted = false,
+                    movesAlreadyApplied = false
+                )
+            }
         }
     }
 
@@ -2911,10 +3000,19 @@ class SwiperViewModel @Inject constructor(
             // invocation that actually moved the bytes. A mixed batch that hands its delete half to
             // the trash dialog comes back here a second time, and re-running them would be exactly
             // the duplicate scan this change set out to remove.
-            appliedOutcomes.filter { it.successful }.forEach { appRemovedPaths.add(it.sourcePath) }
+            //
+            // A same-folder no-op outcome is excluded on purpose: the file never moved, so it is
+            // neither "removed by us" nor something to re-scan or point at a new path.
+            val noOpPaths = plan.preparedMoves.noOps.map { it.sourcePath }.toSet()
+            appliedOutcomes
+                .filter { it.successful && it.sourcePath !in noOpPaths }
+                .forEach { appRemovedPaths.add(it.sourcePath) }
             scanAndRepairMovedRows(plan, appliedOutcomes)
         }
         var deleteOutcomes: List<MediaMoveRepository.MoveOutcome> = emptyList()
+        // Set when a platform delete request could not be built: the batch is kept queued and the
+        // user is told with `delete_request_failed_toast` instead of a generic "applied" summary.
+        var deleteRequestFailureToast: Int? = null
 
         if (plan.itemsToDelete.isNotEmpty()) {
             if (platformDeleteGranted) {
@@ -2971,12 +3069,32 @@ class SwiperViewModel @Inject constructor(
                     return
                 }
 
-                Log.d(
-                    logTag,
-                    "executeAndSettle: executing delete for ${plan.itemsToDelete.size} files " +
-                        "in mode ${plan.effectiveDeleteMode}."
-                )
-                deleteOutcomes = executeDeletes(plan)
+                if (needsOwnRequest) {
+                    // The batch is indexed and its delete mode carries a platform dialog (SYSTEM_TRASH
+                    // or PERMANENT on Android 11+), yet the request builder refused to produce one
+                    // (see `requestPlatformDelete`). That is *not* "no request needed": silently
+                    // falling through to the in-app bin / file delete would be exactly the
+                    // degradation those cloud-safe modes forbid. Keep **every** delete of the batch
+                    // queued - including items that might have been handled at the file level - and
+                    // tell the user so the refusal is visible while the sheet is open.
+                    Log.e(
+                        logTag,
+                        "executeAndSettle: could not build the ${plan.deletePlan.kind} request for " +
+                            "${plan.itemsToDelete.size} item(s); keeping them queued."
+                    )
+                    deleteOutcomes = perItemDeleteOutcomes(plan.itemsToDelete, allSucceeded = false)
+                    deleteRequestFailureToast = R.string.delete_request_failed_toast
+                } else {
+                    // The plan needs no system request at all: APP_TRASH (silent in-app bin), or
+                    // every delete item is unindexed so the platform has nothing to confirm and
+                    // only the verified file-level delete applies.
+                    Log.d(
+                        logTag,
+                        "executeAndSettle: executing delete for ${plan.itemsToDelete.size} files " +
+                            "in mode ${plan.effectiveDeleteMode}."
+                    )
+                    deleteOutcomes = executeDeletes(plan)
+                }
             }
 
             // `all { }` on an empty list is true, and an empty delete half must not mark anything as
@@ -2996,7 +3114,10 @@ class SwiperViewModel @Inject constructor(
             validatedChanges = plan.validatedChanges,
             moveOutcomes = appliedOutcomes,
             deleteOutcomes = deleteOutcomes,
-            isSingle = plan.isSingle
+            isSingle = plan.isSingle,
+            failedConversionPaths = plan.failedConversionPaths,
+            noOpMovePaths = plan.preparedMoves.noOps.map { it.sourcePath }.toSet(),
+            overrideToastMessage = deleteRequestFailureToast
         )
     }
 
@@ -3044,16 +3165,21 @@ class SwiperViewModel @Inject constructor(
         appliedOutcomes: List<MediaMoveRepository.MoveOutcome>
     ) {
         val atomicPaths = plan.preparedMoves.atomicMoves.map { it.request.sourcePath }.toSet()
+        // Same-folder moves produced an outcome with nothing to scan or repair: the file and its
+        // row are exactly where they were.
+        val noOpPaths = plan.preparedMoves.noOps.map { it.sourcePath }.toSet()
 
         val pathsToScan = ApplyPipelinePolicy.scanPathsForFileMoves(
-            appliedOutcomes.map { outcome ->
+            appliedOutcomes
+                .filterNot { it.sourcePath in noOpPaths }
+                .map { outcome ->
                 ApplyPipelinePolicy.FileMovedItem(
                     sourcePath = outcome.sourcePath,
                     resultingPath = outcome.resultingItem?.id ?: outcome.sourcePath,
                     succeeded = outcome.successful,
                     usedFileLevelMove = outcome.sourcePath !in atomicPaths
                 )
-            }
+                }
         )
         if (pathsToScan.isNotEmpty()) {
             Log.d(logTag, "Batch scan once for ${pathsToScan.size} path(s) after file-level moves.")
@@ -3061,7 +3187,11 @@ class SwiperViewModel @Inject constructor(
         }
 
         appliedOutcomes
-            .filter { it.successful && it.resultingItem != null && it.sourcePath !in atomicPaths }
+            .filter {
+                it.successful && it.resultingItem != null &&
+                    it.sourcePath !in atomicPaths &&
+                    it.sourcePath !in noOpPaths
+            }
             .forEach { outcome ->
                 mediaMoveRepository.tryUpdateStaleRow(
                     oldPath = outcome.sourcePath,
@@ -3096,7 +3226,9 @@ class SwiperViewModel @Inject constructor(
             }
 
             DeleteMode.PERMANENT -> {
-                if (Build.VERSION.SDK_INT >= ApplyPipelinePolicy.ANDROID_11) {
+                if (Build.VERSION.SDK_INT >= ApplyPipelinePolicy.ANDROID_11 &&
+                    plan.deletePlan.requestPaths.isNotEmpty()
+                ) {
                     // On Android 11+ a permanent delete *must* go through `createDeleteRequest`, and
                     // that request was either already raised (this call would not be reached) or could
                     // not be built. Falling back to `ContentResolver.delete`/`File.delete()` here is
@@ -3108,6 +3240,19 @@ class SwiperViewModel @Inject constructor(
                             "${items.size} item(s) without a platform grant."
                     )
                     perItemDeleteOutcomes(items, allSucceeded = false)
+                } else if (Build.VERSION.SDK_INT >= ApplyPipelinePolicy.ANDROID_11) {
+                    // Every item is unindexed: there is no MediaStore row, so `createDeleteRequest`
+                    // has nothing to confirm and the verified file-level delete of the remainder is
+                    // the only applicable path. This is what keeps a pure `file://` permanent batch
+                    // from silently failing on Android 11+.
+                    deleteDirectFiles(plan.directFileDeleteItems).map { outcome ->
+                        MediaMoveRepository.MoveOutcome(
+                            sourcePath = outcome.path,
+                            successful = outcome.successful,
+                            resultingItem = null,
+                            failureReason = outcome.failureReason
+                        )
+                    }
                 } else {
                     // API 29: no request API exists, so the resolver delete plus a verified
                     // file-level delete is the best available sequence.
@@ -3222,13 +3367,15 @@ class SwiperViewModel @Inject constructor(
                     "after a ${batch.requestKind} grant over ${batch.requestPathCount} item(s)."
             )
 
-            executeAndSettle(
-                plan = batch.plan,
-                applyMoves = !batch.movesAlreadyApplied && batch.moveOutcomes == null,
-                moveOutcomes = batch.moveOutcomes,
-                platformDeleteGranted = true,
-                movesAlreadyApplied = batch.movesAlreadyApplied
-            )
+            runApplyPass {
+                executeAndSettle(
+                    plan = batch.plan,
+                    applyMoves = !batch.movesAlreadyApplied && batch.moveOutcomes == null,
+                    moveOutcomes = batch.moveOutcomes,
+                    platformDeleteGranted = true,
+                    movesAlreadyApplied = batch.movesAlreadyApplied
+                )
+            }
         }
     }
 
@@ -3278,20 +3425,23 @@ class SwiperViewModel @Inject constructor(
                 logTag,
                 "onDeleteRequestCancelled: settling ${executedMoves.size} move(s) that already ran."
             )
-            settleBatch(
-                validatedChanges = batch.validatedChanges,
-                moveOutcomes = executedMoves,
-                deleteOutcomes = batch.itemsToDelete.map { item ->
-                    MediaMoveRepository.MoveOutcome(
-                        sourcePath = item.id,
-                        successful = false,
-                        resultingItem = null,
-                        failureReason = "delete cancelled"
-                    )
-                },
-                isSingle = batch.isSingle,
-                overrideToastMessage = cancelToastRes
-            )
+            runApplyPass {
+                settleBatch(
+                    validatedChanges = batch.validatedChanges,
+                    moveOutcomes = executedMoves,
+                    deleteOutcomes = batch.itemsToDelete.map { item ->
+                        MediaMoveRepository.MoveOutcome(
+                            sourcePath = item.id,
+                            successful = false,
+                            resultingItem = null,
+                            failureReason = "delete cancelled"
+                        )
+                    },
+                    isSingle = batch.isSingle,
+                    overrideToastMessage = cancelToastRes,
+                    failedConversionPaths = batch.plan.failedConversionPaths
+                )
+            }
         }
     }
 
@@ -3354,13 +3504,45 @@ class SwiperViewModel @Inject constructor(
          * dismissed must say "nothing was deleted, your selection is still pending" - the default
          * "3 applied" would claim a completion the user did not grant.
          */
-        @StringRes overrideToastMessage: Int? = null
+        @StringRes overrideToastMessage: Int? = null,
+        /**
+         * Paths whose move was a same-folder no-op. They are excluded from the album counters: the
+         * item never left its folder, so subtracting and re-adding it would be noise at best.
+         */
+        noOpMovePaths: Set<String> = emptySet(),
+        /**
+         * Exact conversion failures recorded by the apply pass.
+         *
+         * `null` means "not reported" (kept for the cancel paths, which settle before any conversion
+         * would matter); a set - even an empty one - is the authoritative answer used instead of
+         * guessing from the move outcomes.
+         */
+        failedConversionPaths: Set<String>? = null
     ) {
         val moveResults: Map<String, MediaItem> = moveOutcomes
             .filter { it.successful && it.resultingItem != null }
             .associate { it.sourcePath to it.resultingItem!! }
         val moveFailures = moveOutcomes.filterNot { it.successful }.map { it.sourcePath }.toSet()
         val deleteFailures = deleteOutcomes.filterNot { it.successful }.map { it.sourcePath }.toSet()
+        val reservedForDeletion = deleteOutcomes.map { it.sourcePath }.toSet()
+
+        // Conversion verdicts: the real answer when the pipeline supplied one, otherwise the
+        // conservative fallback for callers that only know the move/delete outcomes. A conversion
+        // whose item was *not* reserved for deletion never failed (pure `Screenshot` settles even
+        // when nothing was moved), so only conversion items whose delete half failed can be
+        // considered failed here.
+        val conversionItems = validatedChanges.filter {
+            it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
+        }
+        val effectiveFailedConversions: Set<String> = failedConversionPaths
+            ?: conversionItems
+                .filter { change ->
+                    change.item.id !in moveResults.keys &&
+                        change.item.id in moveFailures &&
+                        change.item.id in reservedForDeletion
+                }
+                .map { it.item.id }
+                .toSet()
 
         // The per-item rule lives in [BatchSettlementPolicy] so it is unit tested instead of being
         // buried in this method: a keep never touches the disk, a move only settles when it produced a
@@ -3382,15 +3564,7 @@ class SwiperViewModel @Inject constructor(
                 movedPaths = moveResults.keys,
                 failedMovePaths = moveFailures,
                 failedDeletePaths = deleteFailures,
-                // A converted screenshot that never produced an image leaves its own row queued.
-                failedConversionPaths = validatedChanges
-                    .filter {
-                        (it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete) &&
-                            it.item.id !in moveResults.keys &&
-                            it.item.id in moveFailures
-                    }
-                    .map { it.item.id }
-                    .toSet()
+                failedConversionPaths = effectiveFailedConversions
             )
         )
         val settledPathsByKey = settlement.settledPaths
@@ -3399,9 +3573,16 @@ class SwiperViewModel @Inject constructor(
 
         if (settledChanges.isEmpty()) {
             Log.e(logTag, "settleBatch: every item failed, leaving the queue untouched.")
+            // `error` is rendered behind the summary sheet, so it alone left the user staring at a
+            // sheet that appeared to do nothing. The toast is what makes the failure visible while
+            // the sheet is still open.
+            val failureMessage = context.getString(
+                overrideToastMessage ?: R.string.failed_apply_changes
+            )
             _uiState.update {
                 it.copy(
                     error = context.getString(R.string.failed_apply_changes),
+                    toastMessage = failureMessage,
                     showSummarySheet = true,
                     isApplyingChanges = false
                 )
@@ -3412,8 +3593,14 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             val folderDeltas = mutableMapOf<String, FolderDelta>()
 
-            // Only the settled items change the album counters.
+            // Only the settled items change the album counters - and only those whose file really
+            // left or arrived. A "keep" touches nothing, and a same-folder no-op move leaves the
+            // item in its album: subtracting and re-adding it would cancel out at best and, for a
+            // photo that was already the last of its folder, could drop a folder that still exists.
             settledChanges.forEach { change ->
+                if (change.action is SwiperAction.Keep) return@forEach
+                if (change.action is SwiperAction.Screenshot) return@forEach
+                if (change.item.id in noOpMovePaths) return@forEach
                 val item = change.item
                 File(item.id).parent?.let { folderPath ->
                     val currentDelta = folderDeltas.getOrDefault(folderPath, FolderDelta(0, 0L))
@@ -3425,6 +3612,7 @@ class SwiperViewModel @Inject constructor(
             }
             settledChanges.forEach { change ->
                 val newItem = moveResults[change.item.id] ?: return@forEach
+                if (change.item.id in noOpMovePaths) return@forEach
                 File(newItem.id).parent?.let { folderPath ->
                     val currentDelta = folderDeltas.getOrDefault(folderPath, FolderDelta(0, 0L))
                     folderDeltas[folderPath] = currentDelta.copy(
@@ -3476,6 +3664,25 @@ class SwiperViewModel @Inject constructor(
                 PendingChange::itemPath
             )
             val summary = processSummaryLists(remainingChanges, _uiState.value.folderIdToNameMap)
+            // What the user is told lives in [SettlementFeedbackPolicy] so the all-failed,
+            // partial and override cases are unit tested instead of being an inline `when`.
+            val feedback = SettlementFeedbackPolicy.feedback(
+                settledCount = settledChanges.size,
+                failedCount = failedChanges.size,
+                isSingle = isSingle,
+                overrideToast = overrideToastMessage != null
+            )
+            val feedbackToast = when (feedback) {
+                SettlementFeedbackPolicy.Feedback.Override ->
+                    context.getString(overrideToastMessage ?: R.string.changes_applied_success)
+                is SettlementFeedbackPolicy.Feedback.Partial ->
+                    context.getString(R.string.changes_applied_partial, feedback.applied, feedback.failed)
+                SettlementFeedbackPolicy.Feedback.SingleApplied ->
+                    context.getString(R.string.summary_single_change_applied_toast)
+                SettlementFeedbackPolicy.Feedback.AllFailed,
+                SettlementFeedbackPolicy.Feedback.Applied ->
+                    context.getString(R.string.changes_applied_success)
+            }
             _uiState.update {
                 it.copy(
                     pendingChanges = remainingChanges,
@@ -3483,23 +3690,12 @@ class SwiperViewModel @Inject constructor(
                     // exactly like a full batch apply would.
                     showSummarySheet = remainingChanges.isNotEmpty(),
                     isApplyingChanges = false,
-                    toastMessage = when {
-                        overrideToastMessage != null -> context.getString(overrideToastMessage)
-                        failedChanges.isNotEmpty() -> context.getString(
-                            R.string.changes_applied_partial,
-                            settledChanges.size,
-                            failedChanges.size
-                        )
-                        isSingle -> context.getString(R.string.summary_single_change_applied_toast)
-                        else -> context.getString(R.string.changes_applied_success)
-                    },
+                    toastMessage = feedbackToast,
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves,
-                    isCurrentItemPendingConversion = _uiState.value.isCurrentItemPendingConversion &&
-                        _uiState.value.currentItem?.id !in settledPaths
-                )
+                ).withDerivedConversionFlag()
             }
             savedStateHandle["pendingChanges"] = remainingChanges
                 .takeIf { it.isNotEmpty() }
@@ -4058,6 +4254,10 @@ class SwiperViewModel @Inject constructor(
     fun dismissSummarySheet() { _uiState.update { it.copy(showSummarySheet = false) } }
 
     fun revertLastChange() {
+        // Reverting mutates the pending queue the apply pass is reading; during an apply the
+        // settlement would race with the removal and could resurrect a photo the batch just
+        // moved or deleted. Same guard as `revertChange`.
+        if (!ApplyRunPolicy.canMutateQueue(_uiState.value.isApplyingChanges)) return
         val lastChange = _uiState.value.pendingChanges.maxByOrNull { it.timestamp }
         if (lastChange != null) {
             revertChange(lastChange)
@@ -4065,6 +4265,8 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun revertChange(changeToRevert: PendingChange) {
+        // See [revertLastChange]: no queue mutation while an apply pass is in flight.
+        if (!ApplyRunPolicy.canMutateQueue(_uiState.value.isApplyingChanges)) return
         clearTaskDecisions(listOf(changeToRevert.item.id))
         _uiState.update { currentState ->
             // Remove by media path, not by timestamp: two changes queued within the same
@@ -4282,4 +4484,3 @@ sealed class SwiperAction : Parcelable {
     @Parcelize
     data class ScreenshotAndDelete(val item: MediaItem, val timestampMicros: Long = -1L) : SwiperAction()
 }
-
