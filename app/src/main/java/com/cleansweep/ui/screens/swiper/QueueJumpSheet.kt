@@ -21,7 +21,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -61,6 +60,8 @@ import com.cleansweep.domain.search.QueueItemMatch
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.ui.components.sortOrderLabelRes
+import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.isDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -528,21 +529,21 @@ fun QueueJumpSheet(
 private fun QueueStatusPill(status: QueueItemStatus?, modifier: Modifier = Modifier) {
     if (status == null || status is QueueItemStatus.Unprocessed) return
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalAppTheme.current.isDark
     val (accent, label) = when (status) {
         is QueueItemStatus.PendingKeep, is QueueItemStatus.AppliedKeep ->
-            Color(if (isDark) 0xFF81C784 else 0xFF2E7D32) to stringResource(
+            Color(if (isDark) 0xFF6EE7B7 else 0xFF157A4C) to stringResource(
                 if (status.isPending) R.string.queue_status_pending_keep else R.string.queue_status_applied_keep
             )
         is QueueItemStatus.PendingDelete ->
             // Plan A-1: a delete that is queued but not executed says "Delete" (pending), never
             // "Deleted" - the photo is still in the album, and claiming otherwise is the lie this
             // fix removes. `of()` maps the restored PENDING_DELETE rows here as well.
-            Color(if (isDark) 0xFFEF9A9A else 0xFFC62828) to stringResource(
+            Color(if (isDark) 0xFFFCA5A5 else 0xFFC62828) to stringResource(
                 R.string.queue_status_pending_delete
             )
         is QueueItemStatus.AppliedDelete ->
-            Color(if (isDark) 0xFFEF9A9A else 0xFFC62828) to stringResource(
+            Color(if (isDark) 0xFFFCA5A5 else 0xFFC62828) to stringResource(
                 R.string.queue_status_applied_delete
             )
         is QueueItemStatus.PendingMove ->
@@ -553,7 +554,7 @@ private fun QueueStatusPill(status: QueueItemStatus?, modifier: Modifier = Modif
         is QueueItemStatus.AppliedMove ->
             MaterialTheme.colorScheme.primary to stringResource(R.string.queue_status_applied_move)
         is QueueItemStatus.Skipped ->
-            Color(if (isDark) 0xFFFFB74D else 0xFFB26A00) to stringResource(R.string.queue_status_skipped)
+            Color(if (isDark) 0xFFFCD34D else 0xFFB26A00) to stringResource(R.string.queue_status_skipped)
         else -> MaterialTheme.colorScheme.outline to ""
     }
 

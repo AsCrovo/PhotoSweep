@@ -933,7 +933,7 @@ private fun QueueTopProgressBar(
                     progress = { animatedProgress },
                     modifier = Modifier
                         .weight(1f)
-                        .height(7.dp)
+                        .height(6.dp)
                         .clip(CircleShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -1294,60 +1294,69 @@ private fun ControlBar(
         }
 
         // ----- Row 2: compact quick tools, previously buried in the long-press menu -----
-        Row(
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f),
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+                .padding(horizontal = 12.dp, vertical = 2.dp)
         ) {
-            visibleTools.forEach { action ->
-                // See the decision row above: the key keeps the dragged slot's pointerInput alive
-                // while its position in the list changes.
-                key(action) {
-                    DraggableActionSlot(
-                        action = action,
-                        isDragging = draggingAction == action,
-                        pointerRoot = pointerRoot,
-                        dragDownInNode = dragDownInNode,
-                        slotBounds = slotBounds,
-                        onBoundsChange = { slotAction, bounds -> slotBounds[slotAction] = bounds },
-                        onDragStart = startDrag,
-                        onDragDelta = dragBy,
-                        onDragEnd = endDrag
-                    ) {
-                        ActionBarItemButton(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                visibleTools.forEach { action ->
+                    // See the decision row above: the key keeps the dragged slot's pointerInput alive
+                    // while its position in the list changes.
+                    key(action) {
+                        DraggableActionSlot(
                             action = action,
-                            compact = true,
-                            enabled = !(action == SwiperBarAction.SCREENSHOT && isPendingConversion),
-                            pendingChangesCount = pendingChangesCount,
-                            onCreateNewAlbum = onCreateNewAlbum,
-                            onShowSummary = onShowSummary,
-                            onUndo = onUndo,
-                            onSkip = onSkip,
-                            onKeep = onKeep,
-                            onDelete = onDelete,
-                            onShare = onShare,
-                            onOpen = onOpen,
-                            onMoveToEdit = onMoveToEdit,
-                            onScreenshot = onScreenshot,
-                            onTrace = onTrace
-                        )
+                            isDragging = draggingAction == action,
+                            pointerRoot = pointerRoot,
+                            dragDownInNode = dragDownInNode,
+                            slotBounds = slotBounds,
+                            onBoundsChange = { slotAction, bounds -> slotBounds[slotAction] = bounds },
+                            onDragStart = startDrag,
+                            onDragDelta = dragBy,
+                            onDragEnd = endDrag
+                        ) {
+                            ActionBarItemButton(
+                                action = action,
+                                compact = true,
+                                enabled = !(action == SwiperBarAction.SCREENSHOT && isPendingConversion),
+                                pendingChangesCount = pendingChangesCount,
+                                onCreateNewAlbum = onCreateNewAlbum,
+                                onShowSummary = onShowSummary,
+                                onUndo = onUndo,
+                                onSkip = onSkip,
+                                onKeep = onKeep,
+                                onDelete = onDelete,
+                                onShare = onShare,
+                                onOpen = onOpen,
+                                onMoveToEdit = onMoveToEdit,
+                                onScreenshot = onScreenshot,
+                                onTrace = onTrace
+                            )
+                        }
                     }
                 }
-            }
-            if (showExpandButton) {
-                val rotationAngle by animateFloatAsState(
-                    targetValue = if (isExpanded) 180f else 0f,
-                    label = "expand_icon_rotation"
-                )
-                val contentDesc = if (isExpanded) stringResource(R.string.collapse) else stringResource(R.string.expand)
-                CompactToolButton(
-                    icon = { Icon(Icons.Default.KeyboardArrowUp, null, modifier = Modifier.rotate(rotationAngle)) },
-                    label = contentDesc,
-                    onClick = onToggleExpansion
-                )
+                if (showExpandButton) {
+                    val rotationAngle by animateFloatAsState(
+                        targetValue = if (isExpanded) 180f else 0f,
+                        label = "expand_icon_rotation"
+                    )
+                    val contentDesc = if (isExpanded) stringResource(R.string.collapse) else stringResource(R.string.expand)
+                    CompactToolButton(
+                        icon = { Icon(Icons.Default.KeyboardArrowUp, null, modifier = Modifier.rotate(rotationAngle)) },
+                        label = contentDesc,
+                        onClick = onToggleExpansion
+                    )
+                }
             }
         }
     }
@@ -1646,18 +1655,21 @@ private fun BottomFolderBar(
         val isAmoled = currentTheme == AppTheme.AMOLED
         val barColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
         val barElevation = if (isAmoled) 0.dp else 2.dp
+        val barShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
+            shape = barShape,
             color = barColor,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoled) 0.35f else 0.25f)),
             tonalElevation = barElevation
         ) {
             Column(
                 modifier = Modifier
                     .animateContentSize()
+                    .padding(top = 4.dp)
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 if (folderName != null) {
                     FolderNameHeader(folderName)
                 }
@@ -1877,7 +1889,8 @@ private fun FolderChip(
                 modifier = Modifier
                     .size(iconSize)
                     .clip(CircleShape)
-                    .background(color),
+                    .background(color)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (useLegacyIcon) {
@@ -1942,35 +1955,54 @@ private fun ExternalNewMediaBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         shadowElevation = 4.dp
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Default.NewReleases,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.NewReleases,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
             Text(
                 text = stringResource(R.string.external_new_media_banner_title, count),
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 10.dp)
             )
-            TextButton(onClick = onAccept) {
-                Text(stringResource(R.string.external_new_media_banner_action))
+            FilledTonalButton(
+                onClick = onAccept,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text(
+                    stringResource(R.string.external_new_media_banner_action),
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = stringResource(R.string.close),
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -2002,22 +2034,31 @@ private fun PendingRecoveryBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         shadowElevation = 4.dp
     ) {
-        Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
+        Column(modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Restore,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Restore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp)
+                        .padding(horizontal = 10.dp)
                 ) {
                     if (pendingCount > 0) {
                         Text(
@@ -2043,24 +2084,38 @@ private fun PendingRecoveryBanner(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = stringResource(R.string.close),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onDiscard) {
+                TextButton(
+                    onClick = onDiscard,
+                    shape = CircleShape
+                ) {
                     Text(stringResource(R.string.pending_recovery_banner_discard))
                 }
                 if (pendingCount > 0) {
-                    TextButton(onClick = onReview) {
-                        Text(stringResource(R.string.pending_recovery_banner_review))
+                    Button(
+                        onClick = onReview,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.pending_recovery_banner_review),
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
@@ -2152,8 +2207,11 @@ private fun MediaItemCard(
 
     val leftBorderAlpha = if (swipeOffsetX < 0) (abs(swipeOffsetX) / swipeThreshold).coerceIn(0f, 1f) else 0f
     val rightBorderAlpha = if (swipeOffsetX > 0) (swipeOffsetX / swipeThreshold).coerceIn(0f, 1f) else 0f
-    val leftColor = if (invertSwipe) Color.Green else Color.Red
-    val rightColor = if (invertSwipe) Color.Red else Color.Green
+    val keepTone = Color(0xFF22A670)
+    val deleteTone = Color(0xFFE04848)
+    val leftIsKeep = invertSwipe
+    val leftColor = if (leftIsKeep) keepTone else deleteTone
+    val rightColor = if (leftIsKeep) deleteTone else keepTone
     var globalPosition by remember { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(item.id) {
@@ -2299,18 +2357,20 @@ private fun MediaItemCard(
                         clip = false
                     },
             ) {
+                val frameShape = RoundedCornerShape(18.dp)
                 Card(
                     modifier = Modifier
                         .fillMaxSize()
                         .align(Alignment.Center),
-                    shape = MaterialTheme.shapes.large,
+                    shape = frameShape,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(MaterialTheme.shapes.large)
+                            .clip(frameShape)
                     ) {
                         if (item.isVideo) {
                             VideoPlayer(
@@ -2330,17 +2390,51 @@ private fun MediaItemCard(
                         }
                         if (leftBorderAlpha > 0f) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val intensity = (leftBorderAlpha * 0.7f).coerceAtMost(0.7f)
-                                drawRect(brush = Brush.radialGradient(0.0f to leftColor.copy(alpha = intensity), 0.15f to leftColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(0f, size.height), radius = size.maxDimension * (1.0f + leftBorderAlpha)))
+                                val intensity = (leftBorderAlpha * 0.45f).coerceAtMost(0.45f)
+                                drawRect(brush = Brush.radialGradient(0.0f to leftColor.copy(alpha = intensity), 0.25f to leftColor.copy(alpha = intensity * 0.25f), 1.0f to Color.Transparent, center = Offset(0f, size.height), radius = size.maxDimension * (0.95f + leftBorderAlpha)))
                             }
                         }
                         if (rightBorderAlpha > 0f) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val intensity = (rightBorderAlpha * 0.6f).coerceAtMost(0.6f)
-                                drawRect(brush = Brush.radialGradient(0.0f to rightColor.copy(alpha = intensity), 0.15f to rightColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(size.width, size.height), radius = size.maxDimension * (1.0f + rightBorderAlpha)))
+                                val intensity = (rightBorderAlpha * 0.42f).coerceAtMost(0.42f)
+                                drawRect(brush = Brush.radialGradient(0.0f to rightColor.copy(alpha = intensity), 0.25f to rightColor.copy(alpha = intensity * 0.25f), 1.0f to Color.Transparent, center = Offset(size.width, size.height), radius = size.maxDimension * (0.95f + rightBorderAlpha)))
                             }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
+                            // Subtle corner action stamp during swipe without obscuring the photo center
+                            val activeAlpha = maxOf(leftBorderAlpha, rightBorderAlpha)
+                            if (activeAlpha > 0.12f) {
+                                val isSwipingLeft = leftBorderAlpha > rightBorderAlpha
+                                val stampIsKeep = if (isSwipingLeft) leftIsKeep else !leftIsKeep
+                                val stampColor = if (stampIsKeep) keepTone else deleteTone
+                                val stampAlpha = ((activeAlpha - 0.12f) / 0.88f).coerceIn(0f, 1f) * 0.92f
+                                Surface(
+                                    shape = CircleShape,
+                                    color = stampColor.copy(alpha = stampAlpha),
+                                    contentColor = Color.White,
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .align(if (isSwipingLeft) Alignment.TopEnd else Alignment.TopStart)
+                                        .padding(12.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (stampIsKeep) Icons.Default.Check else Icons.Default.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = stringResource(if (stampIsKeep) R.string.keep_item else R.string.delete_item),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                             if (isNewExternal) {
                                 // Photos that appeared outside the app keep a badge until they are
                                 // dealt with, so the user can tell them apart from the original album.
@@ -2369,12 +2463,15 @@ private fun MediaItemCard(
                                         onClick = onToggleMute,
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(8.dp)
+                                            .padding(10.dp)
+                                            .size(36.dp)
+                                            .background(Color.Black.copy(alpha = 0.44f), CircleShape)
                                     ) {
                                         Icon(
                                             imageVector = if (isVideoMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                             contentDescription = muteDesc,
-                                            tint = Color.White
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -2404,7 +2501,7 @@ private fun MediaItemCard(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 if (item.isVideo) {
-                                    TextButton(
+                                    Surface(
                                         onClick = {
                                             val nextSpeed = when (videoPlaybackSpeed) {
                                                 1.0f -> 1.5f
@@ -2413,16 +2510,18 @@ private fun MediaItemCard(
                                             }
                                             onSetVideoPlaybackSpeed(nextSpeed)
                                         },
-                                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                                        contentPadding = PaddingValues(4.dp),
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.46f),
+                                        contentColor = Color.White,
                                         modifier = Modifier
                                             .align(Alignment.End)
-                                            .padding(end = 8.dp)
+                                            .padding(end = 10.dp, bottom = 8.dp)
                                     ) {
                                         Text(
                                             "${videoPlaybackSpeed}x",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -2430,19 +2529,25 @@ private fun MediaItemCard(
                                 if (!hideFilename) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                                         contentColor = MaterialTheme.colorScheme.onSurface
                                     ) {
-                                        Text(
-                                            text = item.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            modifier = Modifier
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                                .fillMaxWidth(),
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Column {
+                                            HorizontalDivider(
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                            )
+                                            Text(
+                                                text = item.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                                    .fillMaxWidth(),
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2645,12 +2750,28 @@ private fun AlreadyOrganizedDialog(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = Icons.Default.Check,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(56.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(24.dp))
         Text(
             stringResource(R.string.all_organized_title),
@@ -2670,9 +2791,11 @@ private fun AlreadyOrganizedDialog(
         if (skippedCount > 0) {
             Button(
                 onClick = onReviewSkipped,
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp)
+                    .padding(vertical = 6.dp)
+                    .height(50.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Redo,
@@ -2685,9 +2808,11 @@ private fun AlreadyOrganizedDialog(
         }
         Button(
             onClick = onSelectNewFolders,
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 6.dp)
+                .height(50.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.FolderOpen,
@@ -2697,11 +2822,13 @@ private fun AlreadyOrganizedDialog(
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.select_different_folders))
         }
-        Button(
+        FilledTonalButton(
             onClick = onResetSingleFolderHistory,
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 6.dp)
+                .height(50.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.FolderOff,
@@ -2712,11 +2839,13 @@ private fun AlreadyOrganizedDialog(
             Text(stringResource(R.string.reset_single_folder))
         }
         if (showResetHistoryButton) {
-            Button(
+            FilledTonalButton(
                 onClick = onResetHistory,
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp)
+                    .padding(vertical = 6.dp)
+                    .height(50.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
@@ -2729,9 +2858,11 @@ private fun AlreadyOrganizedDialog(
         }
         OutlinedButton(
             onClick = onClose,
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 6.dp)
+                .height(50.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Close,

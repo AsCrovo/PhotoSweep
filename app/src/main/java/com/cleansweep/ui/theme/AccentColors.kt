@@ -41,8 +41,8 @@ val predefinedAccentColors = listOf(
     AccentColor(
         key = "DEFAULT_BLUE",
         displayName = "Default Blue",
-        lightColor = Color(0xFF0066CC),
-        darkColor = Color(0xFF9FCAFF)
+        lightColor = Color(0xFF1356A4),
+        darkColor = Color(0xFF8EC5FF)
     ),
     AccentColor(
         key = "FOREST_GREEN",

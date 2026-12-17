@@ -8,9 +8,9 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 > 本项目基于 [loopotto/CleanSweep](https://github.com/loopotto/CleanSweep)（GPL-3.0）二次开发，详见文末[开源协议与上游归属](#开源协议与上游归属)。
 
-**当前版本：`v1.2.2`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+**当前版本：`v1.3.0`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
 
-> `v1.2.2` 是一次「按“应用”必须有反应」的修复：纯保留、纯视频截帧、同目录移动点「应用更改」都会正常结算、清空队列并刷新进度；截帧失败再也不会误删原视频；应用过程中异常也不会再把「应用更改」按钮卡死。详见 [v1.2.2 特性](#v122-应用流水线与同类状态缺陷修复)。
+> `v1.3.0` 是一次全面品牌与视觉升级：全新设计了「叠层相框 + 轻盈扫弧」旗舰级应用图标（完整适配 Android Adaptive Icon、Android 13+ Material You 单色主题图标与全密度传统 PNG），并围绕沉稳深海蓝 / 碧青色调精修了首页任务卡片、整理主视口、底部操作栏、总结/跳转面板、设置页与回收站的 Material 3 视觉层级。详见 [v1.3.0 特性](#v130-应用图标重设计与全页面视觉精修)。
 
 ---
 
@@ -65,6 +65,25 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 ---
 
 ## 版本特性
+
+### v1.3.0：应用图标重设计与全页面视觉精修
+
+这一版专注于品牌识别度与日常整理手感的美学打磨，**零业务逻辑改动，零 Room schema 迁移（数据库仍保持 `version = 3`），老版本覆盖安装不丢任何任务与回收站数据。**
+
+#### 全新旗舰级 PhotoSweep 应用图标
+
+- **视觉意象**：以「错落叠放的圆角相框（含晨光山峦取景框）+ 轻盈扫过弧光」取代旧版扫描图标，传达「把杂乱相册轻轻一滑整理清爽」的轻快秩序感。
+- **全形态规范适配**：
+  - `108dp × 108dp` Adaptive Icon 严格居中于 `66dp × 66dp` 安全区，适配 MIUI / HyperOS Squircle、圆形、圆角方形等系统遮罩；
+  - 专为 Android 13+ Material You 主题图标打造带清晰负空间镂空的 `ic_launcher_monochrome.xml` 单色矢量剪影；
+  - 同步生成 `mdpi`~`xxxhdpi` 全密度传统位图 `ic_launcher.png` 与 `ic_launcher_round.png`，覆盖安装器与旧版系统视图；
+  - 同步衔接启动屏背景色与引导页 / 首页 / 关于页内的品牌徽标展示。
+
+#### 全页面 Material 3 视觉精修
+
+- **配色与 Surface 层级**：对齐新图标的深海靛蓝与碧青点睛色调，统一微调浅色 / 深色 / 更深 / AMOLED 纯黑四套主题的容器层次与轮廓边框，维持高对比度与通透卡片边界。
+- **整理主视口（`SwiperScreen`）**：精修相框圆角（`18dp`）、左右滑动边缘光晕与不遮挡主体的小尺寸角落动作印章、视频静音/倍速深色胶囊、顶部非模态横幅与底栏工具区胶囊分组。
+- **任务列表 / 总结与跳转 / 回收站 / 设置与引导页**：优化任务卡片状态徽标色阶、总结面板列表卡片与底部按钮分隔线、跳转状态药丸随应用暗色主题自适应、删除/移动云同步说明卡片容器，以及回收站预览元数据卡片与关于弹窗品牌展示。
 
 ### v1.2.2：应用流水线与同类状态缺陷修复
 
@@ -209,11 +228,11 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 前往 [Releases](https://github.com/AsCrovo/PhotoSweep/releases) 页面下载最新的 `photosweep-vX.Y.Z-release.apk`，直接在设备上安装即可。
 
-当前版本请下载 **[`photosweep-v1.2.2-release.apk`](https://github.com/AsCrovo/PhotoSweep/releases/download/v1.2.2/photosweep-v1.2.2-release.apk)**，同页附 `SHA256SUMS.txt` 可用于校验完整性：
+当前版本请下载 **[`photosweep-v1.3.0-release.apk`](https://github.com/AsCrovo/PhotoSweep/releases/download/v1.3.0/photosweep-v1.3.0-release.apk)**，同页附 `SHA256SUMS.txt` 可用于校验完整性：
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\photosweep-v1.2.2-release.apk -Algorithm SHA256
+Get-FileHash .\photosweep-v1.3.0-release.apk -Algorithm SHA256
 ```
 
 ```bash
@@ -221,7 +240,7 @@ Get-FileHash .\photosweep-v1.2.2-release.apk -Algorithm SHA256
 sha256sum -c SHA256SUMS.txt
 ```
 
-Release APK 沿用与历史版本**完全相同的签名证书**，可直接覆盖安装，已有整理任务、进度、回收站数据与设置都会保留，无需卸载（`v1.2.2` 数据库仍为 `version = 3`，零 schema 迁移）。
+Release APK 沿用与历史版本**完全相同的签名证书**，可直接覆盖安装，已有整理任务、进度、回收站数据与设置都会保留，无需卸载（`v1.3.0` 数据库仍为 `version = 3`，零 schema 迁移）。
 
 ### 必须授予「所有文件访问权限」
 
@@ -307,7 +326,7 @@ keytool -genkeypair -v \
 ./gradlew.bat assembleRelease
 ```
 
-产物：`app/build/outputs/apk/release/photosweep-v1.2.2-release.apk`
+产物：`app/build/outputs/apk/release/photosweep-v1.3.0-release.apk`
 
 Release 构建默认开启 **R8 代码混淆 + 资源压缩**（`isMinifyEnabled = true`、`isShrinkResources = true`）。
 
@@ -361,6 +380,7 @@ PhotoSweep 在原项目基础上做了以下方向的重构：
 - 新增待删除 / 待移入的「待确认」持久化，清后台或强杀进程后自动恢复未确认队列，并拆分任务卡片的「已处理 / 待确认」徽标杜绝假完成（`v1.2.1`）
 - 新增整理页非模态恢复横幅、目标文件夹失效时退回待整理、Release 收窄 `fallbackToDestructiveMigration` 清库兜底（`v1.2.1`）
 - 修复纯保留 / 纯视频截帧 / 同目录移动点应用静默无反应，截帧失败误删原视频，应用锁卡死，网格菜单缺失，合并保留跳过重启丢失，回收站删失败仍清行（`v1.2.2`）
+- 全新重设计 PhotoSweep 旗舰应用图标（Adaptive + Monochrome + 全密度 PNG）并完成全页面 Material 3 视觉精修（`v1.3.0`）
 - 完成全量简体中文本地化
 
 依据 GPL-3.0 的要求，本项目同样以 **GPL-3.0** 发布，完整许可证文本见 [LICENSE](LICENSE)。原始版权声明（Copyright © 2025 LoopOtto）已在源文件头部保留。任何基于本项目的衍生作品也必须以 GPL-3.0 开源。

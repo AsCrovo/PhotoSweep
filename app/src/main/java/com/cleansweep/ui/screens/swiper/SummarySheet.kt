@@ -493,6 +493,9 @@ private fun SummarySheetContent(
             )
         }
 
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -632,7 +635,7 @@ private fun MediaItemRow(
 ) {
     val isNewExternal = change.item.id in LocalNewExternalPaths.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier

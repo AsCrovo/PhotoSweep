@@ -89,6 +89,7 @@ import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.ui.components.AppDialog
+import com.cleansweep.ui.components.BrandAppIcon
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.predefinedAccentColors
@@ -611,11 +612,31 @@ fun SettingsScreen(
                             )
                         },
                         SettingContent(titleRes = R.string.about_cleansweep_title, keywords = listOf("info")) {
-                            SettingsItem(
-                                title = stringResource(R.string.about_cleansweep_title),
-                                summary = stringResource(R.string.about_cleansweep_desc),
-                                onClick = { showAboutSortMediaDialog = true }
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showAboutSortMediaDialog = true },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                BrandAppIcon(
+                                    size = 48.dp,
+                                    contentDescription = stringResource(R.string.app_name)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.about_cleansweep_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = stringResource(R.string.about_cleansweep_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         },
                         SettingContent(titleRes = R.string.github_summary, keywords = listOf("source code")) {
                             val uriHandler = LocalUriHandler.current
@@ -746,15 +767,44 @@ fun SettingsScreen(
     if (showAboutSortMediaDialog) {
         AppDialog(
             onDismissRequest = { showAboutSortMediaDialog = false },
-            title = { Text(stringResource(R.string.about_cleansweep_title), style = MaterialTheme.typography.headlineSmall) },
+            title = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BrandAppIcon(
+                        size = 56.dp,
+                        contentDescription = stringResource(R.string.app_name)
+                    )
+                    Text(
+                        text = stringResource(R.string.about_cleansweep_title),
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.version_title) + ": ${viewModel.appVersion}", style = MaterialTheme.typography.bodyLarge)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.version_title)} ${viewModel.appVersion}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                     // Fix 8: state what the app is, where it came from and under which licence.
                     Text(
                         text = stringResource(R.string.about_app_description),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             },
@@ -1517,12 +1567,20 @@ private fun MoveModeSetting(
             getDisplayName = { getMoveModeDisplayName(it) },
             getOptionDescription = { stringResource(getMoveModeDescriptionRes(it)) }
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(getMoveModeDescriptionRes(selectedMode)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(getMoveModeDescriptionRes(selectedMode)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
     }
 }
 
@@ -1590,12 +1648,20 @@ private fun DeleteModeSetting(
             getDisplayName = { getDeleteModeDisplayName(it) },
             getOptionDescription = { stringResource(getDeleteModeDescriptionRes(it)) }
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(getDeleteModeDescriptionRes(selectedMode)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(getDeleteModeDescriptionRes(selectedMode)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
         // A system-backed mode that the running release cannot offer would otherwise look chosen
         // while the pipeline silently uses the app bin; say so instead of failing quietly.
         if (!systemBinAvailable && selectedMode != DeleteMode.APP_TRASH) {

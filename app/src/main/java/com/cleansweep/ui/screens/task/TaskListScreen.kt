@@ -105,6 +105,7 @@ import com.cleansweep.R
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
+import com.cleansweep.ui.components.BrandAppIcon
 import com.cleansweep.ui.components.sortOrderLabelRes
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -146,11 +147,17 @@ fun TaskListScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = stringResource(R.string.task_list_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BrandAppIcon(size = 28.dp)
+                        Text(
+                            text = stringResource(R.string.task_list_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 },
                 actions = {
                     IconButton(onClick = onNavigateToTrash) {
@@ -324,8 +331,8 @@ private fun SegmentedPillTabs(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
     ) {
         Row(
             modifier = Modifier
@@ -508,7 +515,7 @@ private fun TaskCard(
     Card(
         onClick = onClick,
         shape = cardShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -540,16 +547,16 @@ private fun TaskCard(
                     StatusPill(
                         text = stringResource(R.string.task_status_archived),
                         icon = Icons.Default.Archive,
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 } else if (card.isCompleted) {
                     Spacer(modifier = Modifier.width(8.dp))
                     StatusPill(
                         text = stringResource(R.string.task_status_completed),
                         icon = Icons.Default.CheckCircle,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                 }
                 // Plan A-1: a task whose photos are queued but not applied is neither active-looking
@@ -565,8 +572,8 @@ private fun TaskCard(
                             card.pendingCount
                         ),
                         icon = Icons.Default.PendingActions,
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
                 Box {

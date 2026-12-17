@@ -388,7 +388,7 @@ private fun TrashPreviewDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier
@@ -463,30 +463,39 @@ private fun TrashPreviewDialog(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    PreviewMetaLine(
-                        label = stringResource(R.string.trash_preview_album),
-                        value = row.albumName.ifBlank { stringResource(R.string.trash_preview_album_unknown) }
-                    )
-                    PreviewMetaLine(
-                        label = stringResource(R.string.trash_preview_original_path),
-                        value = row.originalPath
-                    )
-                    PreviewMetaLine(
-                        label = stringResource(R.string.trash_preview_size),
-                        value = row.formattedSize
-                    )
-                    PreviewMetaLine(
-                        label = stringResource(R.string.trash_preview_retention),
-                        value = if (row.expiresToday) {
-                            stringResource(R.string.trash_expires_today)
-                        } else {
-                            pluralStringResource(
-                                R.plurals.trash_expires_in_days,
-                                row.remainingDays,
-                                row.remainingDays
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            PreviewMetaLine(
+                                label = stringResource(R.string.trash_preview_album),
+                                value = row.albumName.ifBlank { stringResource(R.string.trash_preview_album_unknown) }
+                            )
+                            PreviewMetaLine(
+                                label = stringResource(R.string.trash_preview_original_path),
+                                value = row.originalPath
+                            )
+                            PreviewMetaLine(
+                                label = stringResource(R.string.trash_preview_size),
+                                value = row.formattedSize
+                            )
+                            PreviewMetaLine(
+                                label = stringResource(R.string.trash_preview_retention),
+                                value = if (row.expiresToday) {
+                                    stringResource(R.string.trash_expires_today)
+                                } else {
+                                    pluralStringResource(
+                                        R.plurals.trash_expires_in_days,
+                                        row.remainingDays,
+                                        row.remainingDays
+                                    )
+                                }
                             )
                         }
-                    )
+                    }
 
                     Spacer(modifier = Modifier.height(16.dp))
                     Row(
@@ -655,7 +664,7 @@ private fun TrashGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
     val scale by animateFloatAsState(
         targetValue = if (isSelected) 0.95f else 1f,
         animationSpec = tween(durationMillis = 180),

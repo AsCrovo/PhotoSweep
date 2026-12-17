@@ -70,7 +70,10 @@ fun SheetItemCard(
                     Modifier
                 }
             )
-        Card(modifier = cardModifier) {
+        Card(
+            shape = RoundedCornerShape(10.dp),
+            modifier = cardModifier
+        ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
