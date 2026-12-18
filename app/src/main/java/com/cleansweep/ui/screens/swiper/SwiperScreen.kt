@@ -898,7 +898,10 @@ fun SwiperScreen(
                     uiState = uiState,
                     onDismiss = viewModel::dismissQueueJump,
                     onQueryChange = viewModel::updateQueueJumpQuery,
-                    onToggleDate = viewModel::toggleQueueJumpDate,
+                    onApplyDateRange = viewModel::setQueueJumpDateRange,
+                    onToggleStatusFilter = viewModel::toggleQueueJumpStatusFilter,
+                    onClearStatusFilters = viewModel::clearQueueJumpStatusFilters,
+                    onClearAllFilters = viewModel::clearAllQueueJumpFilters,
                     onToggleOnlyExternalNew = viewModel::toggleQueueJumpOnlyExternalNew,
                     onJumpToIndex = viewModel::jumpToIndexAndDismiss,
                     onChangeSortOrder = viewModel::changeSortOrder

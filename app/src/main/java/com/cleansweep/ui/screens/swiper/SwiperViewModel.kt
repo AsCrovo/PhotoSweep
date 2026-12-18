@@ -78,8 +78,10 @@ import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.domain.search.PendingStatus
 import com.cleansweep.domain.search.PendingStatusKind
+import com.cleansweep.domain.search.QueueDateRange
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.domain.search.QueueStatusFilter
 import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.domain.swiper.ExternalRemovalFilter
@@ -257,6 +259,16 @@ data class SwiperUiState(
     val queueJumpQuery: String = "",
     /** `yyyy-MM-dd` the sheet is filtered to, or null for the whole queue. */
     val queueJumpSelectedDate: String? = null,
+    /**
+     * Full date range the sheet is filtered to, or null when no date filter is active.
+     *
+     * Supersedes [queueJumpSelectedDate] whenever it is non-null (see the effective range rule in
+     * [QueueSearchHelper.filterQueueWithCounts]); the legacy single-day field is kept in lock-step
+     * for single-day selections so existing callers keep reading the day they expect.
+     */
+    val queueJumpDateRange: QueueDateRange? = null,
+    /** Status buckets the sheet is filtered to; empty means "all statuses". */
+    val queueJumpStatusFilters: Set<QueueStatusFilter> = emptySet(),
     /** Whether the sheet hides everything that is not an externally added photo. */
     val queueJumpOnlyExternalNew: Boolean = false,
 
@@ -2158,6 +2170,8 @@ class SwiperViewModel @Inject constructor(
                 showQueueJumpSheet = false,
                 queueJumpQuery = "",
                 queueJumpSelectedDate = null,
+                queueJumpDateRange = null,
+                queueJumpStatusFilters = emptySet(),
                 queueJumpOnlyExternalNew = false
             )
         }
@@ -2175,10 +2189,63 @@ class SwiperViewModel @Inject constructor(
     fun toggleQueueJumpDate(dateLabel: String?) {
         val state = _uiState.value
         val isActive = state.queueJumpSelectedDate == dateLabel
+        val nextDate = if (isActive) null else dateLabel
+        val nextRange = nextDate?.let { QueueDateRange.singleDay(it) }
         _uiState.update {
-            it.copy(queueJumpSelectedDate = if (isActive) null else dateLabel)
+            it.copy(
+                queueJumpSelectedDate = nextDate,
+                queueJumpDateRange = nextRange
+            )
         }
         if (!isActive && dateLabel != null) jumpToDate(dateLabel)
+    }
+
+    /**
+     * Applies (or clears, with `null`) a full date range from the range picker.
+     *
+     * Unlike [toggleQueueJumpDate] this never moves the card and never closes the sheet: the user
+     * is still browsing inside the picker-driven sheet and should see the narrowed result list
+     * first, then decide which row to jump to. The legacy [SwiperUiState.queueJumpSelectedDate]
+     * mirrors the range only when it collapses to a single day, and is cleared otherwise, so the
+     * two fields can never disagree about what the date filter is.
+     */
+    fun setQueueJumpDateRange(dateRange: QueueDateRange?) {
+        _uiState.update {
+            it.copy(
+                queueJumpDateRange = dateRange,
+                queueJumpSelectedDate = dateRange?.takeIf { range -> range.isSingleDay }?.startDate
+            )
+        }
+    }
+
+    /** Adds or removes one status bucket from the sheet's multi-select status filter. */
+    fun toggleQueueJumpStatusFilter(filter: QueueStatusFilter) {
+        _uiState.update { state ->
+            val next = if (filter in state.queueJumpStatusFilters) {
+                state.queueJumpStatusFilters - filter
+            } else {
+                state.queueJumpStatusFilters + filter
+            }
+            state.copy(queueJumpStatusFilters = next)
+        }
+    }
+
+    /** Clears the status filter so every status bucket is listed again. */
+    fun clearQueueJumpStatusFilters() {
+        _uiState.update { it.copy(queueJumpStatusFilters = emptySet()) }
+    }
+
+    /** Resets every transient filter of the sheet (query, date, status, only-new) in one tap. */
+    fun clearAllQueueJumpFilters() {
+        _uiState.update {
+            it.copy(
+                queueJumpQuery = "",
+                queueJumpSelectedDate = null,
+                queueJumpDateRange = null,
+                queueJumpStatusFilters = emptySet(),
+                queueJumpOnlyExternalNew = false
+            )
+        }
     }
 
     /** Turns the "only externally added photos" chip on or off. */

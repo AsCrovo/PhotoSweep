@@ -386,4 +386,396 @@ class QueueSearchHelperTest {
 
         assertEquals(listOf(today.toString(), today.minusDays(1).toString(), today.minusDays(2).toString()), labels)
     }
+
+    // ----- Date range filter -----
+
+    private fun dateQueue(): List<FakeEntry> = listOf(
+        entry("sep30.jpg", taken = at(2026, 9, 30)),
+        entry("oct01.jpg", taken = at(2026, 10, 1)),
+        entry("oct07.jpg", taken = at(2026, 10, 7)),
+        entry("oct15.jpg", taken = at(2026, 10, 15)),
+        entry("oct16.jpg", taken = at(2026, 10, 16)),
+        entry("dec18.jpg", taken = at(2026, 12, 18)),
+        FakeEntry("/p/Camera/no_date.jpg", "no_date.jpg", "Camera", 0L, 0L)
+    )
+
+    @Test
+    fun `closed date range keeps both boundaries and everything between`() {
+        val queue = dateQueue()
+        val range = QueueDateRange("2026-10-01", "2026-10-15")
+
+        val matches = QueueSearchHelper.filterQueue(queue, dateRange = range)
+
+        assertEquals(listOf("oct01.jpg", "oct07.jpg", "oct15.jpg"), labels(matches))
+        assertEquals(listOf(1, 2, 3), indices(matches))
+    }
+
+    @Test
+    fun `single day range keeps only that day`() {
+        val queue = dateQueue()
+
+        val matches = QueueSearchHelper.filterQueue(queue, dateRange = QueueDateRange.singleDay("2026-10-07"))
+
+        assertEquals(listOf("oct07.jpg"), labels(matches))
+        assertEquals(listOf(2), indices(matches))
+    }
+
+    @Test
+    fun `open ended ranges constrain only the side that is set`() {
+        val queue = dateQueue()
+
+        val fromOct15 = QueueSearchHelper.filterQueue(queue, dateRange = QueueDateRange("2026-10-15", null))
+        assertEquals(listOf("oct15.jpg", "oct16.jpg", "dec18.jpg"), labels(fromOct15))
+
+        val untilOct01 = QueueSearchHelper.filterQueue(queue, dateRange = QueueDateRange(null, "2026-10-01"))
+        assertEquals(listOf("sep30.jpg", "oct01.jpg"), labels(untilOct01))
+    }
+
+    @Test
+    fun `photos without a usable timestamp never match an active date range`() {
+        val queue = dateQueue()
+        val fullYear = QueueDateRange("2026-01-01", "2026-12-31")
+
+        val matches = QueueSearchHelper.filterQueue(queue, dateRange = fullYear)
+
+        assertTrue(matches.none { it.item.queueFileName == "no_date.jpg" })
+        assertEquals(6, matches.size)
+    }
+
+    @Test
+    fun `date range combines with the text query`() {
+        val queue = listOf(
+            entry("sunset_oct.jpg", taken = at(2026, 10, 7)),
+            entry("sunset_dec.jpg", taken = at(2026, 12, 7)),
+            entry("beach_oct.jpg", taken = at(2026, 10, 8))
+        )
+
+        val matches = QueueSearchHelper.filterQueue(
+            queue,
+            query = "sunset",
+            dateRange = QueueDateRange("2026-10-01", "2026-10-31")
+        )
+
+        assertEquals(listOf("sunset_oct.jpg"), labels(matches))
+        assertEquals(listOf(0), indices(matches))
+    }
+
+    @Test
+    fun `explicit date range wins over the legacy selected date`() {
+        val queue = dateQueue()
+
+        val matches = QueueSearchHelper.filterQueue(
+            queue,
+            selectedDate = "2026-10-07",
+            dateRange = QueueDateRange("2026-10-01", "2026-10-15")
+        )
+
+        assertEquals(listOf("oct01.jpg", "oct07.jpg", "oct15.jpg"), labels(matches))
+    }
+
+    @Test
+    fun `legacy selected date keeps working on its own`() {
+        val queue = dateQueue()
+
+        val matches = QueueSearchHelper.filterQueue(queue, selectedDate = "2026-10-07")
+
+        assertEquals(listOf("oct07.jpg"), labels(matches))
+    }
+
+    @Test
+    fun `malformed legacy selected date degrades to no date filter`() {
+        // QueueDateRange.singleDay() refuses anything that is not a real yyyy-MM-dd day, so the
+        // legacy field is simply ignored instead of hiding the whole queue behind a broken filter.
+        val queue = dateQueue()
+
+        val matches = QueueSearchHelper.filterQueue(queue, selectedDate = "not-a-date")
+
+        assertEquals(queue.size, matches.size)
+    }
+
+    // ----- Status filter -----
+
+    private fun statusQueue(): List<FakeEntry> = (1..7).map { entry("p$it.jpg", taken = at(2026, 12, 7)) }
+
+    private fun statusMap(queue: List<FakeEntry>): Map<String, QueueItemStatus> = mapOf(
+        queue[0].queuePath to QueueItemStatus.Unprocessed,
+        queue[1].queuePath to QueueItemStatus.PendingKeep,
+        queue[2].queuePath to QueueItemStatus.AppliedKeep,
+        queue[3].queuePath to QueueItemStatus.PendingDelete,
+        queue[4].queuePath to QueueItemStatus.AppliedMove("Camera"),
+        queue[5].queuePath to QueueItemStatus.Skipped
+        // queue[6] deliberately missing -> unprocessed
+    )
+
+    @Test
+    fun `single status filter keeps only that bucket`() {
+        val queue = statusQueue()
+        val status = statusMap(queue)
+
+        val kept = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.KEPT),
+            statusByPath = status
+        )
+        assertEquals(listOf(1, 2), indices(kept))
+
+        val delete = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.DELETE),
+            statusByPath = status
+        )
+        assertEquals(listOf(3), indices(delete))
+
+        val move = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.MOVE),
+            statusByPath = status
+        )
+        assertEquals(listOf(4), indices(move))
+
+        val skipped = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.SKIPPED),
+            statusByPath = status
+        )
+        assertEquals(listOf(5), indices(skipped))
+
+        val unprocessed = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.UNPROCESSED),
+            statusByPath = status
+        )
+        assertEquals(listOf(0, 6), indices(unprocessed))
+    }
+
+    @Test
+    fun `multiple status filters combine with OR inside the set`() {
+        val queue = statusQueue()
+        val status = statusMap(queue)
+
+        val matches = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.KEPT, QueueStatusFilter.DELETE),
+            statusByPath = status
+        )
+
+        assertEquals(listOf(1, 2, 3), indices(matches))
+    }
+
+    @Test
+    fun `status filter keeps the original queue index`() {
+        val queue = statusQueue()
+        val status = statusMap(queue)
+
+        val matches = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.MOVE),
+            statusByPath = status
+        )
+
+        assertEquals(4, matches.single().index)
+        assertEquals("p5.jpg", matches.single().item.queueFileName)
+    }
+
+    @Test
+    fun `missing status map treats every photo as unprocessed`() {
+        val queue = statusQueue()
+
+        val matches = QueueSearchHelper.filterQueue(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.UNPROCESSED)
+        )
+
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), indices(matches))
+    }
+
+    // ----- filterQueueWithCounts -----
+
+    @Test
+    fun `with counts reports every status bucket even when zero`() {
+        val queue = listOf(entry("a.jpg"), entry("b.jpg"))
+        val result = QueueSearchHelper.filterQueueWithCounts(
+            queue,
+            statusByPath = mapOf(queue[0].queuePath to QueueItemStatus.PendingKeep)
+        )
+
+        assertEquals(QueueStatusFilter.entries.toSet(), result.statusCounts.keys)
+        assertEquals(1, result.statusCounts[QueueStatusFilter.KEPT])
+        assertEquals(1, result.statusCounts[QueueStatusFilter.UNPROCESSED])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.DELETE])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.MOVE])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.SKIPPED])
+        assertEquals(2, result.totalBeforeStatusFilter)
+    }
+
+    @Test
+    fun `facet counts are computed before the status filter narrows the list`() {
+        val queue = statusQueue()
+        val status = statusMap(queue)
+
+        val result = QueueSearchHelper.filterQueueWithCounts(
+            queue,
+            statusFilters = setOf(QueueStatusFilter.KEPT),
+            statusByPath = status
+        )
+
+        // Matches narrowed to the two kept photos...
+        assertEquals(listOf(1, 2), result.matches.map { it.index })
+        // ...but every facet still reports the full candidate set.
+        assertEquals(2, result.statusCounts[QueueStatusFilter.UNPROCESSED])
+        assertEquals(2, result.statusCounts[QueueStatusFilter.KEPT])
+        assertEquals(1, result.statusCounts[QueueStatusFilter.DELETE])
+        assertEquals(1, result.statusCounts[QueueStatusFilter.MOVE])
+        assertEquals(1, result.statusCounts[QueueStatusFilter.SKIPPED])
+        assertEquals(7, result.totalBeforeStatusFilter)
+    }
+
+    @Test
+    fun `facet counts follow the query and date range candidate set`() {
+        val queue = listOf(
+            entry("oct_a.jpg", taken = at(2026, 10, 1)),
+            entry("oct_b.jpg", taken = at(2026, 10, 2)),
+            entry("dec_a.jpg", taken = at(2026, 12, 1)),
+            entry("dec_b.jpg", taken = at(2026, 12, 2))
+        )
+        val status = mapOf(
+            queue[0].queuePath to QueueItemStatus.PendingDelete,
+            queue[1].queuePath to QueueItemStatus.PendingDelete,
+            queue[2].queuePath to QueueItemStatus.PendingKeep,
+            queue[3].queuePath to QueueItemStatus.Skipped
+        )
+
+        val result = QueueSearchHelper.filterQueueWithCounts(
+            queue,
+            query = "a.jpg",
+            dateRange = QueueDateRange("2026-10-01", "2026-10-31"),
+            statusByPath = status
+        )
+
+        // Only oct_a.jpg survives query + date; its delete facet is 1 and the rest are 0.
+        assertEquals(listOf(0), result.matches.map { it.index })
+        assertEquals(1, result.totalBeforeStatusFilter)
+        assertEquals(1, result.statusCounts[QueueStatusFilter.DELETE])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.KEPT])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.UNPROCESSED])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.SKIPPED])
+    }
+
+    @Test
+    fun `query date range status multi-select and only-new combine with AND`() {
+        val queue = listOf(
+            entry("beach_oct1.jpg", album = "Trip", taken = at(2026, 10, 1)),
+            entry("beach_oct2.jpg", album = "Trip", taken = at(2026, 10, 2)),
+            entry("beach_dec.jpg", album = "Trip", taken = at(2026, 12, 1)),
+            entry("beach_oct3_notnew.jpg", album = "Trip", taken = at(2026, 10, 3)),
+            entry("mountain_oct.jpg", album = "Trip", taken = at(2026, 10, 2))
+        )
+        val flagged = setOf(
+            queue[0].queuePath,
+            queue[1].queuePath,
+            queue[2].queuePath,
+            queue[4].queuePath
+        )
+        val status = mapOf(
+            queue[0].queuePath to QueueItemStatus.PendingDelete,
+            queue[1].queuePath to QueueItemStatus.PendingKeep,
+            queue[2].queuePath to QueueItemStatus.PendingDelete,
+            queue[3].queuePath to QueueItemStatus.PendingDelete,
+            queue[4].queuePath to QueueItemStatus.AppliedMove("Other")
+        )
+
+        val result = QueueSearchHelper.filterQueueWithCounts(
+            queue = queue,
+            query = "beach",
+            dateRange = QueueDateRange("2026-10-01", "2026-10-31"),
+            onlyExternalNew = true,
+            newExternalPaths = flagged,
+            statusFilters = setOf(QueueStatusFilter.DELETE),
+            statusByPath = status
+        )
+
+        // beach + Oct + NEW leaves indices 0 and 1; the DELETE status narrows to index 0 only.
+        assertEquals(listOf(0), result.matches.map { it.index })
+        assertEquals(2, result.totalBeforeStatusFilter)
+        assertEquals(1, result.statusCounts[QueueStatusFilter.DELETE])
+        assertEquals(1, result.statusCounts[QueueStatusFilter.KEPT])
+        assertEquals(0, result.statusCounts[QueueStatusFilter.MOVE])
+    }
+
+    @Test
+    fun `empty queue with counts still returns all five buckets at zero`() {
+        val result = QueueSearchHelper.filterQueueWithCounts(emptyList<FakeEntry>())
+
+        assertTrue(result.matches.isEmpty())
+        assertEquals(QueueStatusFilter.entries.size, result.statusCounts.size)
+        assertTrue(result.statusCounts.values.all { it == 0 })
+        assertEquals(0, result.totalBeforeStatusFilter)
+    }
+
+    @Test
+    fun `filterQueue delegates to filterQueueWithCounts for identical matches`() {
+        val queue = statusQueue()
+        val status = statusMap(queue)
+        val range = QueueDateRange("2026-12-01", "2026-12-31")
+        val filters = setOf(QueueStatusFilter.KEPT, QueueStatusFilter.SKIPPED)
+
+        val legacy = QueueSearchHelper.filterQueue(
+            queue = queue,
+            query = "p",
+            selectedDate = "2026-12-07",
+            dateRange = range,
+            statusFilters = filters,
+            statusByPath = status
+        )
+        val counted = QueueSearchHelper.filterQueueWithCounts(
+            queue = queue,
+            query = "p",
+            selectedDate = "2026-12-07",
+            dateRange = range,
+            statusFilters = filters,
+            statusByPath = status
+        ).matches
+
+        assertEquals(counted, legacy)
+    }
+
+    // ----- countMatchesInDateRange -----
+
+    @Test
+    fun `count in date range sums buckets inside the range`() {
+        val buckets = listOf(
+            QueueDateBucket("2026-10-01", 0, 4),
+            QueueDateBucket("2026-10-07", 4, 11),
+            QueueDateBucket("2026-10-15", 15, 2),
+            QueueDateBucket("2026-10-16", 17, 5)
+        )
+
+        assertEquals(17, QueueSearchHelper.countMatchesInDateRange(buckets, QueueDateRange("2026-10-01", "2026-10-15")))
+        assertEquals(4, QueueSearchHelper.countMatchesInDateRange(buckets, QueueDateRange.singleDay("2026-10-01")))
+        assertEquals(7, QueueSearchHelper.countMatchesInDateRange(buckets, QueueDateRange("2026-10-15", null)))
+        assertEquals(0, QueueSearchHelper.countMatchesInDateRange(buckets, QueueDateRange("2026-11-01", "2026-11-30")))
+    }
+
+    @Test
+    fun `count in date range counts everything for a null range`() {
+        val buckets = listOf(
+            QueueDateBucket("2026-10-01", 0, 4),
+            QueueDateBucket("2026-10-07", 4, 11)
+        )
+
+        assertEquals(15, QueueSearchHelper.countMatchesInDateRange(buckets, null))
+        assertEquals(0, QueueSearchHelper.countMatchesInDateRange(emptyList(), null))
+    }
+
+    @Test
+    fun `count in date range ignores buckets with malformed labels`() {
+        val buckets = listOf(
+            QueueDateBucket("2026-10-01", 0, 4),
+            QueueDateBucket("", 4, 99),
+            QueueDateBucket("garbage", 103, 7)
+        )
+
+        assertEquals(4, QueueSearchHelper.countMatchesInDateRange(buckets, QueueDateRange("2026-10-01", "2026-10-01")))
+        assertEquals(110, QueueSearchHelper.countMatchesInDateRange(buckets, null))
+    }
 }

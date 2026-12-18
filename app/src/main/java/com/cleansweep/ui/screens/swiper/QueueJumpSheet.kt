@@ -17,6 +17,11 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +38,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.*
@@ -56,13 +63,17 @@ import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.search.QueueDateBucket
 import com.cleansweep.domain.search.QueueDateGrouping
+import com.cleansweep.domain.search.QueueDateRange
+import com.cleansweep.domain.search.QueueFilterResult
 import com.cleansweep.domain.search.QueueItemMatch
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.domain.search.QueueStatusFilter
 import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.SemanticColors
 import com.cleansweep.ui.theme.semanticColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -70,15 +81,17 @@ import kotlinx.coroutines.withContext
 /**
  * Phase 4 sheet that lets the user leave swiping for a moment and go straight to a photo.
  *
- * Three ways in, all of them landing on the same [onJumpToIndex] callback:
+ * Four ways in, all of them landing on the same [onJumpToIndex] callback:
  *  - search by file name, album or date,
- *  - drag the slider (or type a photo number) to scrub the queue,
- *  - tap a date chip to both filter and jump to the first photo of that day.
+ *  - narrow the list by status (not reviewed / kept / to delete / to move / skipped),
+ *  - narrow it by a full date range (album dates, presets, whole month or the calendar picker),
+ *  - drag the slider (or type a photo number) to scrub the queue.
  *
- * Everything it needs is derived from [uiState] and the pure [QueueSearchHelper], so the sheet
- * never keeps its own copy of the queue. Both derivations (date buckets and the filtered match
- * list) run on [Dispatchers.Default]: a 13'000 photo album used to be bucketed and filtered on the
- * main thread every time the query changed, which is exactly what made the sheet stutter.
+ * Every filter combines with AND; the status buckets combine with OR among themselves. Everything
+ * the sheet needs is derived from [uiState] and the pure [QueueSearchHelper], so the sheet never
+ * keeps its own copy of the queue. Both derivations (date buckets and the filtered match list) run
+ * on [Dispatchers.Default]: a 13'000 photo album used to be bucketed and filtered on the main
+ * thread every time the query changed, which is exactly what made the sheet stutter.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +99,10 @@ fun QueueJumpSheet(
     uiState: SwiperUiState,
     onDismiss: () -> Unit,
     onQueryChange: (String) -> Unit,
-    onToggleDate: (String?) -> Unit,
+    onApplyDateRange: (QueueDateRange?) -> Unit,
+    onToggleStatusFilter: (QueueStatusFilter) -> Unit,
+    onClearStatusFilters: () -> Unit,
+    onClearAllFilters: () -> Unit,
     onToggleOnlyExternalNew: () -> Unit,
     onJumpToIndex: (Int) -> Unit,
     onChangeSortOrder: (MediaSortOrder) -> Unit = {}
@@ -96,7 +112,15 @@ fun QueueJumpSheet(
     val newExternalPaths = uiState.newExternalPaths
 
     var buckets by remember(queue) { mutableStateOf(emptyList<QueueDateBucket>()) }
-    var matches by remember { mutableStateOf(emptyList<QueueItemMatch<MediaItem>>()) }
+    var filterResult by remember {
+        mutableStateOf(
+            QueueFilterResult<MediaItem>(
+                matches = emptyList(),
+                statusCounts = QueueStatusFilter.entries.associateWith { 0 },
+                totalBeforeStatusFilter = 0
+            )
+        )
+    }
     var isComputing by remember { mutableStateOf(true) }
 
     LaunchedEffect(queue) {
@@ -106,22 +130,32 @@ fun QueueJumpSheet(
     LaunchedEffect(
         queue,
         uiState.queueJumpQuery,
+        uiState.queueJumpDateRange,
         uiState.queueJumpSelectedDate,
+        uiState.queueJumpStatusFilters,
         uiState.queueJumpOnlyExternalNew,
-        newExternalPaths
+        newExternalPaths,
+        uiState.itemStatusByPath
     ) {
         isComputing = true
-        matches = withContext(Dispatchers.Default) {
-            QueueSearchHelper.filterQueue(
+        val statusByPath = uiState.itemStatusByPath
+        filterResult = withContext(Dispatchers.Default) {
+            QueueSearchHelper.filterQueueWithCounts(
                 queue = queue,
                 query = uiState.queueJumpQuery,
                 selectedDate = uiState.queueJumpSelectedDate,
                 onlyExternalNew = uiState.queueJumpOnlyExternalNew,
-                newExternalPaths = newExternalPaths
+                newExternalPaths = newExternalPaths,
+                dateRange = uiState.queueJumpDateRange,
+                statusFilters = uiState.queueJumpStatusFilters,
+                statusByPath = statusByPath
             )
         }
         isComputing = false
     }
+
+    val matches = filterResult.matches
+    val statusCounts = filterResult.statusCounts
 
     val newExternalCount = remember(queue, newExternalPaths) {
         queue.count { it.id in newExternalPaths }
@@ -151,6 +185,32 @@ fun QueueJumpSheet(
         pageInput = (uiState.currentIndex + 1).toString()
     }
 
+    // The active date filter, in either the new range field or the legacy single-day field.
+    val activeDateRange = remember(uiState.queueJumpDateRange, uiState.queueJumpSelectedDate) {
+        uiState.queueJumpDateRange ?: QueueDateRange.singleDay(uiState.queueJumpSelectedDate)
+    }
+    val hasActiveFilter = uiState.queueJumpQuery.isNotBlank() ||
+        uiState.queueJumpDateRange != null ||
+        uiState.queueJumpSelectedDate != null ||
+        uiState.queueJumpStatusFilters.isNotEmpty() ||
+        uiState.queueJumpOnlyExternalNew
+
+    // With filters active (or the keyboard up) the slider and page input fold away so the result
+    // list keeps most of the sheet; one tap on the summary strip brings them back.
+    var controlsExpanded by remember { mutableStateOf(true) }
+    LaunchedEffect(hasActiveFilter) {
+        controlsExpanded = !hasActiveFilter
+    }
+
+    val fromPrefix = stringResource(R.string.queue_date_range_from)
+    val toPrefix = stringResource(R.string.queue_date_range_to)
+    val activeRangeSummary = activeDateRange?.formatCompact(fromPrefix, toPrefix).orEmpty()
+    val activeRangeCount = remember(activeDateRange, buckets) {
+        QueueSearchHelper.countMatchesInDateRange(buckets, activeDateRange)
+    }
+
+    // Anchor DismissRequest/outside taps are handled by the ModalBottomSheet around us; the sheet
+    // itself only lays out its content column.
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -212,131 +272,7 @@ fun QueueJumpSheet(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
         )
 
-        // ----- Slider scrubber -----
-        val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
-        if (total > 1) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Slider(
-                        value = sliderPosition,
-                        onValueChange = { sliderPosition = it },
-                        valueRange = 0f..(total - 1).toFloat(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (sliderItem != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(sliderItem.uri)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 12.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.queue_jump_preview_position,
-                                        sliderIndex + 1,
-                                        total
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = sliderItem.displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = stringResource(
-                                        R.string.queue_jump_preview_meta,
-                                        QueueSearchHelper.dateLabel(sliderItem.dateTaken, sliderItem.dateModified),
-                                        sliderItem.bucketName
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                QueueStatusPill(
-                                    status = statusByPath[sliderItem.id],
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { onJumpToIndex(sliderIndex) },
-                                shape = CircleShape
-                            ) {
-                                Text(stringResource(R.string.queue_jump_go))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ----- 1-based page input -----
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 10.dp)
-        ) {
-            OutlinedTextField(
-                value = pageInput,
-                onValueChange = { input ->
-                    // Keep the field honest: digits only, never longer than the queue needs.
-                    pageInput = input.filter { it.isDigit() }.take(6)
-                },
-                modifier = Modifier.weight(1f),
-                label = { Text(stringResource(R.string.queue_jump_page_label)) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Done
-                )
-            )
-            FilledTonalButton(
-                onClick = {
-                    val typed = pageInput.toIntOrNull() ?: return@FilledTonalButton
-                    onJumpToIndex(QueueSearchHelper.clampTargetIndex(typed, total))
-                },
-                enabled = pageInput.isNotEmpty(),
-                shape = CircleShape,
-                modifier = Modifier.height(48.dp)
-            ) {
-                Text(stringResource(R.string.queue_jump_page_action))
-            }
-        }
-
-        // ----- Chip bar: sort first, then the new-only and date filters -----
+        // ----- Row 1: sort + date range + new-only + clear-all -----
         // The sort chip lives here (not in the title row) because it belongs to the same control
         // strip as the filters, and re-sorting from inside the sheet is the whole point: the queue,
         // the slider preview and the result list all follow the new order immediately.
@@ -397,6 +333,63 @@ fun QueueJumpSheet(
                     }
                 }
             }
+
+            item(key = "date-range") {
+                val isRangeActive = activeDateRange != null
+                val chipColors = if (isRangeActive) {
+                    FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    FilterChipDefaults.filterChipColors()
+                }
+                FilterChip(
+                    selected = isRangeActive,
+                    onClick = { showDatePicker = true },
+                    shape = CircleShape,
+                    colors = chipColors,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.DateRange,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (isRangeActive) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.queue_filter_date_clear),
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { onApplyDateRange(null) }
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    label = {
+                        val text = if (isRangeActive) {
+                            stringResource(
+                                R.string.queue_filter_date_chip,
+                                activeRangeSummary,
+                                activeRangeCount
+                            )
+                        } else {
+                            stringResource(R.string.queue_filter_date_range)
+                        }
+                        Text(
+                            text = text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
             if (newExternalCount > 0) {
                 item(key = "new-only") {
                     FilterChip(
@@ -414,47 +407,23 @@ fun QueueJumpSheet(
                     )
                 }
             }
-            // One pill instead of thousands of chips: the sheet used to render a chip per day, so a
-            // large album produced a chip strip nobody could navigate. The pill opens a two-level
-            // year/month/day picker where the days actually fit on screen.
-            if (buckets.isNotEmpty()) {
-                item(key = "date") {
-                    val selectedBucket = uiState.queueJumpSelectedDate
-                        ?.let { date -> buckets.firstOrNull { it.dateLabel == date } }
+
+            if (hasActiveFilter) {
+                item(key = "clear-filters") {
                     AssistChip(
-                        onClick = { showDatePicker = true },
+                        onClick = onClearAllFilters,
                         shape = CircleShape,
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.DateRange,
+                                imageVector = Icons.Default.Clear,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                        },
-                        trailingIcon = if (selectedBucket != null) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(
-                                        R.string.queue_filter_date_clear
-                                    ),
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { onToggleDate(null) }
-                                )
-                            }
-                        } else {
-                            null
                         },
                         label = {
                             Text(
-                                text = QueueDateGrouping.pillLabel(
-                                    selectedDate = selectedBucket?.dateLabel,
-                                    selectedCount = selectedBucket?.count ?: 0,
-                                    unselectedText = stringResource(R.string.queue_filter_date_pill)
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = stringResource(R.string.queue_filter_clear_all),
+                                maxLines = 1
                             )
                         }
                     )
@@ -462,24 +431,249 @@ fun QueueJumpSheet(
             }
         }
 
+        // ----- Row 2: status facet filters -----
+        StatusFilterRow(
+            statusCounts = statusCounts,
+            totalBeforeStatusFilter = filterResult.totalBeforeStatusFilter,
+            selectedFilters = uiState.queueJumpStatusFilters,
+            onToggleStatus = onToggleStatusFilter,
+            onSelectAll = onClearStatusFilters,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+        )
+
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         )
 
-        // ----- Result list -----
-        if (matches.isEmpty() && !isComputing) {
-            Box(
+        // ----- Collapsible slider scrubber + page input -----
+        val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+        if (total > 1) {
+            // One header strip is always visible; tapping it folds or unfolds the slider and page
+            // input under it, so a filtered list keeps most of the sheet (and the soft keyboard
+            // has somewhere to go) while the progress controls stay one tap away.
+            Surface(
+                onClick = { controlsExpanded = !controlsExpanded },
+                shape = RoundedCornerShape(18.dp),
+                color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = cardHairlineBorder(
+                    emphasized = controlsExpanded,
+                    accentColor = MaterialTheme.colorScheme.primary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 24.dp),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.queue_jump_slider_collapsed,
+                            uiState.currentPositionOneBased,
+                            total
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (controlsExpanded) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = if (controlsExpanded) FontWeight.SemiBold else FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = if (controlsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = stringResource(
+                            if (controlsExpanded) {
+                                R.string.queue_jump_controls_collapse
+                            } else {
+                                R.string.queue_jump_controls_expand
+                            }
+                        ),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = controlsExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Slider(
+                            value = sliderPosition,
+                            onValueChange = { sliderPosition = it },
+                            valueRange = 0f..(total - 1).toFloat(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (sliderItem != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(sliderItem.uri)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.queue_jump_preview_position,
+                                            sliderIndex + 1,
+                                            total
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = sliderItem.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.queue_jump_preview_meta,
+                                            QueueSearchHelper.dateLabel(sliderItem.dateTaken, sliderItem.dateModified),
+                                            sliderItem.bucketName
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    QueueStatusPill(
+                                        status = statusByPath[sliderItem.id],
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { onJumpToIndex(sliderIndex) },
+                                    shape = CircleShape
+                                ) {
+                                    Text(stringResource(R.string.queue_jump_go))
+                                }
+                            }
+                        }
+
+                        // ----- 1-based page input -----
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = pageInput,
+                                onValueChange = { input ->
+                                    // Keep the field honest: digits only, never longer than the queue needs.
+                                    pageInput = input.filter { it.isDigit() }.take(6)
+                                },
+                                modifier = Modifier.weight(1f),
+                                label = { Text(stringResource(R.string.queue_jump_page_label)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                )
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    val typed = pageInput.toIntOrNull() ?: return@FilledTonalButton
+                                    onJumpToIndex(QueueSearchHelper.clampTargetIndex(typed, total))
+                                },
+                                enabled = pageInput.isNotEmpty(),
+                                shape = CircleShape,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(stringResource(R.string.queue_jump_page_action))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        // ----- Result list -----
+        if (matches.isEmpty() && !isComputing) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = stringResource(R.string.queue_results_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (QueueStatusFilter.DELETE in uiState.queueJumpStatusFilters) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.semanticColors.warningContainer.copy(alpha = if (isAmoled) 0.55f else 0.85f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            MaterialTheme.semanticColors.warning.copy(alpha = 0.4f)
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.queue_results_delete_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.semanticColors.onWarningContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                if (hasActiveFilter) {
+                    FilledTonalButton(
+                        onClick = onClearAllFilters,
+                        shape = CircleShape
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.queue_results_clear_filters))
+                    }
+                }
             }
         } else {
             LazyColumn(
@@ -507,20 +701,122 @@ fun QueueJumpSheet(
     if (showDatePicker) {
         DateBucketPickerDialog(
             groups = dateGroups,
-            selectedDate = uiState.queueJumpSelectedDate,
+            buckets = buckets,
+            selectedRange = activeDateRange,
             totalCount = total,
             dateCount = buckets.size,
-            onSelect = { date ->
+            onApply = { range ->
                 showDatePicker = false
-                onToggleDate(date)
-            },
-            onClear = {
-                showDatePicker = false
-                onToggleDate(null)
+                onApplyDateRange(range)
             },
             onDismiss = { showDatePicker = false }
         )
     }
+}
+
+/**
+ * The second chip row: one "All" chip that clears the status filter plus one facet chip per
+ * [QueueStatusFilter] bucket, each tinted with its semantic color so kept/delete/move/skipped stay
+ * recognisable at a glance across Light, Dark, Darker and AMOLED.
+ */
+@Composable
+private fun StatusFilterRow(
+    statusCounts: Map<QueueStatusFilter, Int>,
+    totalBeforeStatusFilter: Int,
+    selectedFilters: Set<QueueStatusFilter>,
+    onToggleStatus: (QueueStatusFilter) -> Unit,
+    onSelectAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val semantics = MaterialTheme.semanticColors
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = modifier
+    ) {
+        item(key = "status-all") {
+            val allSelected = selectedFilters.isEmpty()
+            FilterChip(
+                selected = allSelected,
+                onClick = onSelectAll,
+                shape = CircleShape,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                label = {
+                    Text(
+                        text = stringResource(
+                            R.string.queue_status_filter_all,
+                            totalBeforeStatusFilter
+                        ),
+                        maxLines = 1
+                    )
+                }
+            )
+        }
+        items(QueueStatusFilter.entries.size, key = { "status-${QueueStatusFilter.entries[it].name}" }) { index ->
+            val bucket = QueueStatusFilter.entries[index]
+            val count = statusCounts[bucket] ?: 0
+            val selected = bucket in selectedFilters
+            val accent = statusAccent(bucket, semantics)
+            val chipContainer = accent.copy(alpha = when {
+                selected -> if (isAmoled) 0.24f else 0.18f
+                else -> if (isAmoled) 0.07f else 0.06f
+            })
+            val chipLabel = if (selected || count > 0) {
+                accent
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+            }
+            val chipBorder = when {
+                selected -> BorderStroke(1.dp, accent.copy(alpha = 0.75f))
+                count > 0 -> BorderStroke(0.75.dp, accent.copy(alpha = 0.34f))
+                else -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            }
+            FilterChip(
+                selected = selected,
+                onClick = { onToggleStatus(bucket) },
+                shape = CircleShape,
+                border = chipBorder,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = chipContainer,
+                    labelColor = chipLabel,
+                    selectedContainerColor = accent.copy(alpha = if (isAmoled) 0.28f else 0.20f),
+                    selectedLabelColor = accent
+                ),
+                label = {
+                    Text(
+                        text = statusFilterLabel(bucket, count),
+                        maxLines = 1
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun statusAccent(
+    bucket: QueueStatusFilter,
+    semantics: SemanticColors
+): Color = when (bucket) {
+    QueueStatusFilter.UNPROCESSED -> MaterialTheme.colorScheme.primary
+    QueueStatusFilter.KEPT -> semantics.keep
+    QueueStatusFilter.DELETE -> semantics.delete
+    QueueStatusFilter.MOVE -> semantics.move
+    QueueStatusFilter.SKIPPED -> semantics.warning
+}
+
+@Composable
+private fun statusFilterLabel(bucket: QueueStatusFilter, count: Int): String = when (bucket) {
+    QueueStatusFilter.UNPROCESSED -> stringResource(R.string.queue_status_filter_unprocessed, count)
+    QueueStatusFilter.KEPT -> stringResource(R.string.queue_status_filter_kept, count)
+    QueueStatusFilter.DELETE -> stringResource(R.string.queue_status_filter_delete, count)
+    QueueStatusFilter.MOVE -> stringResource(R.string.queue_status_filter_move, count)
+    QueueStatusFilter.SKIPPED -> stringResource(R.string.queue_status_filter_skipped, count)
 }
 
 /**

@@ -65,6 +65,23 @@ data class QueueItemMatch<T : QueueSearchable>(val index: Int, val item: T)
 data class QueueDateBucket(val dateLabel: String, val firstIndex: Int, val count: Int)
 
 /**
+ * Result of the jump sheet's single-pass queue filter.
+ *
+ * @param matches entries that passed every active filter, still carrying their original queue index.
+ * @param statusCounts live facet counts for every [QueueStatusFilter] over the candidate set
+ *        (query + date range + only-new applied, status filter *not* applied), so the chips never
+ *        collapse to zero as soon as one status is selected.
+ * @param totalBeforeStatusFilter how many entries passed query + date range + only-new, before
+ *        the status filter narrowed the list; this is the count shown on the "All" chip.
+ */
+data class QueueFilterResult<T : QueueSearchable>(
+    val matches: List<QueueItemMatch<T>>,
+    val statusCounts: Map<QueueStatusFilter, Int>,
+    val totalBeforeStatusFilter: Int
+)
+
+
+/**
  * Pure helpers behind the phase 4 jump/search sheet: date grouping, queue filtering and the
  * 1-based page input the user types.
  *
@@ -139,31 +156,109 @@ object QueueSearchHelper {
      * @param onlyExternalNew when true, only photos flagged as added outside the app match.
      * @param newExternalPaths the paths the task currently flags as "NEW"; kept as a parameter so
      *        the rule stays testable and the helper never reaches into the view model.
+     * @param dateRange optional full date range filter; when null, a single [selectedDate] is
+     *        upgraded to a one-day range so callers that only know about the old parameter keep
+     *        working unchanged.
+     * @param statusFilters when non-empty, only photos whose status (from [statusByPath], missing
+     *        paths treated as unprocessed) maps into one of these buckets match (OR inside the
+     *        set, AND with every other filter).
+     * @param statusByPath per-path status lookup; a path missing here is unprocessed.
      */
     fun <T : QueueSearchable> filterQueue(
         queue: List<T>,
         query: String = "",
         selectedDate: String? = null,
         onlyExternalNew: Boolean = false,
-        newExternalPaths: Collection<String> = emptyList()
-    ): List<QueueItemMatch<T>> {
-        if (queue.isEmpty()) return emptyList()
+        newExternalPaths: Collection<String> = emptyList(),
+        dateRange: QueueDateRange? = null,
+        statusFilters: Set<QueueStatusFilter> = emptySet(),
+        statusByPath: Map<String, QueueItemStatus> = emptyMap()
+    ): List<QueueItemMatch<T>> = filterQueueWithCounts(
+        queue = queue,
+        query = query,
+        selectedDate = selectedDate,
+        onlyExternalNew = onlyExternalNew,
+        newExternalPaths = newExternalPaths,
+        dateRange = dateRange,
+        statusFilters = statusFilters,
+        statusByPath = statusByPath
+    ).matches
+
+    /**
+     * Single-pass filter behind the jump sheet: applies the text query, the date range and the
+     * "only external new" flag, counts how the surviving candidates split across every
+     * [QueueStatusFilter], and only then narrows by [statusFilters].
+     *
+     * Doing the counting before the status filter is what keeps the facet numbers honest: tapping
+     * "To delete" narrows the list without making every other chip read 0, which is exactly what
+     * would happen if the counts were derived from the already filtered result.
+     *
+     * @param selectedDate legacy single-day filter; only consulted when [dateRange] is null.
+     * @param dateRange full range filter (wins over [selectedDate] when both are supplied).
+     * @param statusFilters selected buckets; empty means "all". OR within the set, AND with the
+     *        other filters.
+     * @param statusByPath per-path status; a missing path counts as unprocessed.
+     * @return matches with their original queue indices plus the facet counts.
+     */
+    fun <T : QueueSearchable> filterQueueWithCounts(
+        queue: List<T>,
+        query: String = "",
+        selectedDate: String? = null,
+        onlyExternalNew: Boolean = false,
+        newExternalPaths: Collection<String> = emptyList(),
+        dateRange: QueueDateRange? = null,
+        statusFilters: Set<QueueStatusFilter> = emptySet(),
+        statusByPath: Map<String, QueueItemStatus> = emptyMap()
+    ): QueueFilterResult<T> {
+        val effectiveDateRange = dateRange ?: selectedDate?.let { QueueDateRange.singleDay(it) }
+        val counts = LinkedHashMap<QueueStatusFilter, Int>(QueueStatusFilter.entries.size)
+        QueueStatusFilter.entries.forEach { counts[it] = 0 }
+
+        if (queue.isEmpty()) {
+            return QueueFilterResult(
+                matches = emptyList(),
+                statusCounts = counts,
+                totalBeforeStatusFilter = 0
+            )
+        }
+
         val needle = query.trim().lowercase(Locale.ROOT)
-        val dateFilter = selectedDate?.trim()?.takeIf { it.isNotEmpty() }
-        val external = newExternalPaths.toSet()
+        val external = if (onlyExternalNew) newExternalPaths.toSet() else emptySet()
+        val restrictStatus = statusFilters.isNotEmpty()
 
         val matches = ArrayList<QueueItemMatch<T>>(queue.size)
+        var totalBeforeStatus = 0
         queue.forEachIndexed { index, item ->
             if (onlyExternalNew && item.queuePath !in external) return@forEachIndexed
 
             val label = dateLabel(item.queueDateTaken, item.queueDateModified)
-            if (dateFilter != null && !label.equals(dateFilter, ignoreCase = true)) {
+            if (effectiveDateRange != null && !effectiveDateRange.matches(label)) {
                 return@forEachIndexed
             }
             if (needle.isNotEmpty() && !matchesQuery(item, label, needle)) return@forEachIndexed
+
+            val bucket = QueueStatusFilter.of(statusByPath[item.queuePath])
+            counts[bucket] = (counts[bucket] ?: 0) + 1
+            totalBeforeStatus++
+
+            if (restrictStatus && bucket !in statusFilters) return@forEachIndexed
             matches += QueueItemMatch(index = index, item = item)
         }
-        return matches
+        return QueueFilterResult(
+            matches = matches,
+            statusCounts = counts,
+            totalBeforeStatusFilter = totalBeforeStatus
+        )
+    }
+
+    /**
+     * How many photos fall inside [dateRange], summed from the date buckets the picker already
+     * holds. Used for the live "Apply (N)" label at the bottom of the range picker; a null range
+     * counts the whole queue, matching "no date filter".
+     */
+    fun countMatchesInDateRange(buckets: List<QueueDateBucket>, dateRange: QueueDateRange?): Int {
+        if (dateRange == null) return buckets.sumOf { it.count }
+        return buckets.filter { dateRange.matches(it.dateLabel) }.sumOf { it.count }
     }
 
     /** True when [needle] (already trimmed and lower-cased) occurs in one of the searchable texts. */

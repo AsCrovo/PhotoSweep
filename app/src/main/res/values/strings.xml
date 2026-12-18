@@ -671,6 +671,40 @@
     <string name="queue_result_index">#%1$d / %2$d</string>
     <string name="queue_result_meta">%1$s · %2$s</string>
 
+    <!-- Queue filter: status multi-select + full date range -->
+    <string name="queue_filter_date_range">Date range</string>
+    <string name="queue_filter_clear_all">Clear filters</string>
+    <string name="queue_results_clear_filters">Clear all filters</string>
+    <string name="queue_results_delete_hint">Deleted photos can still be restored from Trash for 30 days.</string>
+    <string name="queue_status_filter_all">All (%1$d)</string>
+    <string name="queue_status_filter_unprocessed">Not reviewed (%1$d)</string>
+    <string name="queue_status_filter_kept">Kept (%1$d)</string>
+    <string name="queue_status_filter_delete">To delete (%1$d)</string>
+    <string name="queue_status_filter_move">To move (%1$d)</string>
+    <string name="queue_status_filter_skipped">Skipped (%1$d)</string>
+    <string name="queue_date_range_from">From</string>
+    <string name="queue_date_range_to">Until</string>
+    <string name="queue_jump_slider_collapsed">Progress &amp; number jump · %1$d / %2$d</string>
+    <string name="queue_jump_controls_expand">Expand progress and jump controls</string>
+    <string name="queue_jump_controls_collapse">Collapse progress and jump controls</string>
+    <string name="date_picker_tab_album">Album dates</string>
+    <string name="date_picker_tab_calendar">Calendar range</string>
+    <string name="date_preset_today">Today</string>
+    <string name="date_preset_last_7_days">Last 7 days</string>
+    <string name="date_preset_last_30_days">Last 30 days</string>
+    <string name="date_preset_this_month">This month</string>
+    <string name="date_preset_this_year">This year</string>
+    <string name="date_picker_whole_month">Whole month</string>
+    <string name="date_picker_apply">Apply (%1$d)</string>
+    <string name="date_picker_cancel">Cancel</string>
+    <string name="date_picker_clear">Clear</string>
+    <string name="date_picker_range_summary">%1$s · %2$d photos</string>
+    <string name="date_picker_pick_start">Tap a day to start</string>
+    <string name="date_picker_pick_end">Tap another day to finish the range</string>
+    <string name="date_picker_range_start">Start</string>
+    <string name="date_picker_range_end">End</string>
+    <string name="date_picker_year_label">%1$d</string>
+
     <!-- Licenses -->
     <string name="open_source_licenses">Open-source licenses</string>
     <string name="license_content_not_found">License content not found. Please check the library\'s website for more information.</string>
