@@ -23,10 +23,12 @@ import androidx.room.TypeConverters
 import com.cleansweep.data.db.converter.Converters
 import com.cleansweep.data.db.dao.FolderDetailsDao
 import com.cleansweep.data.db.dao.OrganizationTaskDao
+import com.cleansweep.data.db.dao.TaskTargetAlbumDao
 import com.cleansweep.data.db.dao.TrashDao
 import com.cleansweep.data.db.entity.FolderDetailsCache
 import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskMediaStateEntity
+import com.cleansweep.data.db.entity.TaskTargetAlbumEntity
 import com.cleansweep.data.db.entity.TrashItemEntity
 
 /**
@@ -35,18 +37,20 @@ import com.cleansweep.data.db.entity.TrashItemEntity
  * Version 2 adds the to-do task tables ([OrganizationTaskEntity] /
  * [TaskMediaStateEntity]) on top of the folder details cache that keeps folder
  * lists instant. Version 3 adds [TrashItemEntity] / [TrashDao], the backing store
- * of the in-app recycle bin. Every table that existed purely to serve the removed
- * duplicate / similar media scanner has been dropped, so this stays a clean schema
- * for the `com.photosweep` package.
+ * of the in-app recycle bin. Version 4 adds [TaskTargetAlbumEntity] /
+ * [TaskTargetAlbumDao], the per-project target album list. Every table that existed
+ * purely to serve the removed duplicate / similar media scanner has been dropped,
+ * so this stays a clean schema for the `com.photosweep` package.
  */
 @Database(
     entities = [
         FolderDetailsCache::class,
         OrganizationTaskEntity::class,
         TaskMediaStateEntity::class,
+        TaskTargetAlbumEntity::class,
         TrashItemEntity::class
     ],
-    version = 3,
+    version = 4,
     autoMigrations = [],
     exportSchema = true
 )
@@ -56,12 +60,14 @@ abstract class CleanSweepDatabase : RoomDatabase() {
 
     abstract fun organizationTaskDao(): OrganizationTaskDao
 
+    abstract fun taskTargetAlbumDao(): TaskTargetAlbumDao
+
     abstract fun trashDao(): TrashDao
 
     companion object {
         const val DATABASE_NAME = "photosweep_db"
 
         /** Room's schema version this class describes; bumped once per phase. */
-        const val VERSION = 3
+        const val VERSION = 4
     }
 }

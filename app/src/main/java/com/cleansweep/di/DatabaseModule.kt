@@ -24,6 +24,7 @@ import com.cleansweep.data.db.ALL_MIGRATIONS
 import com.cleansweep.data.db.CleanSweepDatabase
 import com.cleansweep.data.db.dao.FolderDetailsDao
 import com.cleansweep.data.db.dao.OrganizationTaskDao
+import com.cleansweep.data.db.dao.TaskTargetAlbumDao
 import com.cleansweep.data.db.dao.TrashDao
 import dagger.Module
 import dagger.Provides
@@ -71,6 +72,12 @@ object DatabaseModule {
     @Singleton
     fun provideOrganizationTaskDao(database: CleanSweepDatabase): OrganizationTaskDao {
         return database.organizationTaskDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideTaskTargetAlbumDao(database: CleanSweepDatabase): TaskTargetAlbumDao {
+        return database.taskTargetAlbumDao()
     }
 
     @Provides

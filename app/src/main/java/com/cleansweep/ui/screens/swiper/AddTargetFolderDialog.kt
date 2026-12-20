@@ -91,6 +91,10 @@ fun AddTargetFolderDialog(
     onPathSelected: (String) -> Unit,
     onSearchFocusChanged: (Boolean) -> Unit,
     onResetFolderSelection: () -> Unit,
+    /** False when the dialog only adds a target album (project management), not a move action. */
+    showMoveActions: Boolean = true,
+    /** False in project management where the per-task list replaces the global favorites. */
+    showFavoritesOption: Boolean = true,
     onConfirm: (newFolderName: String, addToFavorites: Boolean, alsoMove: Boolean) -> Unit
 ) {
     var newFolderName by remember { mutableStateOf("") }
@@ -326,25 +330,27 @@ fun AddTargetFolderDialog(
                         .focusRequester(newFolderNameFocusRequester)
                 )
 
-                val isSelectedFolderFavorite = folderSearchState.browsePath in targetFavorites
-                val isFavoritesRowEnabled = folderSearchState.browsePath != null && !isSelectedFolderFavorite
+                if (showFavoritesOption) {
+                    val isSelectedFolderFavorite = folderSearchState.browsePath in targetFavorites
+                    val isFavoritesRowEnabled = folderSearchState.browsePath != null && !isSelectedFolderFavorite
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            enabled = isFavoritesRowEnabled,
-                            onClick = { addToFavorites = !addToFavorites }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                enabled = isFavoritesRowEnabled,
+                                onClick = { addToFavorites = !addToFavorites }
+                            )
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Checkbox(
+                            checked = addToFavorites,
+                            onCheckedChange = { addToFavorites = it },
+                            enabled = isFavoritesRowEnabled
                         )
-                        .padding(vertical = 4.dp)
-                ) {
-                    Checkbox(
-                        checked = addToFavorites,
-                        onCheckedChange = { addToFavorites = it },
-                        enabled = isFavoritesRowEnabled
-                    )
-                    Text(stringResource(R.string.add_to_target_favorites), color = if (isFavoritesRowEnabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                        Text(stringResource(R.string.add_to_target_favorites), color = if (isFavoritesRowEnabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
@@ -380,11 +386,13 @@ fun AddTargetFolderDialog(
                     onClick = { onConfirm(newFolderName, addToFavorites, false) },
                     enabled = isLocationValid
                 ) { Text(primaryButtonText) }
-                Button(
-                    onClick = { onConfirm(newFolderName, addToFavorites, true) },
-                    enabled = isLocationValid && !isMoveActionInvalid
-                ) {
-                    Text(moveButtonText, textAlign = TextAlign.Center)
+                if (showMoveActions) {
+                    Button(
+                        onClick = { onConfirm(newFolderName, addToFavorites, true) },
+                        enabled = isLocationValid && !isMoveActionInvalid
+                    ) {
+                        Text(moveButtonText, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }

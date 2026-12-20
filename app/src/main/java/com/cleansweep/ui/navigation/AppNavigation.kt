@@ -69,6 +69,18 @@ fun AppNavigation(
         navController = navController,
         startDestination = startDestination
     ) {
+        // Returning from a task always lands on the main to-do list, never on the creation flow
+        // that happened to precede it. The creation route is also popped when a task is entered
+        // (see `onCreateTask` below), so this is the safety net for every back path.
+        val returnToTaskList: () -> Unit = {
+            if (!navController.popBackStack(Screen.TaskList.route, inclusive = false)) {
+                navController.navigate(Screen.TaskList.route) {
+                    popUpTo(navController.graph.id) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+
         composable(Screen.Onboarding.route) {
             OnboardingScreen(
                 onComplete = {
@@ -112,7 +124,12 @@ fun AppNavigation(
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onCreateTask = { title, sortOrder ->
                     viewModel.createTaskAndStart(title, sortOrder) { taskId ->
-                        navController.navigate(Screen.Swiper.createRoute(taskId))
+                        navController.navigate(Screen.Swiper.createRoute(taskId)) {
+                            // The folder picker / creation dialog must not remain below the newly
+                            // created task: back from the task has to go straight to the main list.
+                            popUpTo(Screen.TaskList.route) { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 },
                 viewModel = viewModel
@@ -137,12 +154,14 @@ fun AppNavigation(
             SwiperScreen(
                 windowSizeClass = windowSizeClass,
                 taskId = taskId,
-                onNavigateUp = { navController.navigateUp() },
+                onNavigateUp = returnToTaskList,
                 onNavigateUpAndReset = {
-                    navController.previousBackStackEntry
-                        ?.savedStateHandle
-                        ?.set(RESET_SEARCH_RESULT_KEY, true)
-                    navController.popBackStack()
+                    runCatching {
+                        navController.getBackStackEntry(Screen.TaskList.route)
+                            .savedStateHandle
+                            .set(RESET_SEARCH_RESULT_KEY, true)
+                    }
+                    returnToTaskList()
                 },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
             )

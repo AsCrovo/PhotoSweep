@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Badge
@@ -115,6 +116,7 @@ import com.cleansweep.ui.components.BrandAppIcon
 import com.cleansweep.ui.components.ColoredIconBadge
 import com.cleansweep.ui.components.GradientProgressBar
 import com.cleansweep.ui.components.SemanticTagPill
+import com.cleansweep.ui.components.TargetAlbumManagerHost
 import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
 import com.cleansweep.ui.theme.AppTheme
@@ -305,6 +307,10 @@ fun TaskListScreen(
                                     cardMenuForId = null
                                     onOpenTask(card.taskId)
                                 },
+                                onManageTargetAlbums = {
+                                    cardMenuForId = null
+                                    viewModel.openTargetAlbumManager(card.taskId)
+                                },
                                 onRename = {
                                     cardMenuForId = null
                                     viewModel.showRenameDialog(card)
@@ -364,6 +370,7 @@ fun TaskListScreen(
             }
         )
     }
+    TargetAlbumManagerHost(manager = viewModel.targetAlbumManager)
 
     uiState.deleteTarget?.let { target ->
         AppDialog(
@@ -736,6 +743,7 @@ private fun TaskCard(
     onDismissMenu: () -> Unit,
     onClick: () -> Unit,
     onContinue: () -> Unit,
+    onManageTargetAlbums: () -> Unit,
     onRename: () -> Unit,
     onChangeSort: () -> Unit,
     onReset: () -> Unit,
@@ -801,6 +809,15 @@ private fun TaskCard(
                             append(stringResource(R.string.task_album_count, card.albumCount))
                             append(" · ")
                             append(stringResource(sortOrderLabelRes(card.sortOrder)))
+                            if (card.targetAlbumCount > 0) {
+                                append(" · ")
+                                append(
+                                    stringResource(
+                                        R.string.task_target_album_count,
+                                        card.targetAlbumCount
+                                    )
+                                )
+                            }
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -858,6 +875,11 @@ private fun TaskCard(
                             text = { Text(stringResource(R.string.task_action_continue)) },
                             leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
                             onClick = onContinue
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.manage_target_albums_title)) },
+                            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
+                            onClick = onManageTargetAlbums
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.task_action_rename)) },

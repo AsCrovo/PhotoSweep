@@ -130,6 +130,7 @@ import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.GradientProgressBar
 import com.cleansweep.ui.components.RenameFolderDialog
+import com.cleansweep.ui.components.TargetAlbumManagerHost
 import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
 import com.cleansweep.ui.theme.AppTheme
@@ -481,6 +482,17 @@ fun SwiperScreen(
                                     expanded = showOverflowMenu,
                                     onDismissRequest = { showOverflowMenu = false }
                                 ) {
+                                    if (uiState.taskId > 0L) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.manage_target_albums_title)) },
+                                            leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                viewModel.openManageTargetAlbums()
+                                            }
+                                        )
+                                        AppMenuDivider()
+                                    }
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.reset_action_bar_layout_title)) },
                                         leadingIcon = { Icon(Icons.Default.RestartAlt, null) },
@@ -798,6 +810,7 @@ fun SwiperScreen(
                 onToggleFavorite = viewModel::toggleTargetFavorite,
                 onRemove = viewModel::removeTargetFolder
             )
+            TargetAlbumManagerHost(manager = viewModel.targetAlbumManager)
             MediaItemContextMenu(
                 isVisible = uiState.showMediaItemMenu,
                 menuOffset = uiState.mediaItemMenuOffset,

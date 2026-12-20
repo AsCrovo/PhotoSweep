@@ -17,6 +17,7 @@
 
 package com.cleansweep.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.cleansweep.domain.model.MediaSortOrder
@@ -51,6 +52,15 @@ data class OrganizationTaskEntity(
     val totalCount: Int = 0,
     val processedCount: Int = 0,
     val status: String = TaskStatus.ACTIVE,
+    /**
+     * Whether [TaskTargetAlbumEntity] rows have been seeded for this task.
+     *
+     * A task created before target albums became a per-task list has no rows yet; the first open
+     * seeds it from the current target favorites and flips this flag. The flag is what lets an
+     * intentionally emptied list stay empty instead of being re-seeded on every launch.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val targetAlbumsInitialized: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {

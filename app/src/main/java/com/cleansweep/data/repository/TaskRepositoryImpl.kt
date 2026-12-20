@@ -18,19 +18,24 @@
 package com.cleansweep.data.repository
 
 import com.cleansweep.data.db.dao.OrganizationTaskDao
+import com.cleansweep.data.db.dao.TaskTargetAlbumDao
 import com.cleansweep.data.db.entity.MediaDecision
 import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskMediaStateEntity
+import com.cleansweep.data.db.entity.TaskTargetAlbumEntity
 import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.TaskRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class TaskRepositoryImpl @Inject constructor(
-    private val dao: OrganizationTaskDao
+    private val dao: OrganizationTaskDao,
+    private val targetDao: TaskTargetAlbumDao,
+    private val preferencesRepository: PreferencesRepository
 ) : TaskRepository {
 
     override fun observeAllTasks(): Flow<List<OrganizationTaskEntity>> = dao.observeAllTasks()
@@ -112,6 +117,78 @@ class TaskRepositoryImpl @Inject constructor(
 
     override suspend fun getDecisionMap(taskId: Long): Map<String, String> =
         dao.getStatesForTask(taskId).associate { it.mediaPath to it.decision }
+
+    // ----- per-project target albums -----
+
+    override suspend fun ensureTargetAlbumsInitialized(taskId: Long) {
+        if (taskId <= 0L) return
+        // Fast path: an initialized task never touches the preferences flow again.
+        if (targetDao.isInitialized(taskId) != false) return
+        val defaults = preferencesRepository.targetFavoriteFoldersFlow.first()
+        val now = System.currentTimeMillis()
+        val entities = defaults.mapIndexed { index, path ->
+            TaskTargetAlbumEntity(
+                taskId = taskId,
+                path = path,
+                name = path.substringAfterLast('/').ifBlank { path },
+                position = index,
+                addedAt = now
+            )
+        }
+        targetDao.ensureInitialized(taskId, entities)
+    }
+
+    override fun observeTargetAlbums(taskId: Long): Flow<List<TaskTargetAlbumEntity>> =
+        targetDao.observeForTask(taskId)
+
+    override suspend fun getTargetAlbums(taskId: Long): List<TaskTargetAlbumEntity> {
+        if (taskId <= 0L) return emptyList()
+        ensureTargetAlbumsInitialized(taskId)
+        return targetDao.getForTask(taskId)
+    }
+
+    override suspend fun addTargetAlbum(taskId: Long, path: String, name: String): Boolean {
+        if (taskId <= 0L || path.isBlank()) return false
+        ensureTargetAlbumsInitialized(taskId)
+        return targetDao.addTarget(
+            taskId = taskId,
+            path = path,
+            name = name.ifBlank { path.substringAfterLast('/').ifBlank { path } },
+            addedAt = System.currentTimeMillis()
+        )
+    }
+
+    override suspend fun removeTargetAlbum(taskId: Long, path: String): Int {
+        if (taskId <= 0L || path.isBlank()) return 0
+        return targetDao.removeTargetAndPendingMoves(taskId, path, MediaDecision.PENDING_MOVE)
+    }
+
+    override suspend fun renameTargetAlbum(
+        taskId: Long,
+        oldPath: String,
+        newPath: String,
+        newName: String
+    ): Int {
+        if (taskId <= 0L || oldPath.isBlank() || newPath.isBlank() || oldPath == newPath) return 0
+        return targetDao.renameTargetAndPendingMoves(
+            taskId = taskId,
+            oldPath = oldPath,
+            newPath = newPath,
+            newName = newName,
+            pendingMoveDecision = MediaDecision.PENDING_MOVE
+        )
+    }
+
+    override suspend fun countPendingMovesTo(taskId: Long, targetPath: String): Int {
+        if (taskId <= 0L || targetPath.isBlank()) return 0
+        return targetDao.countPendingMovesTo(taskId, MediaDecision.PENDING_MOVE, targetPath)
+    }
+
+    override suspend fun pendingMoveCountsByTarget(taskId: Long): Map<String, Int> {
+        if (taskId <= 0L) return emptyMap()
+        return targetDao.countPendingMovesByTarget(taskId, MediaDecision.PENDING_MOVE)
+            .associate { it.targetBucketPath to it.count }
+    }
 
     override suspend fun saveState(
         taskId: Long,

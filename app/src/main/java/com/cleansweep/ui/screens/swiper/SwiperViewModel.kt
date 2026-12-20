@@ -94,10 +94,12 @@ import com.cleansweep.domain.swiper.SwipePersistencePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
 import com.cleansweep.domain.task.TaskCompletionPolicy
+import com.cleansweep.domain.task.TaskTargetAlbumPolicy
 import com.cleansweep.domain.trace.AcgTraceIntentContract
 import com.cleansweep.domain.trace.AcgTraceIntentFactory
 import com.cleansweep.domain.trace.AcgTraceTargetResolver
 import com.cleansweep.ui.components.FolderSearchManager
+import com.cleansweep.ui.components.TargetAlbumManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
 import com.cleansweep.util.FileOperationsHelper
@@ -124,6 +126,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -134,6 +137,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 sealed class NavigationEvent {
@@ -374,8 +378,45 @@ class SwiperViewModel @Inject constructor(
     private val _navigationEvent = MutableSharedFlow<NavigationEvent>()
     val navigationEvent: SharedFlow<NavigationEvent> = _navigationEvent.asSharedFlow()
 
+    /**
+     * Shared "manage target albums" state holder for the open project.
+     *
+     * Lazily built on the ViewModel's scope so it lives exactly as long as this screen and both
+     * the top-bar menu and the quick bar's "remove" action go through the same persistence and
+     * PENDING_MOVE protection rules.
+     */
+    val targetAlbumManager: TargetAlbumManager by lazy {
+        TargetAlbumManager(
+            context = context,
+            taskRepository = taskRepository,
+            mediaRepository = mediaRepository,
+            preferencesRepository = preferencesRepository,
+            folderUpdateEventBus = folderUpdateEventBus,
+            folderSearchManager = folderSearchManager,
+            scope = viewModelScope,
+            inMemoryPendingMoveCounts = {
+                _uiState.value.pendingChanges
+                    .mapNotNull { it.action as? SwiperAction.Move }
+                    .groupingBy { it.targetFolderPath }
+                    .eachCount()
+            },
+            onAlbumsChanged = { removedPath ->
+                if (removedPath != null) {
+                    dropInMemoryMovesTo(removedPath)
+                }
+                refreshProjectTargetAlbums()
+            }
+        )
+    }
+
     private val newlyAddedTargetFolders = MutableStateFlow<Map<String, String>>(emptyMap())
     private val sessionHiddenTargetFolders = MutableStateFlow<Set<String>>(emptySet())
+    /** Target albums persisted for the open project, in their stored order (task mode only). */
+    private val taskTargetAlbums = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    /** Task id whose persisted target albums are currently mirrored in [taskTargetAlbums]. */
+    private val targetFoldersTaskId = MutableStateFlow(0L)
+    /** Bumped on every target-album mutation so the combine source re-resolves folder names. */
+    private val targetFolderRefreshTick = AtomicLong(0L)
 
     /**
      * Fix 9: the last value of the standalone "hide skip button" switch.
@@ -819,35 +860,120 @@ class SwiperViewModel @Inject constructor(
 
     private fun observeTargetFolders() {
         viewModelScope.launch {
+            val projectTargetsFlow = combine(taskTargetAlbums, targetFoldersTaskId) { albums, ownerTaskId ->
+                albums to ownerTaskId
+            }
             combine(
                 preferencesRepository.targetFavoriteFoldersFlow,
                 newlyAddedTargetFolders,
                 sessionHiddenTargetFolders,
                 // Fix 3: folders the user removed by hand stay gone across sessions.
-                preferencesRepository.hiddenQuickBarFoldersFlow
-            ) { favorites, newlyAdded, sessionHidden, persistedHidden ->
-                _uiState.update { it.copy(targetFavorites = favorites) }
+                preferencesRepository.hiddenQuickBarFoldersFlow,
+                projectTargetsFlow
+            ) { favorites, newlyAdded, sessionHidden, persistedHidden, projectTargets ->
+                TargetFolderInputs(
+                    favorites = favorites,
+                    newlyAdded = newlyAdded,
+                    sessionHidden = sessionHidden,
+                    persistedHidden = persistedHidden,
+                    taskAlbums = projectTargets.first,
+                    ownerTaskId = projectTargets.second
+                )
+            }
+                .map { inputs -> inputs to targetFolderRefreshTick.get() }
+                .distinctUntilChanged()
+                .collectLatest { (inputs, _) ->
+                    _uiState.update { it.copy(targetFavorites = inputs.favorites) }
 
-                val hidden = sessionHidden + persistedHidden
-                val allVisiblePaths = (favorites + newlyAdded.keys).toSet() - hidden
-                val folderDetails = if (allVisiblePaths.isNotEmpty()) {
-                    mediaRepository.getFoldersFromPaths(allVisiblePaths)
-                } else {
-                    emptyList()
-                }
-
-                val allDetailsMap = folderDetails.toMap() + newlyAdded
-                val finalTargetFolders = allVisiblePaths.mapNotNull { path ->
-                    allDetailsMap[path]?.let { name -> path to name }
-                }
-                _uiState.update {
-                    it.copy(
-                        targetFolders = finalTargetFolders,
-                        folderIdToNameMap = it.folderIdToNameMap + allDetailsMap
+                    val hidden = inputs.sessionHidden + inputs.persistedHidden
+                    // In task mode the project's own target albums are the quick bar: a global
+                    // favorite is only a seed at initialization, so removing a target album from
+                    // the project really removes its chip.
+                    val favoritePaths = if (inputs.ownerTaskId > 0L) emptySet() else inputs.favorites
+                    val orderedPaths = TaskTargetAlbumPolicy.quickBarPaths(
+                        taskTargetPaths = inputs.taskAlbums.map { it.first },
+                        favoritePaths = favoritePaths,
+                        sessionAddedPaths = inputs.newlyAdded.keys,
+                        hiddenPaths = hidden
                     )
+                    val knownNames = inputs.taskAlbums.toMap() + inputs.newlyAdded
+                    val pathsNeedingLookup = orderedPaths.filterNot { it in knownNames }.toSet()
+                    val resolved = if (pathsNeedingLookup.isNotEmpty()) {
+                        mediaRepository.getFoldersFromPaths(pathsNeedingLookup)
+                    } else {
+                        emptyList()
+                    }
+
+                    val allDetailsMap = resolved.toMap() + knownNames
+                    val finalTargetFolders = orderedPaths.map { path ->
+                        path to (allDetailsMap[path] ?: TaskTargetAlbumPolicy.displayName(path))
+                    }
+                    _uiState.update {
+                        it.copy(
+                            targetFolders = finalTargetFolders,
+                            folderIdToNameMap = it.folderIdToNameMap + allDetailsMap
+                        )
+                    }
                 }
-            }.collect()
         }
+    }
+
+    private data class TargetFolderInputs(
+        val favorites: Set<String>,
+        val newlyAdded: Map<String, String>,
+        val sessionHidden: Set<String>,
+        val persistedHidden: Set<String>,
+        val taskAlbums: List<Pair<String, String>>,
+        val ownerTaskId: Long
+    )
+
+    /** Reloads the project's target albums from Room into [taskTargetAlbums]. */
+    private suspend fun refreshTaskTargetAlbums(taskId: Long) {
+        if (taskId <= 0L) {
+            targetFoldersTaskId.value = 0L
+            taskTargetAlbums.value = emptyList()
+            targetFolderRefreshTick.incrementAndGet()
+            return
+        }
+        val rows = taskRepository.getTargetAlbums(taskId)
+        taskTargetAlbums.value = rows.map { it.path to it.name }
+        targetFoldersTaskId.value = taskId
+        targetFolderRefreshTick.incrementAndGet()
+    }
+
+    /**
+     * Reconciles the stored target albums with what is on disk when the task is (re)opened.
+     *
+     * A target folder removed by another app is dropped from the project's list; its queued
+     * `PENDING_MOVE` rows are removed in the same transaction, so the recovery pass sends those
+     * photos back to the queue instead of offering a move into a folder that no longer exists.
+     */
+    private suspend fun reconcileTaskTargetAlbums(taskId: Long) {
+        if (taskId <= 0L) return
+        val rows = taskRepository.getTargetAlbums(taskId)
+        if (rows.isEmpty()) {
+            targetFoldersTaskId.value = taskId
+            taskTargetAlbums.value = emptyList()
+            targetFolderRefreshTick.incrementAndGet()
+            return
+        }
+        val existence = mediaRepository.getFolderExistence(rows.map { it.path }.toSet())
+        val missing = rows.filter { existence[it.path] == false }
+        missing.forEach { row ->
+            taskRepository.removeTargetAlbum(taskId, row.path)
+            Log.d(logTag, "Removed missing target album ${row.path} from task $taskId.")
+        }
+        val remaining = rows.filterNot { existence[it.path] == false }.map { row ->
+            val currentName = mediaRepository.getFolderNames(setOf(row.path))[row.path]
+            if (!currentName.isNullOrBlank() && currentName != row.name) {
+                row.copy(name = currentName)
+            } else {
+                row
+            }
+        }
+        taskTargetAlbums.value = remaining.map { it.path to it.name }
+        targetFoldersTaskId.value = taskId
+        targetFolderRefreshTick.incrementAndGet()
     }
 
     private fun observeFileDeletions() {
@@ -1231,6 +1357,10 @@ class SwiperViewModel @Inject constructor(
                     ?.takeIf { it.isNotEmpty() }
                     ?: bucketIds
                 bucketIds = resolvedBuckets
+
+                // Seed/load this project's target albums (Room) so the quick bar reflects only
+                // this project's destinations, and prune any album that disappeared from disk.
+                reconcileTaskTargetAlbums(taskId)
 
                 _uiState.update {
                     it.copy(
@@ -3853,6 +3983,84 @@ class SwiperViewModel @Inject constructor(
         )
     }
 
+    /**
+     * Opens the shared target-album manager for the currently open task.
+     *
+     * The manager writes to Room directly; when the user removes an album the swiper's in-memory
+     * queued moves pointing at it are dropped as well, and the quick bar reloads from the updated
+     * project target list immediately.
+     */
+    fun openManageTargetAlbums() {
+        val taskId = currentTaskId
+        if (taskId <= 0L) return
+        targetAlbumManager.open(taskId)
+    }
+
+    /** Drops in-memory pending moves that point at [removedPath] after the manager removed it. */
+    private suspend fun dropInMemoryMovesTo(removedPath: String) {
+        val dropPaths = TaskTargetAlbumPolicy.inMemoryMovePathsToDrop(
+            pendingMoves = _uiState.value.pendingChanges.mapNotNull { change ->
+                val action = change.action as? SwiperAction.Move ?: return@mapNotNull null
+                change.itemPath to action.targetFolderPath
+            },
+            removedTargetPath = removedPath
+        ).toSet()
+        if (dropPaths.isEmpty()) return
+        val taskId = currentTaskId
+        _uiState.update { currentState ->
+            val remaining = PendingChangePolicy.removeByPaths(
+                currentState.pendingChanges,
+                dropPaths,
+                PendingChange::itemPath
+            )
+            val withSummary = currentState.withPendingChanges(remaining)
+            // The dropped moves return their photos to the to-be-organized queue. If the card was
+            // already past them (queue exhausted / no current item), bring the first one back in
+            // front of the user instead of stranding them behind a "done" panel.
+            val firstDroppedIndex = currentState.allMediaItems
+                .indexOfFirst { it.id in dropPaths }
+            if (firstDroppedIndex != -1 &&
+                (currentState.isSortingComplete || currentState.currentItem == null)
+            ) {
+                withSummary.copy(
+                    currentItem = currentState.allMediaItems[firstDroppedIndex],
+                    currentIndex = firstDroppedIndex,
+                    isSortingComplete = false,
+                    isTaskCompleted = false,
+                    videoPlaybackPosition = 0L,
+                    videoPlaybackSpeed = _defaultVideoSpeed,
+                    isVideoMuted = true
+                )
+            } else {
+                withSummary
+            }
+        }
+        savedStateHandle["pendingChanges"] = _uiState.value.pendingChanges
+            .takeIf { it.isNotEmpty() }
+            ?.let { ArrayList(it) }
+        taskDecisionByPath = taskDecisionByPath - dropPaths
+        taskMoveTargetByPath = taskMoveTargetByPath - dropPaths
+        if (taskId > 0L) {
+            // Serialise with any still-running swipe write so a PENDING_MOVE row for one of the
+            // dropped photos can never land after the deletion, and wait for it to finish before
+            // the progress recount asks the database whether anything is still pending.
+            withTaskStateLock {
+                taskRepository.clearStates(taskId, dropPaths)
+            }
+        }
+        refreshQueueItemStatuses()
+        persistTaskProgress()
+    }
+
+    /** Re-reads the task's target albums after the manager added or removed one. */
+    private fun refreshProjectTargetAlbums() {
+        val taskId = currentTaskId
+        viewModelScope.launch {
+            refreshTaskTargetAlbums(taskId)
+            refreshQueueItemStatuses()
+        }
+    }
+
     fun showForgetMediaInFolderDialog() {
         viewModelScope.launch {
             val foldersWithHistory = mediaRepository.getFoldersWithProcessedMedia()
@@ -3940,10 +4148,18 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             mediaRepository.createNewFolder(newFolderName, parentPath).onSuccess { newFolderPath ->
                 lastUsedTargetPath = parentPath
-                newlyAddedTargetFolders.update { it + (newFolderPath to newFolderName) }
-                sessionHiddenTargetFolders.update { it - newFolderPath }
-                // Fix 3: creating the folder again is an explicit "I want it here" signal.
-                preferencesRepository.unhideQuickBarFolder(newFolderPath)
+                val taskId = currentTaskId
+                if (taskId > 0L) {
+                    // Task mode: the project's Room-backed target list is the quick bar, so a
+                    // folder created here becomes a project target album right away.
+                    taskRepository.addTargetAlbum(taskId, newFolderPath, newFolderName)
+                    refreshTaskTargetAlbums(taskId)
+                } else {
+                    newlyAddedTargetFolders.update { it + (newFolderPath to newFolderName) }
+                    sessionHiddenTargetFolders.update { it - newFolderPath }
+                    // Fix 3: creating the folder again is an explicit "I want it here" signal.
+                    preferencesRepository.unhideQuickBarFolder(newFolderPath)
+                }
                 folderUpdateEventBus.post(FolderUpdateEvent.FolderAdded(newFolderPath, newFolderName))
 
                 if (addToFavorites) {
@@ -3964,10 +4180,16 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             lastUsedTargetPath = path
             val name = mediaRepository.getFolderNames(setOf(path))[path] ?: path.substringAfterLast('/')
-            newlyAddedTargetFolders.update { it + (path to name) }
-            sessionHiddenTargetFolders.update { it - path }
-            // Fix 3: importing the folder again clears the persisted "removed by hand" mark.
-            preferencesRepository.unhideQuickBarFolder(path)
+            val taskId = currentTaskId
+            if (taskId > 0L) {
+                taskRepository.addTargetAlbum(taskId, path, name)
+                refreshTaskTargetAlbums(taskId)
+            } else {
+                newlyAddedTargetFolders.update { it + (path to name) }
+                sessionHiddenTargetFolders.update { it - path }
+                // Fix 3: importing the folder again clears the persisted "removed by hand" mark.
+                preferencesRepository.unhideQuickBarFolder(path)
+            }
             folderUpdateEventBus.post(FolderUpdateEvent.FolderAdded(path, name))
 
             if (addToFavorites) {
@@ -4001,6 +4223,13 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             fileOperationsHelper.renameFolder(oldPath, newName).onSuccess { newPath ->
                 preferencesRepository.updateFolderPath(oldPath, newPath)
+                val taskId = currentTaskId
+                if (taskId > 0L) {
+                    // Keep the project's target-album list and its queued PENDING_MOVE rows in
+                    // step with the renamed folder in one transaction.
+                    taskRepository.renameTargetAlbum(taskId, oldPath, newPath, newName)
+                    refreshTaskTargetAlbums(taskId)
+                }
                 if (newlyAddedTargetFolders.value.containsKey(oldPath)) {
                     newlyAddedTargetFolders.update { (it - oldPath) + (newPath to newName) }
                 }
@@ -4220,6 +4449,14 @@ class SwiperViewModel @Inject constructor(
      * or re-favourites the folder again.
      */
     fun removeTargetFolder(folderPath: String) {
+        val taskId = currentTaskId
+        if (taskId > 0L) {
+            // Task mode: remove from the project's target list (with the PENDING_MOVE guard
+            // shared with the manager dialog) instead of only hiding a global quick-bar chip.
+            dismissFolderMenu()
+            targetAlbumManager.requestRemovePath(taskId, folderPath)
+            return
+        }
         viewModelScope.launch {
             sessionHiddenTargetFolders.update { it + folderPath }
             newlyAddedTargetFolders.update { it - folderPath }

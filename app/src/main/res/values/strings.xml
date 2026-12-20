@@ -560,6 +560,19 @@
     <string name="task_progress_numbers">%1$d / %2$d processed</string>
     <string name="task_progress_percent">%1$d%%</string>
     <string name="task_album_count">%1$d albums</string>
+    <string name="task_target_album_count">%1$d target albums</string>
+    <string name="manage_target_albums_title">Manage target albums</string>
+    <string name="manage_target_albums_desc">Albums offered by this project\'s quick move bar while organizing</string>
+    <string name="target_albums_empty">No target albums yet. Tap "Add target folder" below to pick one.</string>
+    <string name="target_album_pending_move_badge">%1$d photo(s) queued to move here</string>
+    <string name="target_album_remove_action">Remove target album</string>
+    <string name="target_album_remove_pending_title">Photos are still queued here</string>
+    <string name="target_album_remove_pending_body">%1$d photo(s) are queued to move into "%2$s" and have not been applied yet. Removing this target album cancels those queued moves and sends the photos back to your to-do queue; the folder itself is not deleted. Continue?</string>
+    <string name="target_album_remove_confirm">Remove and return photos</string>
+    <string name="target_album_added_toast">Target album "%1$s" added</string>
+    <string name="target_album_already_exists">"%1$s" is already a target album of this project</string>
+    <string name="target_album_removed_toast">Target album "%1$s" removed</string>
+    <string name="target_album_not_in_project">That album is not a target album of this project</string>
     <string name="task_last_opened">Last organized %1$s</string>
     <string name="task_never_opened">Never opened</string>
     <string name="task_status_active">In progress</string>
@@ -817,8 +830,5 @@
     <string name="onboarding_badge_no_prompts">Smooth Batching</string>
     <string name="onboarding_badge_local_index">Full Local Index</string>
 </resources>
-
-
-
 
 

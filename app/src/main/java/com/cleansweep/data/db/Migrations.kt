@@ -100,5 +100,36 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/**
+ * Version 3 -> 4.
+ *
+ * Adds `task_target_albums` (one row per project target album) and
+ * `organization_tasks.targetAlbumsInitialized`, the flag that lets an existing task seed its
+ * target albums once from the global favorites while an intentionally emptied list stays empty.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `organization_tasks` " +
+                "ADD COLUMN `targetAlbumsInitialized` INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `task_target_albums` (" +
+                "`taskId` INTEGER NOT NULL, " +
+                "`path` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, " +
+                "`position` INTEGER NOT NULL, " +
+                "`addedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`taskId`, `path`), " +
+                "FOREIGN KEY(`taskId`) REFERENCES `organization_tasks`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_task_target_albums_taskId` " +
+                "ON `task_target_albums` (`taskId`)"
+        )
+    }
+}
+
 /** Every migration the app ships, in the order Room should be able to run them. */
-val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)

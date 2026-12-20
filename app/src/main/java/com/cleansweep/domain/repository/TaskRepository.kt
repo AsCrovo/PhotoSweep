@@ -19,6 +19,7 @@ package com.cleansweep.domain.repository
 
 import com.cleansweep.data.db.entity.OrganizationTaskEntity
 import com.cleansweep.data.db.entity.TaskMediaStateEntity
+import com.cleansweep.data.db.entity.TaskTargetAlbumEntity
 import com.cleansweep.domain.model.MediaSortOrder
 import kotlinx.coroutines.flow.Flow
 
@@ -73,6 +74,49 @@ interface TaskRepository {
     fun observeStates(taskId: Long): Flow<List<TaskMediaStateEntity>>
 
     suspend fun getDecisionMap(taskId: Long): Map<String, String>
+
+    // ----- per-project target albums -----
+
+    /**
+     * Seeds the task's target albums once from the persisted global target favorites.
+     *
+     * A project created before target albums became a per-project list has no rows yet; its first
+     * open keeps the quick bar it always had. The persisted initialization flag means an
+     * intentionally emptied list stays empty instead of being re-seeded on every launch.
+     */
+    suspend fun ensureTargetAlbumsInitialized(taskId: Long)
+
+    fun observeTargetAlbums(taskId: Long): Flow<List<TaskTargetAlbumEntity>>
+
+    suspend fun getTargetAlbums(taskId: Long): List<TaskTargetAlbumEntity>
+
+    /**
+     * Adds [path] as a target album of [taskId] unless the task already has it.
+     *
+     * @return true when a new row was written; false when the task does not exist, the path is
+     *   blank, or the path is already one of the task's target albums.
+     */
+    suspend fun addTargetAlbum(taskId: Long, path: String, name: String): Boolean
+
+    /**
+     * Removes [path] from the task's target albums and drops any `PENDING_MOVE` rows pointing at it.
+     *
+     * @return number of target rows removed (0 when nothing matched).
+     */
+    suspend fun removeTargetAlbum(taskId: Long, path: String): Int
+
+    /**
+     * Follows a folder rename through the task's target list and queued moves.
+     *
+     * @return number of target rows changed.
+     */
+    suspend fun renameTargetAlbum(taskId: Long, oldPath: String, newPath: String, newName: String): Int
+
+    /** Number of unexecuted move rows of [taskId] queued into [targetPath]. */
+    suspend fun countPendingMovesTo(taskId: Long, targetPath: String): Int
+
+    /** Per-album count of unexecuted move rows of [taskId]. */
+    suspend fun pendingMoveCountsByTarget(taskId: Long): Map<String, Int>
 
     suspend fun saveState(
         taskId: Long,

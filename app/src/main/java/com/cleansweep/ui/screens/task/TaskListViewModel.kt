@@ -17,6 +17,7 @@
 
 package com.cleansweep.ui.screens.task
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,16 +28,21 @@ import com.cleansweep.data.media.MediaStoreChangeObserver
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.TaskBucketPathsCodec
 import com.cleansweep.data.repository.TrashRepository
+import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.domain.task.TaskCompletionPolicy
 import com.cleansweep.domain.task.TaskProgressReconciler
+import com.cleansweep.ui.components.FolderSearchManager
+import com.cleansweep.ui.components.TargetAlbumManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -50,6 +56,8 @@ data class TaskCardUi(
     val title: String,
     val albumNames: List<String>,
     val albumCount: Int,
+    /** Number of target albums (move destinations) configured for this project. */
+    val targetAlbumCount: Int = 0,
     val sortOrder: MediaSortOrder,
     val processedCount: Int,
     val totalCount: Int,
@@ -112,10 +120,13 @@ data class TaskListUiState(
  */
 @HiltViewModel
 class TaskListViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val taskRepository: TaskRepository,
     private val mediaRepository: MediaRepository,
     private val mediaStoreChangeObserver: MediaStoreChangeObserver,
     private val preferencesRepository: PreferencesRepository,
+    private val folderUpdateEventBus: FolderUpdateEventBus,
+    val folderSearchManager: FolderSearchManager,
     trashRepository: TrashRepository
 ) : ViewModel() {
 
@@ -125,6 +136,37 @@ class TaskListViewModel @Inject constructor(
     /** Badge on the trash entry: how many photos are waiting to be restored or purged. */
     val trashCount: StateFlow<Int> = trashRepository.trashCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Bumped whenever the target-album manager finishes a mutation, so card counts refresh. */
+    private val targetAlbumsRevision = MutableStateFlow(0L)
+
+    /**
+     * Shared "manage target albums" state holder for a project opened from the task list menu.
+     *
+     * Writes go straight to Room; the card list observes `organization_tasks` through
+     * [observeTasks] and re-renders the album count/names from the updated row automatically.
+     */
+    val targetAlbumManager: TargetAlbumManager by lazy {
+        TargetAlbumManager(
+            context = context,
+            taskRepository = taskRepository,
+            mediaRepository = mediaRepository,
+            preferencesRepository = preferencesRepository,
+            folderUpdateEventBus = folderUpdateEventBus,
+            folderSearchManager = folderSearchManager,
+            scope = viewModelScope,
+            onAlbumsChanged = {
+                viewModelScope.launch {
+                    targetAlbumsRevision.update { it + 1L }
+                }
+            }
+        )
+    }
+
+    /** Opens the target-album manager for [taskId] (the card's "manage target albums" action). */
+    fun openTargetAlbumManager(taskId: Long) {
+        targetAlbumManager.open(taskId)
+    }
 
     /** Guards against overlapping recounts when MediaStore fires a burst of changes. */
     private var recountInFlight = false
@@ -253,12 +295,16 @@ class TaskListViewModel @Inject constructor(
 
     private fun observeTasks() {
         viewModelScope.launch {
-            taskRepository.observeAllTasks().collect { tasks ->
+            combine(
+                taskRepository.observeAllTasks(),
+                targetAlbumsRevision
+            ) { tasks, _ -> tasks }.collect { tasks ->
                 // One state read per task: the card needs both numbers, and the "processed" one has
                 // to come from a final decision only (plan A-1).
                 val cards = tasks.map { task ->
                     val states = taskRepository.getStates(task.id)
                     task.toCard(
+                        targetAlbumCount = taskRepository.getTargetAlbums(task.id).size,
                         pendingCount = TaskCompletionPolicy.countPending(states.map { it.decision }),
                         decidedCount = TaskCompletionPolicy.countProcessed(states.map { it.decision })
                     )
@@ -279,6 +325,7 @@ class TaskListViewModel @Inject constructor(
     }
 
     private fun OrganizationTaskEntity.toCard(
+        targetAlbumCount: Int = 0,
         pendingCount: Int = 0,
         decidedCount: Int = 0
     ): TaskCardUi {
@@ -297,6 +344,7 @@ class TaskListViewModel @Inject constructor(
             title = title,
             albumNames = paths.map { path -> File(path).name.ifBlank { path } },
             albumCount = paths.size,
+            targetAlbumCount = targetAlbumCount,
             sortOrder = sortOrderValue,
             processedCount = counts.processed,
             totalCount = counts.total,
