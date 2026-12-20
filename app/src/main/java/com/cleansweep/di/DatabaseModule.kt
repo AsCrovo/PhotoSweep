@@ -53,7 +53,7 @@ object DatabaseModule {
                 // acceptable price for a version mismatch, so the escape hatch now exists only in
                 // debug builds, where a bad schema is the developer's own business.
                 //
-                // Release builds keep the explicit migrations (all 1 -> 3) and fail loudly instead:
+                // Release builds keep the explicit migrations (all 1 -> 4) and fail loudly instead:
                 // an `IllegalStateException` from Room is recoverable, a wiped database is not.
                 if (BuildConfig.DEBUG) {
                     fallbackToDestructiveMigration(dropAllTables = true)
