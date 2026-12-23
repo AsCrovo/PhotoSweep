@@ -25,6 +25,7 @@ import com.cleansweep.data.db.entity.TaskMediaStateEntity
 import com.cleansweep.data.db.entity.TaskTargetAlbumEntity
 import com.cleansweep.data.db.entity.TaskStatus
 import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.task.TaskSourceAlbumPolicy
 import com.cleansweep.domain.repository.TaskRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -72,6 +73,51 @@ class TaskRepositoryImpl @Inject constructor(
 
     override suspend fun changeSortOrder(taskId: Long, sortOrder: MediaSortOrder) {
         dao.updateSortOrder(taskId, sortOrder.name)
+    }
+
+    // ----- per-project organize (source) albums -----
+
+    override suspend fun getSourceAlbums(taskId: Long): List<String> {
+        if (taskId <= 0L) return emptyList()
+        val task = dao.getTaskById(taskId) ?: return emptyList()
+        return TaskBucketPathsCodec.decode(task.bucketPathsJson)
+    }
+
+    override suspend fun addSourceAlbum(taskId: Long, path: String): Boolean {
+        if (taskId <= 0L || path.isBlank()) return false
+        val task = dao.getTaskById(taskId) ?: return false
+        val existing = TaskBucketPathsCodec.decode(task.bucketPathsJson)
+        val normalized = TaskSourceAlbumPolicy.normalizePath(path)
+        if (normalized.isEmpty()) return false
+        if (TaskSourceAlbumPolicy.canAdd(existing, normalized) != TaskSourceAlbumPolicy.AddOutcome.ADDED) {
+            return false
+        }
+        val updated = existing + normalized
+        dao.updateBucketPaths(taskId, TaskBucketPathsCodec.encode(updated))
+        return true
+    }
+
+    override suspend fun removeSourceAlbum(taskId: Long, path: String): Int {
+        if (taskId <= 0L || path.isBlank()) return 0
+        val task = dao.getTaskById(taskId) ?: return 0
+        val existing = TaskBucketPathsCodec.decode(task.bucketPathsJson)
+        val normalized = TaskSourceAlbumPolicy.normalizePath(path)
+        if (normalized.isEmpty()) return 0
+        val remaining = TaskSourceAlbumPolicy.removeAlbum(existing, normalized)
+        if (remaining.size == existing.size) return 0
+        // Drop only this task's own decision rows for photos under the removed album; files on
+        // disk are untouched and stay available to other tasks.
+        val states = dao.getStatesForTask(taskId)
+        val pathsToClear = TaskSourceAlbumPolicy.pathsUnderAlbum(
+            mediaPaths = states.map { it.mediaPath },
+            albumPath = normalized
+        )
+        dao.updateBucketPathsAndClearStates(
+            taskId = taskId,
+            bucketPathsJson = TaskBucketPathsCodec.encode(remaining),
+            mediaPaths = pathsToClear
+        )
+        return pathsToClear.size
     }
 
     override suspend fun setStatus(taskId: Long, status: String) {

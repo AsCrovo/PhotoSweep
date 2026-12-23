@@ -116,6 +116,7 @@ import com.cleansweep.ui.components.BrandAppIcon
 import com.cleansweep.ui.components.ColoredIconBadge
 import com.cleansweep.ui.components.GradientProgressBar
 import com.cleansweep.ui.components.SemanticTagPill
+import com.cleansweep.ui.components.SourceAlbumManagerHost
 import com.cleansweep.ui.components.TargetAlbumManagerHost
 import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
@@ -311,6 +312,10 @@ fun TaskListScreen(
                                     cardMenuForId = null
                                     viewModel.openTargetAlbumManager(card.taskId)
                                 },
+                                onManageSourceAlbums = {
+                                    cardMenuForId = null
+                                    viewModel.openSourceAlbumManager(card.taskId)
+                                },
                                 onRename = {
                                     cardMenuForId = null
                                     viewModel.showRenameDialog(card)
@@ -371,6 +376,7 @@ fun TaskListScreen(
         )
     }
     TargetAlbumManagerHost(manager = viewModel.targetAlbumManager)
+    SourceAlbumManagerHost(manager = viewModel.sourceAlbumManager)
 
     uiState.deleteTarget?.let { target ->
         AppDialog(
@@ -744,6 +750,7 @@ private fun TaskCard(
     onClick: () -> Unit,
     onContinue: () -> Unit,
     onManageTargetAlbums: () -> Unit,
+    onManageSourceAlbums: () -> Unit,
     onRename: () -> Unit,
     onChangeSort: () -> Unit,
     onReset: () -> Unit,
@@ -872,9 +879,24 @@ private fun TaskCard(
                     }
                     AppDropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.task_action_continue)) },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (card.isCompleted && !card.isArchived) {
+                                            R.string.task_action_browse_completed
+                                        } else {
+                                            R.string.task_action_continue
+                                        }
+                                    )
+                                )
+                            },
                             leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
                             onClick = onContinue
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.manage_source_albums_title)) },
+                            leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
+                            onClick = onManageSourceAlbums
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.manage_target_albums_title)) },

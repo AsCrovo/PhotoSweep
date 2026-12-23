@@ -58,6 +58,34 @@ interface OrganizationTaskDao {
     @Query("UPDATE organization_tasks SET sortOrder = :sortOrder, updatedAt = :updatedAt WHERE id = :taskId")
     suspend fun updateSortOrder(taskId: Long, sortOrder: String, updatedAt: Long = System.currentTimeMillis())
 
+    /** Replaces the organize-album list (source albums) of a task. */
+    @Query("UPDATE organization_tasks SET bucketPathsJson = :bucketPathsJson, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateBucketPaths(
+        taskId: Long,
+        bucketPathsJson: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    /**
+     * Shrinks a task's organize scope and drops that task's own decision rows for the removed
+     * album's photos in one transaction.
+     *
+     * Only `task_media_states` rows of this task are touched; nothing on disk is deleted, and
+     * other tasks that happen to scan the same album keep their own records intact.
+     */
+    @Transaction
+    suspend fun updateBucketPathsAndClearStates(
+        taskId: Long,
+        bucketPathsJson: String,
+        mediaPaths: Collection<String>,
+        updatedAt: Long = System.currentTimeMillis()
+    ) {
+        mediaPaths.chunked(MAX_BOUND_PATHS).forEach { chunk ->
+            if (chunk.isNotEmpty()) deleteStates(taskId, chunk)
+        }
+        updateBucketPaths(taskId, bucketPathsJson, updatedAt)
+    }
+
     @Query("UPDATE organization_tasks SET status = :status, updatedAt = :updatedAt WHERE id = :taskId")
     suspend fun updateStatus(taskId: Long, status: String, updatedAt: Long = System.currentTimeMillis())
 
@@ -136,5 +164,10 @@ interface OrganizationTaskDao {
             status = com.cleansweep.data.db.entity.TaskStatus.ACTIVE,
             updatedAt = updatedAt
         )
+    }
+
+    private companion object {
+        /** Conservative SQLite bound-variable chunk for `mediaPath IN (...)`. */
+        const val MAX_BOUND_PATHS = 900
     }
 }

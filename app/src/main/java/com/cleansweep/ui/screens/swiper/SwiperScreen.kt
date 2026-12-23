@@ -120,6 +120,7 @@ import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.domain.model.MediaSortOrder
+import com.cleansweep.domain.task.CompletedTaskReviewPolicy
 import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
@@ -130,6 +131,7 @@ import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.GradientProgressBar
 import com.cleansweep.ui.components.RenameFolderDialog
+import com.cleansweep.ui.components.SourceAlbumManagerHost
 import com.cleansweep.ui.components.TargetAlbumManagerHost
 import com.cleansweep.ui.components.cardHairlineBorder
 import com.cleansweep.ui.components.sortOrderLabelRes
@@ -187,7 +189,9 @@ fun SwiperScreen(
     val scope = rememberCoroutineScope()
 
     BackHandler {
-        if (uiState.isSortingComplete && uiState.pendingChanges.isEmpty()) {
+        if (uiState.isReviewingCompleted) {
+            viewModel.exitCompletedReview()
+        } else if (uiState.isSortingComplete && uiState.pendingChanges.isEmpty()) {
             onNavigateUpAndReset()
         } else {
             viewModel.onNavigateUp()
@@ -484,6 +488,14 @@ fun SwiperScreen(
                                 ) {
                                     if (uiState.taskId > 0L) {
                                         DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.manage_source_albums_title)) },
+                                            leadingIcon = { Icon(Icons.Default.PhotoLibrary, null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                viewModel.openManageSourceAlbums()
+                                            }
+                                        )
+                                        DropdownMenuItem(
                                             text = { Text(stringResource(R.string.manage_target_albums_title)) },
                                             leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
                                             onClick = {
@@ -534,6 +546,18 @@ fun SwiperScreen(
                 when {
                     uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                     uiState.error != null -> ErrorMessage(message = uiState.error!!, onRetry = { viewModel.retryLoad() })
+                    uiState.isReviewingCompleted && uiState.currentItem != null -> {
+                        CompletedReviewViewer(
+                            uiState = uiState,
+                            exoPlayer = exoPlayer,
+                            imageLoader = viewModel.imageLoader,
+                            gifImageLoader = viewModel.gifImageLoader,
+                            onPrevious = { viewModel.stepCompletedReview(-1) },
+                            onNext = { viewModel.stepCompletedReview(1) },
+                            onOpenJumpSheet = viewModel::showQueueJump,
+                            onExit = viewModel::exitCompletedReview
+                        )
+                    }
                     uiState.currentItem != null -> {
                         if (isExpandedScreen) {
                             Row(modifier = Modifier.fillMaxSize()) {
@@ -688,13 +712,16 @@ fun SwiperScreen(
                     uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
                         val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
                         if (uiState.taskId > 0L) {
-                            // A task run ends on its own screen: the user goes back to the to-do list and
-                            // the task is already stored as COMPLETED, so no "start over" buttons here.
+                            // A task run ends on its own screen. Opening a finished task must never
+                            // require resetting progress: the panel offers read-only entries into
+                            // the kept / processed / all / skipped photos through the jump sheet.
                             TaskCompletedPanel(
                                 taskTitle = uiState.taskTitle,
                                 processedCount = uiState.processedCount,
                                 totalCount = uiState.totalCount,
                                 skippedCount = uiState.sessionSkippedMediaIds.size,
+                                summary = uiState.completedReviewSummary,
+                                onBrowse = viewModel::startCompletedReview,
                                 onReviewSkipped = viewModel::reviewSkippedItems,
                                 onBackToTaskList = onNavigateUp,
                                 onClose = { (appContext as? Activity)?.finish() }
@@ -811,6 +838,7 @@ fun SwiperScreen(
                 onRemove = viewModel::removeTargetFolder
             )
             TargetAlbumManagerHost(manager = viewModel.targetAlbumManager)
+            SourceAlbumManagerHost(manager = viewModel.sourceAlbumManager)
             MediaItemContextMenu(
                 isVisible = uiState.showMediaItemMenu,
                 menuOffset = uiState.mediaItemMenuOffset,
@@ -2900,8 +2928,152 @@ private fun ErrorMessage(message: String, onRetry: () -> Unit) {
     }
 }
 /**
+ * Read-only photo viewer used while looking back at a task that is already completed.
+ *
+ * Deliberately *not* the swipe deck: no swipe gesture, no keep/delete/move action bar, and no
+ * pending-change path is reachable from here, so browsing a finished task can never rewrite its
+ * decisions or progress. The user can step through photos, open the search/jump sheet (its status
+ * filter was preset by the entry they tapped) or go back to the completion panel.
+ */
+@Composable
+private fun CompletedReviewViewer(
+    uiState: SwiperUiState,
+    exoPlayer: ExoPlayer,
+    imageLoader: ImageLoader,
+    gifImageLoader: ImageLoader,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onOpenJumpSheet: () -> Unit,
+    onExit: () -> Unit
+) {
+    val item = uiState.currentItem ?: return
+    val hasPrevious = uiState.currentIndex > 0
+    val hasNext = uiState.currentIndex < uiState.allMediaItems.lastIndex
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.task_completed_browse_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.task_completed_browse_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = onExit) {
+                    Text(stringResource(R.string.back_to_task_list))
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (isAmoled) Color(0xFF040609) else MaterialTheme.colorScheme.surfaceContainerLowest),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.isVideo) {
+                VideoPlayer(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
+            } else {
+                val loader = if (item.mimeType == "image/gif") gifImageLoader else imageLoader
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(item.uri).crossfade(true).build(),
+                    imageLoader = loader,
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+            border = cardHairlineBorder(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                IconButton(onClick = onPrevious, enabled = hasPrevious) {
+                    Icon(
+                        imageVector = Icons.Default.ChevronLeft,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.queue_result_index,
+                            uiState.currentIndex + 1,
+                            uiState.allMediaItems.size
+                        ),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                FilledTonalButton(onClick = onOpenJumpSheet, shape = CircleShape) {
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.queue_jump_open), maxLines = 1)
+                }
+                IconButton(onClick = onNext, enabled = hasNext) {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * End-of-task screen for a to-do list run: congratulates the user, offers to review skipped photos
- * and sends them back to the task list, where the task now sits under "completed".
+ * and lets them look back at the kept / processed / all photos without resetting the task.
  */
 @Composable
 private fun TaskCompletedPanel(
@@ -2909,6 +3081,8 @@ private fun TaskCompletedPanel(
     processedCount: Int,
     totalCount: Int,
     skippedCount: Int,
+    summary: CompletedTaskReviewPolicy.ReviewSummary,
+    onBrowse: (CompletedTaskReviewPolicy.ReviewMode) -> Unit,
     onReviewSkipped: () -> Unit,
     onBackToTaskList: () -> Unit,
     onClose: () -> Unit
@@ -2916,6 +3090,7 @@ private fun TaskCompletedPanel(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -2971,6 +3146,59 @@ private fun TaskCompletedPanel(
             )
         }
         Spacer(modifier = Modifier.height(32.dp))
+        // Read-only entries into the photos of the finished task: these are what make a completed
+        // task viewable without resetting progress.
+        val options = CompletedTaskReviewPolicy.optionsFor(summary).filterNot {
+            // Skipped photos have their own dedicated entry below that also lets the user decide
+            // them again; the read-only browser does not need a duplicate for them.
+            it.mode == CompletedTaskReviewPolicy.ReviewMode.SKIPPED
+        }
+        options.forEach { option ->
+            val labelRes = when (option.mode) {
+                CompletedTaskReviewPolicy.ReviewMode.KEPT -> R.string.task_completed_review_kept
+                CompletedTaskReviewPolicy.ReviewMode.PROCESSED -> R.string.task_completed_review_processed
+                CompletedTaskReviewPolicy.ReviewMode.ALL -> R.string.task_completed_review_all
+                CompletedTaskReviewPolicy.ReviewMode.SKIPPED -> return@forEach
+            }
+            if (option.mode == CompletedTaskReviewPolicy.ReviewMode.ALL) {
+                Button(
+                    onClick = { onBrowse(option.mode) },
+                    enabled = option.enabled,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .height(50.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(labelRes, option.count))
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = { onBrowse(option.mode) },
+                    enabled = option.enabled,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .height(46.dp)
+                ) {
+                    Text(stringResource(labelRes, option.count))
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.task_completed_browse_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+        )
         if (skippedCount > 0) {
             Button(
                 onClick = onReviewSkipped,

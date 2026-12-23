@@ -48,6 +48,33 @@ interface TaskRepository {
 
     suspend fun changeSortOrder(taskId: Long, sortOrder: MediaSortOrder)
 
+    // ----- per-project organize (source) albums -----
+
+    /**
+     * Appends [path] to the task's organize albums (the folders the task scans and organizes).
+     *
+     * Only the task's own scope record changes; no photo or folder on disk is touched.
+     *
+     * @return true when the album was newly added; false when the task does not exist, the path
+     *   is blank or it was already one of the task's organize albums.
+     */
+    suspend fun addSourceAlbum(taskId: Long, path: String): Boolean
+
+    /**
+     * Removes [path] from the task's organize albums and drops the task's own decision rows whose
+     * photo belongs to that album (including queued `PENDING_*` swipes).
+     *
+     * The folder and its photos on disk are never deleted: this only shrinks the task's scope.
+     *
+     * @return number of task decision rows that belonged to the removed album; the album itself
+     *   was present when either a row was removed or it was in the task's list (see
+     *   [getSourceAlbums]).
+     */
+    suspend fun removeSourceAlbum(taskId: Long, path: String): Int
+
+    /** Decoded organize-album paths of [taskId], empty when the task does not exist. */
+    suspend fun getSourceAlbums(taskId: Long): List<String>
+
     suspend fun setStatus(taskId: Long, status: String)
 
     suspend fun archiveTask(taskId: Long)

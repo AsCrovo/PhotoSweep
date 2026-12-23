@@ -560,9 +560,9 @@
     <string name="task_progress_numbers">%1$d / %2$d processed</string>
     <string name="task_progress_percent">%1$d%%</string>
     <string name="task_album_count">%1$d albums</string>
-    <string name="task_target_album_count">%1$d target albums</string>
-    <string name="manage_target_albums_title">Manage target albums</string>
-    <string name="manage_target_albums_desc">Albums offered by this project\'s quick move bar while organizing</string>
+    <string name="task_target_album_count">%1$d move target albums</string>
+    <string name="manage_target_albums_title">Manage move target albums</string>
+    <string name="manage_target_albums_desc">Albums offered by this project\'s quick move bar as move destinations while organizing. They do not decide which albums the task scans.</string>
     <string name="target_albums_empty">No target albums yet. Tap "Add target folder" below to pick one.</string>
     <string name="target_album_pending_move_badge">%1$d photo(s) queued to move here</string>
     <string name="target_album_remove_action">Remove target album</string>
@@ -573,6 +573,30 @@
     <string name="target_album_already_exists">"%1$s" is already a target album of this project</string>
     <string name="target_album_removed_toast">Target album "%1$s" removed</string>
     <string name="target_album_not_in_project">That album is not a target album of this project</string>
+    <!-- Organize (source) albums: what the task scans, kept clearly separate from move targets -->
+    <string name="manage_source_albums_title">Manage organize albums</string>
+    <string name="manage_source_albums_desc">Source albums this task scans and organizes. Removing one only shrinks this task\'s to-do scope - photos on your device are never deleted.</string>
+    <string name="source_albums_empty">No organize albums in this task.</string>
+    <string name="source_album_add_action">Add organize album</string>
+    <string name="source_album_add_dialog_title">Add organize album</string>
+    <string name="source_album_remove_action">Remove organize album</string>
+    <string name="source_album_pending_badge">%1$d photo(s) with unapplied swipes</string>
+    <string name="source_album_pending_confirm_title">%1$d unapplied queued changes</string>
+    <string name="source_album_pending_confirm_body">Photos under "%2$s" still have %1$d queued swipe(s) waiting to be applied. Removing this source album from the task discards those queued actions and returns them to the task record; the files and the folder on your device are never deleted. Continue?</string>
+    <string name="source_album_pending_confirm_action">Remove and discard queued changes</string>
+    <string name="source_album_keep_one_toast">Keep at least one organize album</string>
+    <string name="source_album_added_toast">Organize album "%1$s" added</string>
+    <string name="source_album_added_reactivated_toast">Organize album "%1$s" added - the task is active again</string>
+    <string name="source_album_already_exists">"%1$s" is already an organize album of this project</string>
+    <string name="source_album_removed_toast">Organize album "%1$s" removed</string>
+    <string name="source_album_photo_count_badge">%1$d photo(s) in album</string>
+    <string name="source_album_decided_count_badge">%1$d decided</string>
+    <string name="task_action_browse_completed">Browse photos</string>
+    <string name="task_completed_browse_title">All set - you can still look back</string>
+    <string name="task_completed_review_kept">View kept (%1$d)</string>
+    <string name="task_completed_review_processed">View processed (%1$d)</string>
+    <string name="task_completed_review_all">View all (%1$d)</string>
+    <string name="task_completed_browse_hint">Opening photos never changes your progress.</string>
     <string name="task_last_opened">Last organized %1$s</string>
     <string name="task_never_opened">Never opened</string>
     <string name="task_status_active">In progress</string>
@@ -830,5 +854,3 @@
     <string name="onboarding_badge_no_prompts">Smooth Batching</string>
     <string name="onboarding_badge_local_index">Full Local Index</string>
 </resources>
-
-

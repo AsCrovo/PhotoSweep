@@ -93,12 +93,15 @@ import com.cleansweep.domain.swiper.SkipMergePolicy
 import com.cleansweep.domain.swiper.SwipePersistencePolicy
 import com.cleansweep.domain.sync.QueueSyncInput
 import com.cleansweep.domain.sync.TaskQueueSyncEngine
+import com.cleansweep.domain.task.CompletedTaskReviewPolicy
 import com.cleansweep.domain.task.TaskCompletionPolicy
+import com.cleansweep.domain.task.TaskSourceAlbumPolicy
 import com.cleansweep.domain.task.TaskTargetAlbumPolicy
 import com.cleansweep.domain.trace.AcgTraceIntentContract
 import com.cleansweep.domain.trace.AcgTraceIntentFactory
 import com.cleansweep.domain.trace.AcgTraceTargetResolver
 import com.cleansweep.ui.components.FolderSearchManager
+import com.cleansweep.ui.components.SourceAlbumManager
 import com.cleansweep.ui.components.TargetAlbumManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -247,6 +250,13 @@ data class SwiperUiState(
     val processedCount: Int = 0,
     val totalCount: Int = 0,
     val isTaskCompleted: Boolean = false,
+    /**
+     * True while the user is looking back at the photos of an already completed task.
+     *
+     * Browsing is read-only: swipes are ignored and no progress write runs, so revisiting the
+     * kept / processed / all photos of a finished task never resets or mutates it.
+     */
+    val isReviewingCompleted: Boolean = false,
     val showSortOrderMenu: Boolean = false,
 
 
@@ -339,6 +349,13 @@ data class SwiperUiState(
     /** 1-based position of the card in front of the user, for the top progress bar. */
     val currentPositionOneBased: Int
         get() = if (allMediaItems.isEmpty()) 0 else currentIndex + 1
+
+    /** Summary of the completed queue used by the completed panel's browse entries. */
+    val completedReviewSummary: CompletedTaskReviewPolicy.ReviewSummary
+        get() = CompletedTaskReviewPolicy.summarize(
+            queuePaths = allMediaItems.map { it.id },
+            statusByPath = itemStatusByPath
+        )
 }
 
 // Helper for pre-processing summary lists to avoid code duplication
@@ -406,6 +423,28 @@ class SwiperViewModel @Inject constructor(
                 }
                 refreshProjectTargetAlbums()
             }
+        )
+    }
+
+    /**
+     * Shared "manage organize albums" state holder for the open project.
+     *
+     * Deliberately a sibling of [targetAlbumManager], not a replacement: organize albums decide
+     * what the task scans, target albums only decide where the quick move bar moves photos to.
+     * Any scope mutation reloads the queue from the updated Room scope so added/removed albums take
+     * effect immediately with the task's own sort order.
+     */
+    val sourceAlbumManager: SourceAlbumManager by lazy {
+        SourceAlbumManager(
+            context = context,
+            taskRepository = taskRepository,
+            mediaRepository = mediaRepository,
+            folderUpdateEventBus = folderUpdateEventBus,
+            folderSearchManager = folderSearchManager,
+            scope = viewModelScope,
+            pendingPathsProvider = { _uiState.value.pendingChanges.map { it.itemPath } },
+            withStateWriteLock = { block -> withTaskStateLock { block() } },
+            onScopeChanged = { change -> handleSourceAlbumScopeChanged(change) }
         )
     }
 
@@ -511,6 +550,8 @@ class SwiperViewModel @Inject constructor(
 
     // ----- Phase 2: the organizing task this session belongs to -----
     private var currentTaskId: Long = 0L
+    /** Stored status of the open task, mirrored so the swiper never demotes an archived task. */
+    private var currentTaskStoredStatus: String = TaskStatus.ACTIVE
     /** Paths this task already decided on, mirrored from the database at load time. */
     private var taskDecidedPaths: Set<String> = emptySet()
     /**
@@ -1051,6 +1092,107 @@ class SwiperViewModel @Inject constructor(
     }
 
     /**
+     * Opens the read-only photo browser for an already completed task.
+     *
+     * This is the fix for "a finished task can no longer be opened without resetting it": the
+     * completed panel offers kept / processed / all / skipped entries. Each one presets the jump
+     * sheet's status filter, lands on the first matching photo and marks the session as reviewing,
+     * so the user can look through every photo without any swipe mutating the task or its progress.
+     */
+    fun startCompletedReview(mode: CompletedTaskReviewPolicy.ReviewMode) {
+        val state = _uiState.value
+        if (state.allMediaItems.isEmpty()) return
+        val filters = CompletedTaskReviewPolicy.filterFor(mode)
+        val firstMatchIndex = state.allMediaItems.indexOfFirst { item ->
+            val status = state.itemStatusByPath[item.id]
+            filters.isEmpty() || filters.any { it.matches(status) }
+        }
+        val targetIndex = if (firstMatchIndex == -1) 0 else firstMatchIndex
+        _uiState.update {
+            it.copy(
+                isReviewingCompleted = true,
+                currentIndex = targetIndex,
+                currentItem = it.allMediaItems.getOrNull(targetIndex),
+                isSortingComplete = false,
+                isTaskCompleted = true,
+                queueJumpQuery = "",
+                queueJumpSelectedDate = null,
+                queueJumpDateRange = null,
+                queueJumpOnlyExternalNew = false,
+                queueJumpStatusFilters = filters,
+                showQueueJumpSheet = true,
+                showSummarySheet = false,
+                error = null,
+                videoPlaybackPosition = 0L,
+                videoPlaybackSpeed = _defaultVideoSpeed,
+                isVideoMuted = true,
+                isCurrentItemPendingConversion = false
+            ).withDerivedConversionFlag()
+        }
+    }
+
+    /** Leaves the read-only completed-task browser and returns to the completion panel. */
+    fun exitCompletedReview() {
+        if (!_uiState.value.isReviewingCompleted) return
+        _uiState.update {
+            it.copy(
+                isReviewingCompleted = false,
+                isSortingComplete = true,
+                currentItem = null,
+                isTaskCompleted = true,
+                showQueueJumpSheet = false,
+                queueJumpQuery = "",
+                queueJumpSelectedDate = null,
+                queueJumpDateRange = null,
+                queueJumpStatusFilters = emptySet(),
+                queueJumpOnlyExternalNew = false,
+                showSummarySheet = false
+            )
+        }
+        // External changes were ignored while reviewing (read-only); reconcile once back on the
+        // completion panel so new or vanished photos are picked up now.
+        requestExternalSync()
+    }
+
+    /**
+     * Jumps to the next/previous photo while reviewing a completed task.
+     *
+     * Read-only navigation: never writes the task's anchor or progress, and never touches the
+     * pending batch (which is empty in review mode).
+     */
+    fun stepCompletedReview(delta: Int) {
+        val state = _uiState.value
+        if (!state.isReviewingCompleted || state.allMediaItems.isEmpty()) return
+        val filters = state.queueJumpStatusFilters
+        // Step within the slice the user picked (kept / processed / all): an empty filter set is
+        // "all photos", any non-empty set walks only the photos whose status maps into it.
+        val step = if (delta >= 0) 1 else -1
+        var cursor = state.currentIndex + step
+        var next = -1
+        while (cursor in state.allMediaItems.indices) {
+            val item = state.allMediaItems[cursor]
+            val status = state.itemStatusByPath[item.id]
+            if (filters.isEmpty() || filters.any { it.matches(status) }) {
+                next = cursor
+                break
+            }
+            cursor += step
+        }
+        if (next == -1 || next == state.currentIndex) return
+        _uiState.update {
+            it.copy(
+                currentIndex = next,
+                currentItem = it.allMediaItems.getOrNull(next),
+                isSortingComplete = false,
+                videoPlaybackPosition = 0L,
+                videoPlaybackSpeed = _defaultVideoSpeed,
+                isVideoMuted = true,
+                isCurrentItemPendingConversion = false
+            ).withDerivedConversionFlag()
+        }
+    }
+
+    /**
      * Loads (or reloads) the organizing task [taskId] and builds the swiper queue from it.
      *
      * Repeated calls for the same task are ignored while a queue is already present, which
@@ -1087,6 +1229,9 @@ class SwiperViewModel @Inject constructor(
         val state = _uiState.value
         // Nothing to reconcile yet, or the reconciliation is already running.
         if (syncInFlight || state.isLoading || bucketIds.isEmpty()) return
+        // The read-only review of a finished task must not be interrupted by a background sync
+        // flipping it back onto the completion panel; the queue is reloaded when review exits.
+        if (state.isReviewingCompleted) return
         syncInFlight = true
         try {
             val latest = mutableListOf<MediaItem>()
@@ -1294,7 +1439,14 @@ class SwiperViewModel @Inject constructor(
                     currentIndex = 0,
                     currentItem = null,
                     isSortingComplete = false,
-                    isTaskCompleted = false
+                    isTaskCompleted = false,
+                    isReviewingCompleted = false,
+                    showQueueJumpSheet = false,
+                    queueJumpStatusFilters = emptySet(),
+                    queueJumpQuery = "",
+                    queueJumpSelectedDate = null,
+                    queueJumpDateRange = null,
+                    queueJumpOnlyExternalNew = false
                 )
             }
 
@@ -1315,6 +1467,7 @@ class SwiperViewModel @Inject constructor(
 
                 // ----- Resolve the task: albums, order, anchor and already made decisions -----
                 val task: OrganizationTaskEntity? = if (taskId > 0L) taskRepository.getTask(taskId) else null
+                currentTaskStoredStatus = task?.status ?: TaskStatus.ACTIVE
                 val sortOrder = task?.sortOrderValue ?: MediaSortOrder.DATE_MODIFIED_DESC
                 val anchorPath = task?.anchorMediaPath
                 restoredAnchorPath = anchorPath
@@ -1369,6 +1522,8 @@ class SwiperViewModel @Inject constructor(
                         sortOrder = sortOrder,
                         processedCount = task?.processedCount ?: 0,
                         totalCount = task?.totalCount ?: 0,
+                        isTaskCompleted = task?.status == TaskStatus.COMPLETED,
+                        isReviewingCompleted = false,
                         sessionSkippedMediaIds = restoredSkips,
                         // The "NEW" badge survives a relaunch: the flag lives on the task state row.
                         newExternalPaths = states
@@ -1461,7 +1616,8 @@ class SwiperViewModel @Inject constructor(
                                         currentItem = null,
                                         allMediaItems = queued,
                                         totalCount = queued.size,
-                                        isTaskCompleted = finished
+                                        isTaskCompleted = finished,
+                                        isReviewingCompleted = false
                                     )
                                 }
                                 if (finished && taskId > 0L) {
@@ -1684,7 +1840,8 @@ class SwiperViewModel @Inject constructor(
                     recoveredMissingMoveTargetCount = result.missingMoveTargetCount,
                     // A restored batch means there is work left. The summary sheet is where the user
                     // confirms it, but opening it unasked would hide the queue behind a sheet.
-                    isTaskCompleted = false
+                    isTaskCompleted = false,
+                    isReviewingCompleted = false
                 )
             }
             savedStateHandle["pendingChanges"] = ArrayList(_uiState.value.pendingChanges)
@@ -1811,6 +1968,10 @@ class SwiperViewModel @Inject constructor(
     }
 
     private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false) {
+        // A completed task opened for review is read-only: swiping, keeping, deleting or moving a
+        // photo must never rewrite the task's decisions or progress. Closing the review and
+        // resetting the task explicitly are the only ways to change it.
+        if (_uiState.value.isReviewingCompleted) return
         change?.let { coilPreloader.preload(listOf(it.item)) }
         prewarmNextImages()
         // Captured before the queue advances: this is the photo that "skip" sets aside.
@@ -2072,13 +2233,14 @@ class SwiperViewModel @Inject constructor(
             val firstUnprocessedIndex = currentState.allMediaItems
                 .indexOfFirst { it.id !in stillSettled && it.id !in taskDecidedPaths }
 
-            if (firstUnprocessedIndex != -1) {
-                nextState.copy(
-                    sessionSkippedMediaIds = emptySet(),
-                    currentItem = currentState.allMediaItems[firstUnprocessedIndex],
-                    currentIndex = firstUnprocessedIndex,
-                    isSortingComplete = false,
-                    videoPlaybackPosition = 0L,
+                if (firstUnprocessedIndex != -1) {
+                    nextState.copy(
+                        sessionSkippedMediaIds = emptySet(),
+                        currentItem = currentState.allMediaItems[firstUnprocessedIndex],
+                        currentIndex = firstUnprocessedIndex,
+                        isSortingComplete = false,
+                        isReviewingCompleted = false,
+                        videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true
                 )
@@ -2116,6 +2278,9 @@ class SwiperViewModel @Inject constructor(
     private fun persistTaskProgress(completed: Boolean = false) {
         val taskId = currentTaskId
         if (taskId <= 0L) return
+        // Read-only review of a finished task must never rewrite counters or flip its status
+        // back to ACTIVE because a jump cleared `isSortingComplete`.
+        if (_uiState.value.isReviewingCompleted) return
         val state = _uiState.value
         val anchor = state.currentItem?.id ?: state.allMediaItems.lastOrNull()?.id
         val total = state.allMediaItems.size.takeIf { it > 0 } ?: state.totalCount
@@ -2148,7 +2313,7 @@ class SwiperViewModel @Inject constructor(
             // A task is only finished when the queue is exhausted *and* nothing is waiting to be
             // applied: reaching the end of the queue with a non-empty batch means the summary sheet is
             // about to ask the user to confirm, not that the work is done.
-            val status = TaskCompletionPolicy.resolveStatus(
+            val resolvedStatus = TaskCompletionPolicy.resolveStatus(
                 isQueueExhausted = state.isSortingComplete,
                 pendingChangeCount = pendingInMemory,
                 storedPendingCount = maxOf(pendingInRoom, pendingMirrored),
@@ -2156,6 +2321,13 @@ class SwiperViewModel @Inject constructor(
                 total = total,
                 forceCompleted = completed
             )
+            // Archiving is the user's own choice, not a progress fact: a completed run of an
+            // archived project must not silently rewrite ARCHIVED into COMPLETED.
+            val status = if (currentTaskStoredStatus == TaskStatus.ARCHIVED) {
+                TaskStatus.ARCHIVED
+            } else {
+                resolvedStatus
+            }
             // When the queue runs out, everything this task can still review is done; show a full bar
             // instead of a gap left by media that had already been organized before the task existed.
             val reportedProcessed = TaskCompletionPolicy.reportedProcessed(processed, total, status)
@@ -2261,7 +2433,7 @@ class SwiperViewModel @Inject constructor(
         preloadJumpTarget(target)
 
         val taskId = currentTaskId
-        if (taskId > 0L) {
+        if (taskId > 0L && !state.isReviewingCompleted) {
             restoredAnchorPath = target.id
             viewModelScope.launch { taskRepository.updateAnchor(taskId, target.id) }
         }
@@ -2295,13 +2467,16 @@ class SwiperViewModel @Inject constructor(
 
     /** Closes the jump/search sheet and forgets its transient filters and text. */
     fun dismissQueueJump() {
+        val reviewing = _uiState.value.isReviewingCompleted
         _uiState.update {
             it.copy(
                 showQueueJumpSheet = false,
                 queueJumpQuery = "",
                 queueJumpSelectedDate = null,
                 queueJumpDateRange = null,
-                queueJumpStatusFilters = emptySet(),
+                // While browsing a completed task the chosen slice (kept / processed / all) is
+                // the review mode itself; keep it so reopening the sheet shows the same slice.
+                queueJumpStatusFilters = if (reviewing) it.queueJumpStatusFilters else emptySet(),
                 queueJumpOnlyExternalNew = false
             )
         }
@@ -2397,12 +2572,14 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun handleSwipeLeft() {
+        if (_uiState.value.isReviewingCompleted) return
         val currentItem = _uiState.value.currentItem ?: return
         val change = PendingChange(currentItem, if (_invertSwipe) SwiperAction.Keep(currentItem) else SwiperAction.Delete(currentItem))
         processAndAdvance(change)
     }
 
     fun handleSwipeRight() {
+        if (_uiState.value.isReviewingCompleted) return
         val currentItem = _uiState.value.currentItem ?: return
         val change = PendingChange(currentItem, if (_invertSwipe) SwiperAction.Delete(currentItem) else SwiperAction.Keep(currentItem))
         processAndAdvance(change)
@@ -2430,12 +2607,14 @@ class SwiperViewModel @Inject constructor(
      * outcomes as buttons, so the decision is queued exactly like the gesture would queue it.
      */
     fun keepCurrentItem() {
+        if (_uiState.value.isReviewingCompleted) return
         val currentItem = _uiState.value.currentItem ?: return
         processAndAdvance(PendingChange(currentItem, SwiperAction.Keep(currentItem)))
     }
 
     /** Fix 5: the explicit "delete" button, mirroring the left-swipe. */
     fun deleteCurrentItem() {
+        if (_uiState.value.isReviewingCompleted) return
         val currentItem = _uiState.value.currentItem ?: return
         processAndAdvance(PendingChange(currentItem, SwiperAction.Delete(currentItem)))
     }
@@ -2453,6 +2632,7 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun handleSkip() {
+        if (_uiState.value.isReviewingCompleted) return
         val currentItem = _uiState.value.currentItem ?: return
         // Fix 9: with keep and skip merged there is no "later" bucket left, so a skip has to end
         // up as a real keep - appended to the changes and counted toward the task progress.
@@ -2464,12 +2644,14 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun moveToFolder(folderPath: String) {
+        if (_uiState.value.isReviewingCompleted) return
         val currentItem = _uiState.value.currentItem ?: return
         val change = PendingChange(currentItem, SwiperAction.Move(currentItem, folderPath))
         processAndAdvance(change)
     }
 
     fun addScreenshotChange(timestampMicros: Long) {
+        if (_uiState.value.isReviewingCompleted) return
         viewModelScope.launch {
             val currentItem = _uiState.value.currentItem ?: return@launch
             if (!currentItem.isVideo || _uiState.value.isCurrentItemPendingConversion) return@launch
@@ -3996,6 +4178,51 @@ class SwiperViewModel @Inject constructor(
         targetAlbumManager.open(taskId)
     }
 
+    /** Opens the shared organize-album (source album) manager for the currently open task. */
+    fun openManageSourceAlbums() {
+        val taskId = currentTaskId
+        if (taskId <= 0L) return
+        sourceAlbumManager.open(taskId)
+    }
+
+    /**
+     * Applies the consequences of an organize-album add/remove to the open swiper.
+     *
+     *  - A removal drops any in-memory pending changes and skipped markers that belonged to the
+     *    removed album (the manager already cleared this task's Room rows in the same pass) and
+     *    then reloads the queue from the shrunk scope.
+     *  - An addition simply reloads the queue: the manager already persisted the album and rewrote
+     *    the task's counters/status, so `loadTaskMedia()` picks up the new photos, lands on the
+     *    first still-unprocessed one and promotes a completed task back to an active session.
+     */
+    private suspend fun handleSourceAlbumScopeChanged(change: SourceAlbumManager.ScopeChange) {
+        if (change.taskId <= 0L || change.taskId != currentTaskId) return
+        if (change.removedAlbumPath != null && change.removedPhotoPaths.isNotEmpty()) {
+            val removed = change.removedPhotoPaths
+            val state = _uiState.value
+            val remainingPending = PendingChangePolicy.removeByPaths(
+                state.pendingChanges,
+                removed,
+                PendingChange::itemPath
+            )
+            _uiState.update { current ->
+                current.withPendingChanges(remainingPending).copy(
+                    sessionSkippedMediaIds = current.sessionSkippedMediaIds - removed
+                )
+            }
+            taskDecidedPaths = taskDecidedPaths - removed
+            taskDecisionByPath = taskDecisionByPath - removed
+            taskMoveTargetByPath = taskMoveTargetByPath - removed
+            sessionProcessedMediaIds.removeAll(removed)
+            savedStateHandle["pendingChanges"] = remainingPending
+                .takeIf { it.isNotEmpty() }
+                ?.let { ArrayList(it) }
+        }
+        // The scope changed: rebuild the queue from Room + the remaining albums with the task's
+        // own sort order. Reload is the single place that also handles a completed -> active task.
+        loadTaskMedia()
+    }
+
     /** Drops in-memory pending moves that point at [removedPath] after the manager removed it. */
     private suspend fun dropInMemoryMovesTo(removedPath: String) {
         val dropPaths = TaskTargetAlbumPolicy.inMemoryMovePathsToDrop(
@@ -4027,6 +4254,7 @@ class SwiperViewModel @Inject constructor(
                     currentIndex = firstDroppedIndex,
                     isSortingComplete = false,
                     isTaskCompleted = false,
+                    isReviewingCompleted = false,
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true
@@ -4469,6 +4697,12 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun onNavigateUp() {
+        // While browsing a finished task's photos, back first returns to the completion panel;
+        // leaving the screen itself is then a second back.
+        if (_uiState.value.isReviewingCompleted) {
+            exitCompletedReview()
+            return
+        }
         logJitSummary()
         if (_uiState.value.pendingChanges.isNotEmpty()) {
             _uiState.update { it.copy(showConfirmExitDialog = true) }
@@ -4685,6 +4919,7 @@ class SwiperViewModel @Inject constructor(
                     currentItem = currentState.allMediaItems[firstSkippedIndex],
                     currentIndex = firstSkippedIndex,
                     isSortingComplete = false,
+                    isReviewingCompleted = false,
                     sessionSkippedMediaIds = emptySet(),
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,

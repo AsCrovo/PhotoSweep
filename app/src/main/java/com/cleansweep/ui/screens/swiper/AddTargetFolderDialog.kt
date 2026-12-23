@@ -95,6 +95,8 @@ fun AddTargetFolderDialog(
     showMoveActions: Boolean = true,
     /** False in project management where the per-task list replaces the global favorites. */
     showFavoritesOption: Boolean = true,
+    /** Dialog heading; defaults to "Add Target Folder" for the move-target flow. */
+    dialogTitle: String? = null,
     onConfirm: (newFolderName: String, addToFavorites: Boolean, alsoMove: Boolean) -> Unit
 ) {
     var newFolderName by remember { mutableStateOf("") }
@@ -191,7 +193,10 @@ fun AddTargetFolderDialog(
                 .widthIn(max = 400.dp)
                 .padding(24.dp)
         ) {
-            Text(stringResource(R.string.add_target_folder), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                dialogTitle ?: stringResource(R.string.add_target_folder),
+                style = MaterialTheme.typography.headlineSmall
+            )
             Spacer(modifier = Modifier.height(16.dp))
             Column(
                 modifier = Modifier.fillMaxWidth(),

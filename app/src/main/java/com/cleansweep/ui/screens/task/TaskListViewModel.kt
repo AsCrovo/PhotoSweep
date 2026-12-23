@@ -35,6 +35,7 @@ import com.cleansweep.domain.repository.TaskRepository
 import com.cleansweep.domain.task.TaskCompletionPolicy
 import com.cleansweep.domain.task.TaskProgressReconciler
 import com.cleansweep.ui.components.FolderSearchManager
+import com.cleansweep.ui.components.SourceAlbumManager
 import com.cleansweep.ui.components.TargetAlbumManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -166,6 +167,37 @@ class TaskListViewModel @Inject constructor(
     /** Opens the target-album manager for [taskId] (the card's "manage target albums" action). */
     fun openTargetAlbumManager(taskId: Long) {
         targetAlbumManager.open(taskId)
+    }
+
+    /**
+     * Shared "manage organize albums" state holder for a project opened from the card menu.
+     *
+     * Separate from [targetAlbumManager] on purpose: organize albums decide what the task scans,
+     * target albums are only move destinations. Adding or removing an organize album rescans the
+     * task's live scope, rewrites its counters/status in Room and the list re-renders from the
+     * observed task row.
+     */
+    val sourceAlbumManager: SourceAlbumManager by lazy {
+        SourceAlbumManager(
+            context = context,
+            taskRepository = taskRepository,
+            mediaRepository = mediaRepository,
+            folderUpdateEventBus = folderUpdateEventBus,
+            folderSearchManager = folderSearchManager,
+            scope = viewModelScope,
+            onScopeChanged = {
+                // The scope recompute writes the task row; bump the revision as well so the card
+                // refreshes even when only the album list/counters moved.
+                viewModelScope.launch {
+                    targetAlbumsRevision.update { it + 1L }
+                }
+            }
+        )
+    }
+
+    /** Opens the organize-album manager for [taskId] (the card's "manage organize albums" action). */
+    fun openSourceAlbumManager(taskId: Long) {
+        sourceAlbumManager.open(taskId)
     }
 
     /** Guards against overlapping recounts when MediaStore fires a burst of changes. */
