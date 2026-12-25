@@ -76,9 +76,12 @@ import com.cleansweep.domain.mover.SettlementFeedbackPolicy
 import com.cleansweep.domain.mover.SettlementPersistencePolicy
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.repository.TaskRepository
+import com.cleansweep.domain.search.FilteredViewSnapshot
 import com.cleansweep.domain.search.PendingStatus
 import com.cleansweep.domain.search.PendingStatusKind
 import com.cleansweep.domain.search.QueueDateRange
+import com.cleansweep.domain.search.QueueFilteredViewPolicy
+import com.cleansweep.domain.search.QueueFilteredViewSpec
 import com.cleansweep.domain.search.QueueItemStatus
 import com.cleansweep.domain.search.QueueSearchHelper
 import com.cleansweep.domain.search.QueueStatusFilter
@@ -286,6 +289,16 @@ data class SwiperUiState(
     /** Whether the sheet hides everything that is not an externally added photo. */
     val queueJumpOnlyExternalNew: Boolean = false,
 
+    // ----- Filtered view ("view only matching") mode -----
+    /** True while the main view traverses only the subset matching [activeFilterSpec]. */
+    val isFilteredViewActive: Boolean = false,
+    /** Canonical filter criteria active in the main view; null when viewing the full queue. */
+    val activeFilterSpec: QueueFilteredViewSpec? = null,
+    /** True when [isFilteredViewActive] is true and no matching photos remain to show. */
+    val isFilteredViewExhausted: Boolean = false,
+    /** Full-queue indices matching [activeFilterSpec] in queue order; empty when inactive. */
+    val filteredIndices: List<Int> = emptyList(),
+
     // Pre-processed lists for Summary Sheet performance
     val toDelete: List<PendingChange> = emptyList(),
     val toKeep: List<PendingChange> = emptyList(),
@@ -356,6 +369,30 @@ data class SwiperUiState(
             queuePaths = allMediaItems.map { it.id },
             statusByPath = itemStatusByPath
         )
+
+    /** Position snapshot inside the active filtered subset, or null when viewing the full queue. */
+    val filteredViewSnapshot: FilteredViewSnapshot?
+        get() = if (isFilteredViewActive) {
+            QueueFilteredViewPolicy.snapshot(filteredIndices, currentIndex)
+        } else {
+            null
+        }
+
+    /** Card peeking behind the current card; honors [filteredIndices] in filtered view mode. */
+    val nextCardItem: MediaItem?
+        get() = if (isFilteredViewActive) {
+            filteredViewSnapshot?.nextQueueIndex()?.let { allMediaItems.getOrNull(it) }
+        } else {
+            allMediaItems.getOrNull(currentIndex + 1)
+        }
+
+    /** Whether a third card exists behind [nextCardItem]; honors [filteredIndices] in filtered view mode. */
+    val hasThirdCardItem: Boolean
+        get() = if (isFilteredViewActive) {
+            filteredViewSnapshot?.hasThirdCard() == true
+        } else {
+            currentIndex + 2 < allMediaItems.size
+        }
 }
 
 // Helper for pre-processing summary lists to avoid code duplication
@@ -1120,6 +1157,10 @@ class SwiperViewModel @Inject constructor(
                 queueJumpDateRange = null,
                 queueJumpOnlyExternalNew = false,
                 queueJumpStatusFilters = filters,
+                isFilteredViewActive = false,
+                activeFilterSpec = null,
+                isFilteredViewExhausted = false,
+                filteredIndices = emptyList(),
                 showQueueJumpSheet = true,
                 showSummarySheet = false,
                 error = null,
@@ -1146,6 +1187,10 @@ class SwiperViewModel @Inject constructor(
                 queueJumpDateRange = null,
                 queueJumpStatusFilters = emptySet(),
                 queueJumpOnlyExternalNew = false,
+                isFilteredViewActive = false,
+                activeFilterSpec = null,
+                isFilteredViewExhausted = false,
+                filteredIndices = emptyList(),
                 showSummarySheet = false
             )
         }
@@ -1163,20 +1208,29 @@ class SwiperViewModel @Inject constructor(
     fun stepCompletedReview(delta: Int) {
         val state = _uiState.value
         if (!state.isReviewingCompleted || state.allMediaItems.isEmpty()) return
-        val filters = state.queueJumpStatusFilters
-        // Step within the slice the user picked (kept / processed / all): an empty filter set is
-        // "all photos", any non-empty set walks only the photos whose status maps into it.
-        val step = if (delta >= 0) 1 else -1
-        var cursor = state.currentIndex + step
-        var next = -1
-        while (cursor in state.allMediaItems.indices) {
-            val item = state.allMediaItems[cursor]
-            val status = state.itemStatusByPath[item.id]
-            if (filters.isEmpty() || filters.any { it.matches(status) }) {
-                next = cursor
-                break
+        val next = if (state.isFilteredViewActive && state.activeFilterSpec != null) {
+            QueueFilteredViewPolicy.stepIndex(
+                matchingIndices = state.filteredIndices,
+                currentIndex = state.currentIndex,
+                delta = delta
+            )
+        } else {
+            val filters = state.queueJumpStatusFilters
+            // Step within the slice the user picked (kept / processed / all): an empty filter set is
+            // "all photos", any non-empty set walks only the photos whose status maps into it.
+            val step = if (delta >= 0) 1 else -1
+            var cursor = state.currentIndex + step
+            var found = -1
+            while (cursor in state.allMediaItems.indices) {
+                val item = state.allMediaItems[cursor]
+                val status = state.itemStatusByPath[item.id]
+                if (filters.isEmpty() || filters.any { it.matches(status) }) {
+                    found = cursor
+                    break
+                }
+                cursor += step
             }
-            cursor += step
+            found
         }
         if (next == -1 || next == state.currentIndex) return
         _uiState.update {
@@ -1184,6 +1238,7 @@ class SwiperViewModel @Inject constructor(
                 currentIndex = next,
                 currentItem = it.allMediaItems.getOrNull(next),
                 isSortingComplete = false,
+                isFilteredViewExhausted = false,
                 videoPlaybackPosition = 0L,
                 videoPlaybackSpeed = _defaultVideoSpeed,
                 isVideoMuted = true,
@@ -1274,8 +1329,8 @@ class SwiperViewModel @Inject constructor(
             restoredNewExternalPaths = newFlags
 
             val allNowDecided = result.queue.isNotEmpty() && result.queue.all { it.id in known }
-            _uiState.update {
-                it.copy(
+            _uiState.update { current ->
+                val base = current.copy(
                     allMediaItems = result.queue,
                     currentIndex = result.currentIndex,
                     currentItem = result.currentItem,
@@ -1285,6 +1340,47 @@ class SwiperViewModel @Inject constructor(
                     isSortingComplete = result.isQueueEmpty || allNowDecided,
                     isTaskCompleted = result.isQueueEmpty || allNowDecided
                 )
+                val spec = current.activeFilterSpec
+                if (current.isFilteredViewActive && spec != null) {
+                    val newStatuses = computeItemStatusByPath(
+                        pendingChanges = base.pendingChanges,
+                        skippedPaths = base.sessionSkippedMediaIds,
+                        folderIdToNameMap = base.folderIdToNameMap
+                    )
+                    val newFiltered = QueueFilteredViewPolicy.matchingIndices(
+                        queue = result.queue,
+                        spec = spec,
+                        statusByPath = newStatuses,
+                        newExternalPaths = newFlags
+                    )
+                    if (result.isQueueEmpty || (allNowDecided && base.pendingChanges.isEmpty())) {
+                        base.copy(
+                            itemStatusByPath = newStatuses,
+                            isFilteredViewActive = false,
+                            activeFilterSpec = null,
+                            isFilteredViewExhausted = false,
+                            filteredIndices = emptyList()
+                        )
+                    } else {
+                        val reconciled = QueueFilteredViewPolicy.reconcileCurrentIndex(
+                            queue = result.queue,
+                            matchingIndices = newFiltered,
+                            currentItemPath = current.currentItem?.id,
+                            fallbackIndex = current.currentIndex
+                        )
+                        base.copy(
+                            itemStatusByPath = newStatuses,
+                            filteredIndices = newFiltered,
+                            currentIndex = if (reconciled != -1) reconciled else current.currentIndex.coerceIn(0, maxOf(0, result.queue.lastIndex)),
+                            currentItem = if (reconciled != -1) result.queue.getOrNull(reconciled) else null,
+                            isFilteredViewExhausted = reconciled == -1,
+                            isSortingComplete = false,
+                            isTaskCompleted = false
+                        )
+                    }
+                } else {
+                    base
+                }
             }
             prewarmNextImages()
 
@@ -1446,7 +1542,11 @@ class SwiperViewModel @Inject constructor(
                     queueJumpQuery = "",
                     queueJumpSelectedDate = null,
                     queueJumpDateRange = null,
-                    queueJumpOnlyExternalNew = false
+                    queueJumpOnlyExternalNew = false,
+                    isFilteredViewActive = false,
+                    activeFilterSpec = null,
+                    isFilteredViewExhausted = false,
+                    filteredIndices = emptyList()
                 )
             }
 
@@ -1931,24 +2031,54 @@ class SwiperViewModel @Inject constructor(
      * what is about to happen), the decisions the task already stores, and the photos skipped in
      * this session. Photos absent from the result are simply unprocessed.
      */
+    private fun computeItemStatusByPath(
+        pendingChanges: List<PendingChange>,
+        skippedPaths: Set<String>,
+        folderIdToNameMap: Map<String, String>
+    ): Map<String, QueueItemStatus> = QueueItemStatus.buildStatusMap(
+        pending = pendingChanges.map { change ->
+            // A screenshot conversion leaves the original video in place, so for the queue it
+            // counts as a keep: that is exactly what the user will end up with.
+            val kind = when (change.action) {
+                is SwiperAction.Keep, is SwiperAction.Screenshot -> PendingStatusKind.KEEP
+                is SwiperAction.Delete, is SwiperAction.ScreenshotAndDelete -> PendingStatusKind.DELETE
+                is SwiperAction.Move -> PendingStatusKind.MOVE
+            }
+            val targetName = (change.action as? SwiperAction.Move)?.let { action ->
+                folderIdToNameMap[action.targetFolderPath] ?: File(action.targetFolderPath).name
+            }.orEmpty()
+            PendingStatus(change.item.id, kind, targetName)
+        },
+        decisions = taskDecisionByPath,
+        skippedPaths = skippedPaths,
+        moveTargets = taskMoveTargetByPath.mapValues { (_, target) ->
+            folderIdToNameMap[target] ?: File(target).name
+        }
+    )
+
     private fun refreshQueueItemStatuses() {
-        val state = _uiState.value
-        val statuses = QueueItemStatus.buildStatusMap(
-            pending = state.pendingChanges.mapNotNull { change ->
-                // A screenshot conversion leaves the original video in place, so for the queue it
-                // counts as a keep: that is exactly what the user will end up with.
-                val kind = when (change.action) {
-                    is SwiperAction.Keep, is SwiperAction.Screenshot -> PendingStatusKind.KEEP
-                    is SwiperAction.Delete, is SwiperAction.ScreenshotAndDelete -> PendingStatusKind.DELETE
-                    is SwiperAction.Move -> PendingStatusKind.MOVE
-                }
-                PendingStatus(change.item.id, kind, change.targetFolderName())
-            },
-            decisions = taskDecisionByPath,
-            skippedPaths = state.sessionSkippedMediaIds,
-            moveTargets = state.taskMoveTargetNames()
-        )
-        _uiState.update { it.copy(itemStatusByPath = statuses) }
+        _uiState.update { state ->
+            val statuses = computeItemStatusByPath(
+                pendingChanges = state.pendingChanges,
+                skippedPaths = state.sessionSkippedMediaIds,
+                folderIdToNameMap = state.folderIdToNameMap
+            )
+            val spec = state.activeFilterSpec
+            if (state.isFilteredViewActive && spec != null) {
+                val newFiltered = QueueFilteredViewPolicy.matchingIndices(
+                    queue = state.allMediaItems,
+                    spec = spec,
+                    statusByPath = statuses,
+                    newExternalPaths = state.newExternalPaths
+                )
+                state.copy(
+                    itemStatusByPath = statuses,
+                    filteredIndices = newFiltered
+                )
+            } else {
+                state.copy(itemStatusByPath = statuses)
+            }
+        }
     }
 
     /** Human readable album name of a queued move, for the status pill. */
@@ -1998,29 +2128,116 @@ class SwiperViewModel @Inject constructor(
 
                 savedStateHandle["pendingChanges"] = if (newPendingChanges.isNotEmpty()) ArrayList(newPendingChanges) else null
 
-                // Step 2: Find the next item to display
+                // Step 2: Recompute status map synchronously so filtered view stays consistent
+                val newStatusByPath = computeItemStatusByPath(
+                    pendingChanges = newPendingChanges,
+                    skippedPaths = newSkippedIds,
+                    folderIdToNameMap = currentState.folderIdToNameMap
+                )
                 val allProcessedIds = sessionProcessedMediaIds +
                         legacyProcessedIds +
                         newPendingChanges.map { it.item.id }.toSet() +
                         newSkippedIds
+                val realCommittedIds = taskDecidedPaths + allProcessedIds
 
-                val nextIndexInList = currentState.allMediaItems
-                    .drop(currentState.currentIndex + 1)
-                    .indexOfFirst { it.id !in allProcessedIds }
+                val activeSpec = if (currentState.isFilteredViewActive) currentState.activeFilterSpec else null
 
                 val nextItem: MediaItem?
                 val nextIndex: Int
                 val isSortingComplete: Boolean
+                val isTaskCompleted: Boolean
+                val showSummarySheet: Boolean
+                val isFilteredViewActiveNext: Boolean
+                val activeFilterSpecNext: QueueFilteredViewSpec?
+                val isFilteredViewExhaustedNext: Boolean
+                val newFilteredIndices: List<Int>
 
-                if (nextIndexInList != -1) {
-                    val actualIndex = currentState.currentIndex + 1 + nextIndexInList
-                    nextIndex = actualIndex
-                    nextItem = currentState.allMediaItems.getOrNull(actualIndex)
-                    isSortingComplete = nextItem == null
+                if (activeSpec != null) {
+                    val recomputedFiltered = QueueFilteredViewPolicy.matchingIndices(
+                        queue = currentState.allMediaItems,
+                        spec = activeSpec,
+                        statusByPath = newStatusByPath,
+                        newExternalPaths = currentState.newExternalPaths
+                    )
+                    val nextFilteredIndex = QueueFilteredViewPolicy.nextIndexAfterAction(
+                        queue = currentState.allMediaItems,
+                        matchingIndices = recomputedFiltered,
+                        actedIndex = currentState.currentIndex,
+                        spec = activeSpec,
+                        handledIds = realCommittedIds
+                    )
+                    if (nextFilteredIndex != -1) {
+                        nextIndex = nextFilteredIndex
+                        nextItem = currentState.allMediaItems.getOrNull(nextFilteredIndex)
+                        isSortingComplete = false
+                        isTaskCompleted = false
+                        showSummarySheet = false
+                        isFilteredViewActiveNext = true
+                        activeFilterSpecNext = activeSpec
+                        isFilteredViewExhaustedNext = false
+                        newFilteredIndices = recomputedFiltered
+                    } else {
+                        val realAllCommitted = QueueFilteredViewPolicy.isFullQueueCompleted(
+                            fullQueuePaths = currentState.allMediaItems.map { it.id },
+                            committedPaths = realCommittedIds,
+                            pendingCount = 0
+                        )
+                        if (realAllCommitted && newPendingChanges.isEmpty()) {
+                            // Full task is genuinely finished: transition to completion state.
+                            nextIndex = currentState.currentIndex
+                            nextItem = null
+                            isSortingComplete = true
+                            isTaskCompleted = true
+                            showSummarySheet = false
+                            isFilteredViewActiveNext = false
+                            activeFilterSpecNext = null
+                            isFilteredViewExhaustedNext = false
+                            newFilteredIndices = emptyList()
+                        } else if (realAllCommitted) {
+                            // Full queue has no untouched items left; only pending changes remain.
+                            nextIndex = currentState.currentIndex
+                            nextItem = null
+                            isSortingComplete = true
+                            isTaskCompleted = false
+                            showSummarySheet = true
+                            isFilteredViewActiveNext = false
+                            activeFilterSpecNext = null
+                            isFilteredViewExhaustedNext = false
+                            newFilteredIndices = emptyList()
+                        } else {
+                            // Only the filtered subset is exhausted; real task is still ACTIVE.
+                            nextIndex = currentState.currentIndex
+                            nextItem = null
+                            isSortingComplete = false
+                            isTaskCompleted = false
+                            showSummarySheet = false
+                            isFilteredViewActiveNext = true
+                            activeFilterSpecNext = activeSpec
+                            isFilteredViewExhaustedNext = true
+                            newFilteredIndices = recomputedFiltered
+                        }
+                    }
                 } else {
-                    nextIndex = currentState.currentIndex // Keep index, but item becomes null
-                    nextItem = null
-                    isSortingComplete = true
+                    val nextIndexInList = currentState.allMediaItems
+                        .drop(currentState.currentIndex + 1)
+                        .indexOfFirst { it.id !in allProcessedIds }
+
+                    if (nextIndexInList != -1) {
+                        val actualIndex = currentState.currentIndex + 1 + nextIndexInList
+                        nextIndex = actualIndex
+                        nextItem = currentState.allMediaItems.getOrNull(actualIndex)
+                        isSortingComplete = nextItem == null
+                    } else {
+                        nextIndex = currentState.currentIndex // Keep index, but item becomes null
+                        nextItem = null
+                        isSortingComplete = true
+                    }
+                    isTaskCompleted = isSortingComplete && newPendingChanges.isEmpty()
+                    showSummarySheet = isSortingComplete && newPendingChanges.isNotEmpty()
+                    isFilteredViewActiveNext = false
+                    activeFilterSpecNext = null
+                    isFilteredViewExhaustedNext = false
+                    newFilteredIndices = emptyList()
                 }
 
                 // Step 3: Recalculate summary lists
@@ -2030,14 +2247,19 @@ class SwiperViewModel @Inject constructor(
                 currentState.copy(
                     pendingChanges = newPendingChanges,
                     sessionSkippedMediaIds = newSkippedIds,
+                    itemStatusByPath = newStatusByPath,
                     currentIndex = nextIndex,
                     currentItem = nextItem,
                     isSortingComplete = isSortingComplete,
-                    showSummarySheet = isSortingComplete && newPendingChanges.isNotEmpty(),
+                    showSummarySheet = showSummarySheet,
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true,
-                    isTaskCompleted = isSortingComplete && newPendingChanges.isEmpty(),
+                    isTaskCompleted = isTaskCompleted,
+                    isFilteredViewActive = isFilteredViewActiveNext,
+                    activeFilterSpec = activeFilterSpecNext,
+                    isFilteredViewExhausted = isFilteredViewExhaustedNext,
+                    filteredIndices = newFilteredIndices,
                     toDelete = summary.toDelete,
                     toKeep = summary.toKeep,
                     toConvert = summary.toConvert,
@@ -2227,29 +2449,66 @@ class SwiperViewModel @Inject constructor(
             )
             if (!requeuePhotos) return@update nextState
 
-            // Only `sessionProcessedMediaIds` and the legacy set may keep a photo out of the queue
-            // here: everything that was merely *queued* has to be offered again.
-            val stillSettled = sessionProcessedMediaIds + legacyProcessedIds
-            val firstUnprocessedIndex = currentState.allMediaItems
-                .indexOfFirst { it.id !in stillSettled && it.id !in taskDecidedPaths }
+            val refreshedStatuses = computeItemStatusByPath(
+                pendingChanges = emptyChanges,
+                skippedPaths = emptySet(),
+                folderIdToNameMap = currentState.folderIdToNameMap
+            )
+            val spec = currentState.activeFilterSpec
+            if (currentState.isFilteredViewActive && spec != null) {
+                val newFiltered = QueueFilteredViewPolicy.matchingIndices(
+                    queue = currentState.allMediaItems,
+                    spec = spec,
+                    statusByPath = refreshedStatuses,
+                    newExternalPaths = currentState.newExternalPaths
+                )
+                val targetIndex = QueueFilteredViewPolicy.reconcileCurrentIndex(
+                    queue = currentState.allMediaItems,
+                    matchingIndices = newFiltered,
+                    currentItemPath = currentState.currentItem?.id,
+                    fallbackIndex = 0
+                )
+                nextState.copy(
+                    sessionSkippedMediaIds = emptySet(),
+                    itemStatusByPath = refreshedStatuses,
+                    filteredIndices = newFiltered,
+                    currentItem = if (targetIndex != -1) currentState.allMediaItems.getOrNull(targetIndex) else null,
+                    currentIndex = if (targetIndex != -1) targetIndex else currentState.currentIndex,
+                    isSortingComplete = false,
+                    isTaskCompleted = false,
+                    isFilteredViewExhausted = targetIndex == -1,
+                    isReviewingCompleted = false,
+                    videoPlaybackPosition = 0L,
+                    videoPlaybackSpeed = _defaultVideoSpeed,
+                    isVideoMuted = true
+                )
+            } else {
+                // Only `sessionProcessedMediaIds` and the legacy set may keep a photo out of the queue
+                // here: everything that was merely *queued* has to be offered again.
+                val stillSettled = sessionProcessedMediaIds + legacyProcessedIds
+                val firstUnprocessedIndex = currentState.allMediaItems
+                    .indexOfFirst { it.id !in stillSettled && it.id !in taskDecidedPaths }
 
                 if (firstUnprocessedIndex != -1) {
                     nextState.copy(
                         sessionSkippedMediaIds = emptySet(),
+                        itemStatusByPath = refreshedStatuses,
                         currentItem = currentState.allMediaItems[firstUnprocessedIndex],
                         currentIndex = firstUnprocessedIndex,
                         isSortingComplete = false,
                         isReviewingCompleted = false,
                         videoPlaybackPosition = 0L,
-                    videoPlaybackSpeed = _defaultVideoSpeed,
-                    isVideoMuted = true
-                )
-            } else {
-                nextState.copy(
-                    sessionSkippedMediaIds = emptySet(),
-                    currentItem = null,
-                    isSortingComplete = true
-                )
+                        videoPlaybackSpeed = _defaultVideoSpeed,
+                        isVideoMuted = true
+                    )
+                } else {
+                    nextState.copy(
+                        sessionSkippedMediaIds = emptySet(),
+                        itemStatusByPath = refreshedStatuses,
+                        currentItem = null,
+                        isSortingComplete = true
+                    )
+                }
             }
         }
 
@@ -2282,7 +2541,11 @@ class SwiperViewModel @Inject constructor(
         // back to ACTIVE because a jump cleared `isSortingComplete`.
         if (_uiState.value.isReviewingCompleted) return
         val state = _uiState.value
-        val anchor = state.currentItem?.id ?: state.allMediaItems.lastOrNull()?.id
+        val anchor = if (state.isFilteredViewActive && state.isFilteredViewExhausted) {
+            restoredAnchorPath ?: state.allMediaItems.lastOrNull()?.id
+        } else {
+            state.currentItem?.id ?: state.allMediaItems.lastOrNull()?.id
+        }
         val total = state.allMediaItems.size.takeIf { it > 0 } ?: state.totalCount
         // Plan A-1: count only what is **final**. The photos waiting in `state.pendingChanges` used to
         // be added here, so a task whose every photo was still sitting in the apply sheet reported
@@ -2381,14 +2644,39 @@ class SwiperViewModel @Inject constructor(
                 ?: state.currentIndex.coerceIn(0, maxOf(0, reordered.lastIndex))
         }
 
-        _uiState.update {
-            it.copy(
-                sortOrder = order,
-                allMediaItems = reordered,
-                currentIndex = newIndex,
-                currentItem = reordered.getOrNull(newIndex),
-                showSortOrderMenu = false
-            )
+        _uiState.update { state ->
+            val spec = state.activeFilterSpec
+            if (state.isFilteredViewActive && spec != null) {
+                val newFiltered = QueueFilteredViewPolicy.matchingIndices(
+                    queue = reordered,
+                    spec = spec,
+                    statusByPath = state.itemStatusByPath,
+                    newExternalPaths = state.newExternalPaths
+                )
+                val reconciled = QueueFilteredViewPolicy.reconcileCurrentIndex(
+                    queue = reordered,
+                    matchingIndices = newFiltered,
+                    currentItemPath = currentId,
+                    fallbackIndex = newIndex
+                )
+                state.copy(
+                    sortOrder = order,
+                    allMediaItems = reordered,
+                    filteredIndices = newFiltered,
+                    currentIndex = if (reconciled != -1) reconciled else newIndex,
+                    currentItem = if (reconciled != -1) reordered.getOrNull(reconciled) else null,
+                    isFilteredViewExhausted = reconciled == -1,
+                    showSortOrderMenu = false
+                )
+            } else {
+                state.copy(
+                    sortOrder = order,
+                    allMediaItems = reordered,
+                    currentIndex = newIndex,
+                    currentItem = reordered.getOrNull(newIndex),
+                    showSortOrderMenu = false
+                )
+            }
         }
         prewarmNextImages()
 
@@ -2416,10 +2704,12 @@ class SwiperViewModel @Inject constructor(
         if (state.currentItem?.id == target.id && !state.isSortingComplete) return
 
         _uiState.update {
+            val stayInFiltered = it.isFilteredViewActive && bounded in it.filteredIndices
             it.copy(
                 currentIndex = bounded,
                 currentItem = target,
                 isSortingComplete = false,
+                isFilteredViewExhausted = if (stayInFiltered) false else it.isFilteredViewExhausted,
                 error = null,
                 videoPlaybackPosition = 0L,
                 videoPlaybackSpeed = _defaultVideoSpeed,
@@ -2460,26 +2750,188 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
-    /** Opens the phase 4 jump/search sheet. */
+    /** Opens the phase 4 jump/search sheet, pre-filled with the active filter if filtering. */
     fun showQueueJump() {
-        _uiState.update { it.copy(showQueueJumpSheet = true) }
+        _uiState.update { state ->
+            val spec = state.activeFilterSpec
+            if (state.isFilteredViewActive && spec != null) {
+                state.copy(
+                    showQueueJumpSheet = true,
+                    queueJumpQuery = spec.query,
+                    queueJumpDateRange = spec.dateRange,
+                    queueJumpSelectedDate = spec.dateRange?.takeIf { it.isSingleDay }?.startDate,
+                    queueJumpStatusFilters = spec.statusFilters,
+                    queueJumpOnlyExternalNew = spec.onlyExternalNew
+                )
+            } else {
+                state.copy(showQueueJumpSheet = true)
+            }
+        }
     }
 
-    /** Closes the jump/search sheet and forgets its transient filters and text. */
+    /** Closes the jump/search sheet; keeps [activeFilterSpec] untouched if filtered view is on. */
     fun dismissQueueJump() {
-        val reviewing = _uiState.value.isReviewingCompleted
+        val state = _uiState.value
+        val reviewing = state.isReviewingCompleted
+        val activeSpec = state.activeFilterSpec
         _uiState.update {
-            it.copy(
+            if (it.isFilteredViewActive && activeSpec != null) {
+                it.copy(
+                    showQueueJumpSheet = false,
+                    queueJumpQuery = activeSpec.query,
+                    queueJumpDateRange = activeSpec.dateRange,
+                    queueJumpSelectedDate = activeSpec.dateRange?.takeIf { range -> range.isSingleDay }?.startDate,
+                    queueJumpStatusFilters = activeSpec.statusFilters,
+                    queueJumpOnlyExternalNew = activeSpec.onlyExternalNew
+                )
+            } else {
+                it.copy(
+                    showQueueJumpSheet = false,
+                    queueJumpQuery = "",
+                    queueJumpSelectedDate = null,
+                    queueJumpDateRange = null,
+                    // While browsing a completed task the chosen slice (kept / processed / all) is
+                    // the review mode itself; keep it so reopening the sheet shows the same slice.
+                    queueJumpStatusFilters = if (reviewing) it.queueJumpStatusFilters else emptySet(),
+                    queueJumpOnlyExternalNew = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Enters (or updates) "view only filtered results" mode using the current jump-sheet filters.
+     *
+     * Closes the sheet and positions the main view on the matching subset without altering the
+     * task's full queue, processed counter, or completion status.
+     */
+    fun enterFilteredView() {
+        val state = _uiState.value
+        val spec = QueueFilteredViewPolicy.specFromFilters(
+            query = state.queueJumpQuery,
+            selectedDate = state.queueJumpSelectedDate,
+            dateRange = state.queueJumpDateRange,
+            statusFilters = state.queueJumpStatusFilters,
+            onlyExternalNew = state.queueJumpOnlyExternalNew
+        )
+        if (spec == null) {
+            exitFilteredView()
+            _uiState.update { it.copy(showQueueJumpSheet = false) }
+            return
+        }
+        val statuses = computeItemStatusByPath(
+            pendingChanges = state.pendingChanges,
+            skippedPaths = state.sessionSkippedMediaIds,
+            folderIdToNameMap = state.folderIdToNameMap
+        )
+        val matching = QueueFilteredViewPolicy.matchingIndices(
+            queue = state.allMediaItems,
+            spec = spec,
+            statusByPath = statuses,
+            newExternalPaths = state.newExternalPaths
+        )
+        val targetIndex = QueueFilteredViewPolicy.entryIndex(matching, state.currentIndex)
+        _uiState.update { current ->
+            current.copy(
+                showQueueJumpSheet = false,
+                isFilteredViewActive = true,
+                activeFilterSpec = spec,
+                filteredIndices = matching,
+                itemStatusByPath = statuses,
+                isFilteredViewExhausted = targetIndex == -1,
+                currentIndex = if (targetIndex != -1) targetIndex else current.currentIndex,
+                currentItem = if (targetIndex != -1) current.allMediaItems.getOrNull(targetIndex) else null,
+                isSortingComplete = false,
+                showSummarySheet = false,
+                error = null,
+                videoPlaybackPosition = 0L,
+                videoPlaybackSpeed = _defaultVideoSpeed,
+                isVideoMuted = true,
+                queueJumpQuery = spec.query,
+                queueJumpDateRange = spec.dateRange,
+                queueJumpSelectedDate = spec.dateRange?.takeIf { it.isSingleDay }?.startDate,
+                queueJumpStatusFilters = spec.statusFilters,
+                queueJumpOnlyExternalNew = spec.onlyExternalNew,
+                toastMessage = if (matching.isNotEmpty()) {
+                    context.getString(R.string.queue_filter_view_only_entered_toast, matching.size)
+                } else {
+                    null
+                }
+            ).withDerivedConversionFlag()
+        }
+        prewarmNextImages()
+    }
+
+    /** Exits filtered view and restores navigation over the full queue without losing progress. */
+    fun exitFilteredView() {
+        _uiState.update { current ->
+            if (!current.isFilteredViewActive) return@update current
+            val cleared = current.copy(
+                isFilteredViewActive = false,
+                activeFilterSpec = null,
+                isFilteredViewExhausted = false,
+                filteredIndices = emptyList(),
                 showQueueJumpSheet = false,
                 queueJumpQuery = "",
                 queueJumpSelectedDate = null,
                 queueJumpDateRange = null,
-                // While browsing a completed task the chosen slice (kept / processed / all) is
-                // the review mode itself; keep it so reopening the sheet shows the same slice.
-                queueJumpStatusFilters = if (reviewing) it.queueJumpStatusFilters else emptySet(),
+                queueJumpStatusFilters = if (current.isReviewingCompleted) {
+                    current.queueJumpStatusFilters
+                } else {
+                    emptySet()
+                },
                 queueJumpOnlyExternalNew = false
             )
+            if (current.isReviewingCompleted) {
+                val keepItem = current.currentItem
+                if (keepItem != null && current.currentIndex in current.allMediaItems.indices) {
+                    return@update cleared.copy(isSortingComplete = false)
+                }
+                val filters = current.queueJumpStatusFilters
+                val fallback = current.allMediaItems.indexOfFirst { item ->
+                    val status = current.itemStatusByPath[item.id]
+                    filters.isEmpty() || filters.any { it.matches(status) }
+                }.takeIf { it >= 0 } ?: 0
+                return@update cleared.copy(
+                    currentIndex = fallback,
+                    currentItem = current.allMediaItems.getOrNull(fallback),
+                    isSortingComplete = false
+                ).withDerivedConversionFlag()
+            }
+
+            // Active organizing: keep the visible photo if there is one; otherwise jump to the
+            // first unprocessed photo in the full queue.
+            if (current.currentItem != null && current.currentIndex in current.allMediaItems.indices) {
+                return@update cleared.copy(isSortingComplete = false).withDerivedConversionFlag()
+            }
+            val firstUnprocessed = ProgressSourcePolicy.firstUnprocessedIndex(
+                mediaIds = current.allMediaItems.map { it.id },
+                taskDecidedPaths = taskDecidedPaths,
+                sessionProcessedPaths = sessionProcessedMediaIds,
+                pendingPaths = current.pendingChanges.map { it.item.id }.toSet(),
+                sessionSkippedPaths = current.sessionSkippedMediaIds,
+                legacyProcessedPaths = legacyProcessedIds
+            )
+            if (firstUnprocessed != -1) {
+                cleared.copy(
+                    currentIndex = firstUnprocessed,
+                    currentItem = current.allMediaItems.getOrNull(firstUnprocessed),
+                    isSortingComplete = false,
+                    videoPlaybackPosition = 0L,
+                    videoPlaybackSpeed = _defaultVideoSpeed,
+                    isVideoMuted = true
+                ).withDerivedConversionFlag()
+            } else {
+                val hasPending = current.pendingChanges.isNotEmpty()
+                cleared.copy(
+                    currentItem = null,
+                    isSortingComplete = current.allMediaItems.isNotEmpty(),
+                    isTaskCompleted = current.allMediaItems.isNotEmpty() && !hasPending,
+                    showSummarySheet = false
+                )
+            }
         }
+        prewarmNextImages()
     }
 
     fun updateQueueJumpQuery(query: String) {
@@ -2567,6 +3019,28 @@ class SwiperViewModel @Inject constructor(
 
     /** Jumps to a search/history result row and closes the sheet in one gesture. */
     fun jumpToIndexAndDismiss(targetIndex: Int) {
+        val state = _uiState.value
+        val activeSpec = state.activeFilterSpec
+        if (state.isFilteredViewActive && activeSpec != null && targetIndex !in state.filteredIndices) {
+            // The user explicitly tapped a photo outside the active filtered view: leave filtered
+            // view so the tapped photo actually opens instead of being trapped outside the filter.
+            _uiState.update {
+                it.copy(
+                    isFilteredViewActive = false,
+                    activeFilterSpec = null,
+                    isFilteredViewExhausted = false,
+                    filteredIndices = emptyList(),
+                    showQueueJumpSheet = false,
+                    queueJumpQuery = "",
+                    queueJumpSelectedDate = null,
+                    queueJumpDateRange = null,
+                    queueJumpStatusFilters = if (it.isReviewingCompleted) it.queueJumpStatusFilters else emptySet(),
+                    queueJumpOnlyExternalNew = false
+                )
+            }
+            jumpToIndex(targetIndex)
+            return
+        }
         jumpToIndex(targetIndex)
         dismissQueueJump()
     }
@@ -4241,26 +4715,67 @@ class SwiperViewModel @Inject constructor(
                 PendingChange::itemPath
             )
             val withSummary = currentState.withPendingChanges(remaining)
-            // The dropped moves return their photos to the to-be-organized queue. If the card was
-            // already past them (queue exhausted / no current item), bring the first one back in
-            // front of the user instead of stranding them behind a "done" panel.
-            val firstDroppedIndex = currentState.allMediaItems
-                .indexOfFirst { it.id in dropPaths }
-            if (firstDroppedIndex != -1 &&
-                (currentState.isSortingComplete || currentState.currentItem == null)
-            ) {
-                withSummary.copy(
-                    currentItem = currentState.allMediaItems[firstDroppedIndex],
-                    currentIndex = firstDroppedIndex,
-                    isSortingComplete = false,
-                    isTaskCompleted = false,
-                    isReviewingCompleted = false,
-                    videoPlaybackPosition = 0L,
-                    videoPlaybackSpeed = _defaultVideoSpeed,
-                    isVideoMuted = true
+            val refreshedStatuses = computeItemStatusByPath(
+                pendingChanges = remaining,
+                skippedPaths = currentState.sessionSkippedMediaIds,
+                folderIdToNameMap = currentState.folderIdToNameMap
+            )
+            val activeSpec = currentState.activeFilterSpec
+            if (currentState.isFilteredViewActive && activeSpec != null) {
+                val newFiltered = QueueFilteredViewPolicy.matchingIndices(
+                    queue = currentState.allMediaItems,
+                    spec = activeSpec,
+                    statusByPath = refreshedStatuses,
+                    newExternalPaths = currentState.newExternalPaths
                 )
+                val firstDroppedInFilter = newFiltered.firstOrNull {
+                    currentState.allMediaItems.getOrNull(it)?.id in dropPaths
+                }
+                if (firstDroppedInFilter != null &&
+                    (currentState.isFilteredViewExhausted || currentState.currentItem == null)
+                ) {
+                    withSummary.copy(
+                        itemStatusByPath = refreshedStatuses,
+                        filteredIndices = newFiltered,
+                        currentItem = currentState.allMediaItems[firstDroppedInFilter],
+                        currentIndex = firstDroppedInFilter,
+                        isFilteredViewExhausted = false,
+                        isSortingComplete = false,
+                        isTaskCompleted = false,
+                        isReviewingCompleted = false,
+                        videoPlaybackPosition = 0L,
+                        videoPlaybackSpeed = _defaultVideoSpeed,
+                        isVideoMuted = true
+                    )
+                } else {
+                    withSummary.copy(
+                        itemStatusByPath = refreshedStatuses,
+                        filteredIndices = newFiltered
+                    )
+                }
             } else {
-                withSummary
+                // The dropped moves return their photos to the to-be-organized queue. If the card was
+                // already past them (queue exhausted / no current item), bring the first one back in
+                // front of the user instead of stranding them behind a "done" panel.
+                val firstDroppedIndex = currentState.allMediaItems
+                    .indexOfFirst { it.id in dropPaths }
+                if (firstDroppedIndex != -1 &&
+                    (currentState.isSortingComplete || currentState.currentItem == null)
+                ) {
+                    withSummary.copy(
+                        itemStatusByPath = refreshedStatuses,
+                        currentItem = currentState.allMediaItems[firstDroppedIndex],
+                        currentIndex = firstDroppedIndex,
+                        isSortingComplete = false,
+                        isTaskCompleted = false,
+                        isReviewingCompleted = false,
+                        videoPlaybackPosition = 0L,
+                        videoPlaybackSpeed = _defaultVideoSpeed,
+                        isVideoMuted = true
+                    )
+                } else {
+                    withSummary.copy(itemStatusByPath = refreshedStatuses)
+                }
             }
         }
         savedStateHandle["pendingChanges"] = _uiState.value.pendingChanges
@@ -4822,8 +5337,27 @@ class SwiperViewModel @Inject constructor(
             val currentSwiperIndex = currentState.currentIndex
             val shouldKeepSheetOpen = currentState.showSummarySheet && updatedPendingChanges.isNotEmpty()
 
+            val updatedStatuses = computeItemStatusByPath(
+                pendingChanges = updatedPendingChanges,
+                skippedPaths = currentState.sessionSkippedMediaIds,
+                folderIdToNameMap = currentState.folderIdToNameMap
+            )
+            val activeSpec = if (currentState.isFilteredViewActive) currentState.activeFilterSpec else null
+            val updatedFilteredIndices = if (activeSpec != null) {
+                QueueFilteredViewPolicy.matchingIndices(
+                    queue = currentState.allMediaItems,
+                    spec = activeSpec,
+                    statusByPath = updatedStatuses,
+                    newExternalPaths = currentState.newExternalPaths
+                )
+            } else {
+                emptyList()
+            }
+
             var finalState = currentState.copy(
                 pendingChanges = updatedPendingChanges,
+                itemStatusByPath = updatedStatuses,
+                filteredIndices = updatedFilteredIndices,
                 showSummarySheet = shouldKeepSheetOpen,
                 toDelete = summary.toDelete,
                 toKeep = summary.toKeep,
@@ -4839,8 +5373,24 @@ class SwiperViewModel @Inject constructor(
                 }
             }
 
-            // Case 2: The reverted item is a previous item in the swiper list.
-            if (restoredItemIndex != -1 && (restoredItemIndex < currentSwiperIndex || currentState.isSortingComplete)) {
+            // Case 2: The reverted item is a previous item in the swiper list (or back inside filtered view).
+            if (activeSpec != null) {
+                if (restoredItemIndex != -1 &&
+                    restoredItemIndex in updatedFilteredIndices &&
+                    (restoredItemIndex < currentSwiperIndex || currentState.isFilteredViewExhausted || currentState.currentItem == null)
+                ) {
+                    finalState = finalState.copy(
+                        currentItem = finalState.allMediaItems[restoredItemIndex],
+                        currentIndex = restoredItemIndex,
+                        isFilteredViewExhausted = false,
+                        isSortingComplete = false,
+                        error = null,
+                        videoPlaybackPosition = 0L,
+                        isVideoMuted = true,
+                        isCurrentItemPendingConversion = false
+                    )
+                }
+            } else if (restoredItemIndex != -1 && (restoredItemIndex < currentSwiperIndex || currentState.isSortingComplete)) {
                 finalState = finalState.copy(
                     currentItem = finalState.allMediaItems[restoredItemIndex],
                     currentIndex = restoredItemIndex,
@@ -4920,6 +5470,10 @@ class SwiperViewModel @Inject constructor(
                     currentIndex = firstSkippedIndex,
                     isSortingComplete = false,
                     isReviewingCompleted = false,
+                    isFilteredViewActive = false,
+                    activeFilterSpec = null,
+                    isFilteredViewExhausted = false,
+                    filteredIndices = emptyList(),
                     sessionSkippedMediaIds = emptySet(),
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
@@ -4990,17 +5544,28 @@ class SwiperViewModel @Inject constructor(
     private fun prewarmNextImages() {
         viewModelScope.launch {
             val state = _uiState.value
-            if (state.allMediaItems.isEmpty() || state.isSortingComplete) return@launch
+            if (state.allMediaItems.isEmpty() || state.isSortingComplete || state.isFilteredViewExhausted) return@launch
 
-            val allProcessedIds = sessionProcessedMediaIds +
+            val nextItems = if (state.isFilteredViewActive) {
+                val pos = state.filteredIndices.indexOf(state.currentIndex)
+                if (pos == -1) emptyList() else {
+                    state.filteredIndices
+                        .drop(pos + 1)
+                        .mapNotNull { state.allMediaItems.getOrNull(it) }
+                        .filterNot { it.isVideo }
+                        .take(3)
+                }
+            } else {
+                val allProcessedIds = sessionProcessedMediaIds +
                     legacyProcessedIds +
                     state.pendingChanges.map { it.item.id }.toSet() +
                     state.sessionSkippedMediaIds
 
-            val nextItems = state.allMediaItems
-                .drop(state.currentIndex + 1)
-                .filterNot { it.id in allProcessedIds || it.isVideo }
-                .take(3)
+                state.allMediaItems
+                    .drop(state.currentIndex + 1)
+                    .filterNot { it.id in allProcessedIds || it.isVideo }
+                    .take(3)
+            }
 
             if (nextItems.isNotEmpty()) {
                 val requests = nextItems.map { ImageRequest.Builder(context).data(it.uri).build() }

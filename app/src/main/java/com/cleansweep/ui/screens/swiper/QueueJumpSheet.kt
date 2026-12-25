@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.*
@@ -105,7 +106,10 @@ fun QueueJumpSheet(
     onClearAllFilters: () -> Unit,
     onToggleOnlyExternalNew: () -> Unit,
     onJumpToIndex: (Int) -> Unit,
-    onChangeSortOrder: (MediaSortOrder) -> Unit = {}
+    onChangeSortOrder: (MediaSortOrder) -> Unit = {},
+    isFilteredViewActive: Boolean = false,
+    onEnterFilteredView: () -> Unit = {},
+    onExitFilteredView: () -> Unit = {}
 ) {
     val queue = uiState.allMediaItems
     val total = queue.size
@@ -442,6 +446,65 @@ fun QueueJumpSheet(
                 .fillMaxWidth()
                 .padding(top = 8.dp)
         )
+
+        // ----- View-only filtered mode CTA -----
+        AnimatedVisibility(
+            visible = hasActiveFilter || isFilteredViewActive,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 10.dp)
+            ) {
+                Button(
+                    onClick = onEnterFilteredView,
+                    enabled = hasActiveFilter && matches.isNotEmpty() && !isComputing,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FilterAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(
+                            if (isFilteredViewActive) {
+                                R.string.queue_filter_view_only_update_cta
+                            } else {
+                                R.string.queue_filter_view_only_cta
+                            },
+                            matches.size
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (isFilteredViewActive) {
+                    OutlinedButton(
+                        onClick = onExitFilteredView,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.queue_filter_view_only_exit),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
 
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),

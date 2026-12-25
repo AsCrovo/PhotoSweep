@@ -121,7 +121,9 @@ import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.domain.model.MediaSortOrder
 import com.cleansweep.domain.task.CompletedTaskReviewPolicy
+import com.cleansweep.domain.search.QueueFilteredViewPolicy
 import com.cleansweep.domain.search.QueueSearchHelper
+import com.cleansweep.domain.search.QueueStatusFilter
 import com.cleansweep.domain.swiper.ActionBarConfig
 import com.cleansweep.domain.swiper.ActionBarLayout
 import com.cleansweep.domain.swiper.SwiperBarAction
@@ -190,7 +192,13 @@ fun SwiperScreen(
 
     BackHandler {
         if (uiState.isReviewingCompleted) {
-            viewModel.exitCompletedReview()
+            if (uiState.isFilteredViewActive && uiState.isFilteredViewExhausted) {
+                viewModel.exitFilteredView()
+            } else {
+                viewModel.exitCompletedReview()
+            }
+        } else if (uiState.isFilteredViewActive && uiState.isFilteredViewExhausted) {
+            viewModel.exitFilteredView()
         } else if (uiState.isSortingComplete && uiState.pendingChanges.isEmpty()) {
             onNavigateUpAndReset()
         } else {
@@ -347,8 +355,8 @@ fun SwiperScreen(
     }
 
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
-    val nextItem = uiState.allMediaItems.getOrNull(uiState.currentIndex + 1)
-    val hasThirdCard = uiState.currentIndex + 2 < uiState.allMediaItems.size
+    val nextItem = uiState.nextCardItem
+    val hasThirdCard = uiState.hasThirdCardItem
 
     AmbientBackdrop {
         Scaffold(
@@ -517,10 +525,20 @@ fun SwiperScreen(
                             }
                         }
                     )
-                    QueueTopProgressBar(
-                        uiState = uiState,
-                        onClick = { viewModel.showQueueJump() }
-                    )
+                    if (uiState.isFilteredViewActive && uiState.activeFilterSpec != null) {
+                        FilteredViewBanner(
+                            spec = uiState.activeFilterSpec!!,
+                            positionOneBased = uiState.filteredViewSnapshot?.positionOneBased ?: 0,
+                            total = uiState.filteredViewSnapshot?.total ?: 0,
+                            onAdjust = { viewModel.showQueueJump() },
+                            onExit = viewModel::exitFilteredView
+                        )
+                    } else {
+                        QueueTopProgressBar(
+                            uiState = uiState,
+                            onClick = { viewModel.showQueueJump() }
+                        )
+                    }
                 }
             }
         ) { paddingValues ->
@@ -546,6 +564,17 @@ fun SwiperScreen(
                 when {
                     uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                     uiState.error != null -> ErrorMessage(message = uiState.error!!, onRetry = { viewModel.retryLoad() })
+                    uiState.isFilteredViewActive && uiState.isFilteredViewExhausted -> {
+                        val isZeroMatch = uiState.filteredIndices.isEmpty()
+                        FilteredViewEmptyState(
+                            isZeroMatch = isZeroMatch,
+                            isReviewingCompleted = uiState.isReviewingCompleted,
+                            pendingCount = uiState.pendingChanges.size,
+                            onExitFilteredView = viewModel::exitFilteredView,
+                            onAdjustFilter = viewModel::showQueueJump,
+                            onReviewPending = viewModel::showSummarySheet
+                        )
+                    }
                     uiState.isReviewingCompleted && uiState.currentItem != null -> {
                         CompletedReviewViewer(
                             uiState = uiState,
@@ -945,7 +974,10 @@ fun SwiperScreen(
                     onClearAllFilters = viewModel::clearAllQueueJumpFilters,
                     onToggleOnlyExternalNew = viewModel::toggleQueueJumpOnlyExternalNew,
                     onJumpToIndex = viewModel::jumpToIndexAndDismiss,
-                    onChangeSortOrder = viewModel::changeSortOrder
+                    onChangeSortOrder = viewModel::changeSortOrder,
+                    isFilteredViewActive = uiState.isFilteredViewActive,
+                    onEnterFilteredView = viewModel::enterFilteredView,
+                    onExitFilteredView = viewModel::exitFilteredView
                 )
             }
         }
@@ -963,6 +995,274 @@ fun SwiperScreen(
  * Doubles as the entry point to [QueueJumpSheet]: tapping anywhere on the strip opens it, and the
  * bar itself answers "how far am I" without the user having to count the photos left.
  */
+@Composable
+private fun FilteredViewBanner(
+    spec: com.cleansweep.domain.search.QueueFilteredViewSpec,
+    positionOneBased: Int,
+    total: Int,
+    onAdjust: () -> Unit,
+    onExit: () -> Unit
+) {
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val semantics = MaterialTheme.semanticColors
+    val fromPrefix = stringResource(R.string.queue_date_range_from)
+    val toPrefix = stringResource(R.string.queue_date_range_to)
+    val newOnlyLabel = stringResource(R.string.queue_filter_view_only_new_label)
+    val fallbackLabel = stringResource(R.string.queue_filter_view_only_banner_label)
+    val statusLabels = mapOf(
+        QueueStatusFilter.UNPROCESSED to stringResource(R.string.queue_filter_view_only_status_unprocessed),
+        QueueStatusFilter.KEPT to stringResource(R.string.queue_filter_view_only_status_kept),
+        QueueStatusFilter.DELETE to stringResource(R.string.queue_filter_view_only_status_delete),
+        QueueStatusFilter.MOVE to stringResource(R.string.queue_filter_view_only_status_move),
+        QueueStatusFilter.SKIPPED to stringResource(R.string.queue_filter_view_only_status_skipped)
+    )
+    val filterSummary = remember(spec, statusLabels, fromPrefix, toPrefix, newOnlyLabel, fallbackLabel) {
+        QueueFilteredViewPolicy.formatFilterSummary(
+            spec = spec,
+            statusLabels = statusLabels,
+            fromPrefix = fromPrefix,
+            toPrefix = toPrefix,
+            newOnlyLabel = newOnlyLabel,
+            fallbackLabel = fallbackLabel
+        )
+    }
+    val progressFraction = QueueSearchHelper.progressFraction(positionOneBased, total)
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressFraction,
+        animationSpec = tween(durationMillis = 250),
+        label = "filteredViewProgress"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (isAmoled) {
+                Color(0xFF0A1220)
+            } else {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onAdjust)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FilterAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.queue_filter_view_only_banner_prefix, filterSummary),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (total > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isAmoled) 0.28f else 0.16f)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.queue_filter_view_only_banner_progress,
+                                        positionOneBased,
+                                        total
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TextButton(
+                        onClick = onAdjust,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.queue_filter_view_only_adjust),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Surface(
+                        onClick = onExit,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isAmoled) 0.55f else 0.78f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.queue_filter_view_only_exit),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.queue_filter_view_only_exit),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                if (total > 0 && positionOneBased > 0) {
+                    GradientProgressBar(
+                        progress = animatedProgress,
+                        height = 2.5.dp,
+                        startColor = MaterialTheme.colorScheme.primary,
+                        endColor = semantics.accentCyan,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilteredViewEmptyState(
+    isZeroMatch: Boolean,
+    isReviewingCompleted: Boolean,
+    pendingCount: Int,
+    onExitFilteredView: () -> Unit,
+    onAdjustFilter: () -> Unit,
+    onReviewPending: () -> Unit
+) {
+    val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isZeroMatch) Icons.Default.FilterAltOff else Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        if (isZeroMatch) {
+                            R.string.queue_filter_view_only_empty_title
+                        } else {
+                            R.string.queue_filter_view_only_done_title
+                        }
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = stringResource(
+                        when {
+                            isZeroMatch -> R.string.queue_filter_view_only_empty_message
+                            isReviewingCompleted -> R.string.queue_filter_view_only_review_done_message
+                            else -> R.string.queue_filter_view_only_done_message
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = onExitFilteredView,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_filter_view_only_exit_full),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        onClick = onAdjustFilter,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.queue_filter_view_only_adjust_full), maxLines = 1)
+                    }
+                    if (!isReviewingCompleted && pendingCount > 0) {
+                        OutlinedButton(
+                            onClick = onReviewPending,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.queue_filter_view_only_review_pending, pendingCount),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun QueueTopProgressBar(
     uiState: SwiperUiState,
@@ -2947,8 +3247,11 @@ private fun CompletedReviewViewer(
     onExit: () -> Unit
 ) {
     val item = uiState.currentItem ?: return
-    val hasPrevious = uiState.currentIndex > 0
-    val hasNext = uiState.currentIndex < uiState.allMediaItems.lastIndex
+    val filteredSnap = uiState.filteredViewSnapshot
+    val hasPrevious = filteredSnap?.hasPrevious ?: (uiState.currentIndex > 0)
+    val hasNext = filteredSnap?.hasNext ?: (uiState.currentIndex < uiState.allMediaItems.lastIndex)
+    val displayedIndex = filteredSnap?.positionOneBased ?: (uiState.currentIndex + 1)
+    val displayedTotal = filteredSnap?.total ?: uiState.allMediaItems.size
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
     Column(
         modifier = Modifier
@@ -3039,8 +3342,8 @@ private fun CompletedReviewViewer(
                     Text(
                         text = stringResource(
                             R.string.queue_result_index,
-                            uiState.currentIndex + 1,
-                            uiState.allMediaItems.size
+                            displayedIndex,
+                            displayedTotal
                         ),
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,

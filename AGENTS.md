@@ -1,7 +1,7 @@
 # AGENTS.md · PhotoSweep 架构速查卡
 
 > 面向 AI / 开发者的开局速查。详细用户向说明见 `README.md`（37 KB，按版本记录特性）；
-> 本文件只列「改代码前必须知道的事实」。当前版本：`versionCode 11 / versionName 1.3.1`。
+> 本文件只列「改代码前必须知道的事实」。当前版本：`versionCode 12 / versionName 1.3.2`。
 
 ## 1. 项目定位与技术栈
 
@@ -11,7 +11,7 @@
 - **平台**：minSdk 29（Android 10），target/compileSdk 36，JDK 17（`jvmToolchain(17)`）；Gradle 8.14.3，AGP 8.11.2，Kotlin 2.2.20，KSP 2.2.20-2.0.2。
 - **栈**：Jetpack Compose（BOM 2026.01.01，Material 3 1.4.0）+ Navigation Compose 2.9.7 + Hilt 2.57.1（含 `HiltWorkerFactory`）+ Room 2.8.4（KSP，schema 导出）+ DataStore Preferences + WorkManager 2.11.1 + Coil 2.7.0（coil-compose/video/gif）+ Media3/ExoPlayer 1.9.2 + Accompanist Permissions + AboutLibraries。
 - **架构**：MVVM + UDF，`domain/` 下 54 个 Kotlin 文件（含 20 个无 Android 依赖的 `*Policy` 规则对象，全部纯 JVM 单测）；`SingleActivity` → `MainApp` → `AppNavigation` → 各 Screen/ViewModel。Hilt 模块在 `di/`（`AppModule`、`DatabaseModule`、`RepositoryModule`）。
-- **规模**：主代码 130 个 `.kt` / 约 3.6 万行；测试 46 个类 / 726 个 `@Test`（全 JVM，无 Robolectric/真机依赖）。
+- **规模**：主代码 131 个 `.kt` / 约 3.7 万行；测试 47 个类 / 743 个 `@Test`（全 JVM，无 Robolectric/真机依赖）。
 
 ## 2. 核心目录与关键文件映射
 
@@ -67,7 +67,7 @@
 | `domain/swiper/PendingChangePolicy.kt`、`PendingConversionPolicy.kt`、`SkipMergePolicy.kt`、`ActionBarLayout.kt`、`ExternalRemovalFilter.kt`、`ProgressSourcePolicy.kt` | 同一张照片在待处理列表最多一条；截帧状态推导；合并保留/跳过开关；可拖拽底栏（`SwiperBarAction`）布局；外部消失项过滤；进度/首个未处理项来源 |
 | `domain/task/TaskCompletionPolicy.kt`、`TaskProgressReconciler.kt`、`CompletedTaskReviewPolicy.kt`、`TaskSourceAlbumPolicy.kt`、`TaskTargetAlbumPolicy.kt` | 「已处理」只计终值决定；有 pending 或未执行 `PENDING_*` 不得 `COMPLETED`；回看模式 `KEPT`/`PROCESSED`/`ALL`/`SKIPPED` 纯只读不动进度；整理相册增删校验（至少保留 1 个、加相册后可复活已完成任务）、目标相册校验 |
 | `domain/sync/TaskQueueSyncEngine.kt` + `data/media/MediaStoreChangeObserver.kt` | 外部增删同步：ContentObserver 监听 images+video 去抖合并；`AUTO_APPEND` 或 `PROMPT_MANUAL`（横幅待用户接受）；返回 `QueueSyncResult`（移除/追加/待确认、新锚点、计数） |
-| `domain/search/*.kt` | `QueueSearchHelper`、`QueueStatusFilter`（多选 OR）、`QueueDateRange`/`QueueDatePreset`（AND 组合）、`QueueDateGrouping`、`QueueItemStatus`：文本+日期+状态+仅外部新增的筛选与跳转 |
+| `domain/search/*.kt` | `QueueSearchHelper`、`QueueStatusFilter`（多选 OR）、`QueueDateRange`/`QueueDatePreset`（AND 组合）、`QueueDateGrouping`、`QueueItemStatus`、`QueueFilteredViewPolicy`（「仅查看筛选结果」子集与防假完成规则）：文本+日期+状态+仅外部新增的筛选、跳转与仅查看模式 |
 | `domain/trace/*.kt` | 与 ACG Image Tracer 的 Intent 契约（`TARGET_PACKAGE = com.ascrovo.acgtracer`、`EXTRA_ORIGINAL_FILENAME`、`EXTRA_SOURCE_APP = com.photosweep`），纯字符串逻辑 + 工厂/目标探测 |
 | `domain/bus/*.kt` | `AppLifecycleEventBus`、`FileModificationEventBus`、`FolderUpdateEventBus` 进程内事件总线 |
 
@@ -94,7 +94,7 @@
 
 ## 3. 已知硬约束与避坑清单
 
-1. **每次修 bug / 功能改动必须递增 `versionCode` 与 `versionName`**（项目硬约束）：在 `app/build.gradle.kts` 的 `defaultConfig` 中同步提升（当前 `versionCode 11` / `versionName "1.3.1"`；发布节点：`6→1.2.2`、`7→1.3.0`、`8/9→仍 1.3.0`、`10→1.3.0`、`11→1.3.1`），并在同一提交里同步 README 版本说明。仓库现状提示：29 个提交中仅 12 个改过 `build.gradle.kts`（部分历史 `fix:`/`feat:` 漏 bump，纯文档提交如 `bc71f5d` 则不改版本），不要照抄漏 bump 的历史，代码改动务必自行递增；纯文档提交不强制。
+1. **每次修 bug / 功能改动必须递增 `versionCode` 与 `versionName`**（项目硬约束）：在 `app/build.gradle.kts` 的 `defaultConfig` 中同步提升（当前 `versionCode 12` / `versionName "1.3.2"`；发布节点：`6→1.2.2`、`7→1.3.0`、`8/9→仍 1.3.0`、`10→1.3.0`、`11→1.3.1`、`12→1.3.2`），并在同一提交里同步 README 版本说明。仓库现状提示：29 个提交中仅 12 个改过 `build.gradle.kts`（部分历史 `fix:`/`feat:` 漏 bump，纯文档提交如 `bc71f5d` 则不改版本），不要照抄漏 bump 的历史，代码改动务必自行递增；纯文档提交不强制。
 2. **离线红线**：不新增 `INTERNET` 权限、网络库、遥测/上传；合并清单允许出现 media3/work 带入的 `ACCESS_NETWORK_STATE`/`RECEIVE_BOOT_COMPLETED`，但 `INTERNET` 必须为 0，发版前 `aapt2 dump permissions` 复核。
 3. **MediaStore 原子语义**：移动优先 `ContentResolver.update(RELATIVE_PATH, DISPLAY_NAME)` 保留 `_ID`；删除/回收站请求必须用 `MediaStoreRowResolver` 给出的具体 `images|video/media/<id>` URI；每批一次授权弹窗；**任何系统弹窗被取消绝不降级为 `File.delete`/`renameTo`**；删除授权后只做存在性核验，不二次 delete。
 4. **先移动后删除**：混合批次顺序由 `ApplyPipelinePolicy` 固定；移动授权只在 `atomicMoveCount > 0` 时请求；`ScreenshotAndDelete` 只有截帧成功才允许删除原视频，失败必须留在队列。
@@ -115,7 +115,7 @@
 在 `D:\orca\PhotoSweep` 根目录执行（Windows PowerShell）：
 
 ```powershell
-# 单元测试（46 类 / 726 个纯 JVM 测试，当前全绿）
+# 单元测试（47 类 / 743 个纯 JVM 测试，当前全绿）
 .\gradlew.bat testDebugUnitTest
 # 可选：只跑某包，如 .\gradlew.bat testDebugUnitTest --tests "com.cleansweep.domain.mover.*"
 
@@ -123,18 +123,18 @@
 .\gradlew.bat assembleDebug     # 产物：app\build\outputs\apk\debug\app-debug.apk
 
 # Release 包（R8 混淆+压缩；文件名 photosweep-v<versionName>-release.apk）
-.\gradlew.bat assembleRelease   # 产物：app\build\outputs\apk\release\photosweep-v1.3.1-release.apk
+.\gradlew.bat assembleRelease   # 产物：app\build\outputs\apk\release\photosweep-v1.3.2-release.apk
 
 # 发版核验（build-tools 路径按本机 SDK 取，本次为 D:\apps\android-sdk\build-tools\36.0.0）
 $bt = "D:\apps\android-sdk\build-tools\36.0.0"
 # 1) 签名证书 SHA-256 与历史一致（14ba73dc...babf9）且 v1/v2 校验通过
-& "$bt\apksigner.bat" verify --print-certs app\build\outputs\apk\release\photosweep-v1.3.1-release.apk
+& "$bt\apksigner.bat" verify --print-certs app\build\outputs\apk\release\photosweep-v1.3.2-release.apk
 # 2) versionCode/versionName 与 minSdk/targetSdk
-& "$bt\aapt2.exe" dump badging app\build\outputs\apk\release\photosweep-v1.3.1-release.apk | Select-Object -First 4
+& "$bt\aapt2.exe" dump badging app\build\outputs\apk\release\photosweep-v1.3.2-release.apk | Select-Object -First 4
 # 3) 离线红线：INTERNET 必须无输出
-& "$bt\aapt2.exe" dump permissions app\build\outputs\apk\release\photosweep-v1.3.1-release.apk | Select-String INTERNET
+& "$bt\aapt2.exe" dump permissions app\build\outputs\apk\release\photosweep-v1.3.2-release.apk | Select-String INTERNET
 # 4) 产物完整性
-Get-FileHash app\build\outputs\apk\release\photosweep-v1.3.1-release.apk -Algorithm SHA256
+Get-FileHash app\build\outputs\apk\release\photosweep-v1.3.2-release.apk -Algorithm SHA256
 ```
 
 - 发版前自检：`git ls-files | findstr /i "jks keystore"` 应为空；`git status` 干净；`versionCode`/`versionName` 已递增；README 版本说明已更新（如有）；APK 签名指纹与上述一致。
