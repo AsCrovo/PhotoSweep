@@ -71,6 +71,7 @@ import com.cleansweep.domain.mover.BatchSettlementPolicy
 import com.cleansweep.domain.mover.DeleteModeCodec
 import com.cleansweep.domain.mover.DeleteRequestPolicy
 import com.cleansweep.domain.mover.MoveModeCodec
+import com.cleansweep.domain.mover.MoveVerificationPolicy
 import com.cleansweep.domain.mover.SettlementFeedbackPolicy
 import com.cleansweep.domain.mover.SettlementPersistencePolicy
 import com.cleansweep.domain.repository.MediaRepository
@@ -3825,10 +3826,18 @@ class SwiperViewModel @Inject constructor(
             //
             // A same-folder no-op outcome is excluded on purpose: the file never moved, so it is
             // neither "removed by us" nor something to re-scan or point at a new path.
+            // Failed or unverified moves are strictly excluded as well so they never disappear.
             val noOpPaths = plan.preparedMoves.noOps.map { it.sourcePath }.toSet()
-            appliedOutcomes
-                .filter { it.successful && it.sourcePath !in noOpPaths }
-                .forEach { appRemovedPaths.add(it.sourcePath) }
+            val succeededMovePaths = appliedOutcomes
+                .filter { it.successful && it.resultingItem != null && it.sourcePath !in noOpPaths }
+                .map { it.sourcePath }
+                .toSet()
+            if (succeededMovePaths.isNotEmpty()) {
+                appRemovedPaths.addAll(succeededMovePaths)
+                // A move affects both the source and target album caches; invalidate so ghosts
+                // cannot linger when reopening the album or task.
+                mediaRepository.invalidateMediaCache(null)
+            }
             scanAndRepairMovedRows(plan, appliedOutcomes)
         }
         var deleteOutcomes: List<MediaMoveRepository.MoveOutcome> = emptyList()
@@ -3986,44 +3995,48 @@ class SwiperViewModel @Inject constructor(
         plan: BatchPlan,
         appliedOutcomes: List<MediaMoveRepository.MoveOutcome>
     ) {
-        val atomicPaths = plan.preparedMoves.atomicMoves.map { it.request.sourcePath }.toSet()
         // Same-folder moves produced an outcome with nothing to scan or repair: the file and its
         // row are exactly where they were.
         val noOpPaths = plan.preparedMoves.noOps.map { it.sourcePath }.toSet()
 
+        // Use the actual execution flag (`outcome.usedFileLevelMove`) rather than guessing from
+        // the initial plan, and attempt stale-row repair *before* firing MediaScanner so the two
+        // never race against each other.
+        val fileMovedOutcomes = appliedOutcomes.filter {
+            it.successful &&
+                it.resultingItem != null &&
+                it.usedFileLevelMove &&
+                it.sourcePath !in noOpPaths
+        }
+        val needsScanOutcomes = mutableListOf<MediaMoveRepository.MoveOutcome>()
+        fileMovedOutcomes.forEach { outcome ->
+            val repaired = mediaMoveRepository.tryUpdateStaleRow(
+                oldPath = outcome.sourcePath,
+                newPath = outcome.resultingItem!!.id,
+                isVideo = plan.validatedChanges
+                    .firstOrNull { it.item.id == outcome.sourcePath }
+                    ?.item
+                    ?.isVideo == true
+            )
+            if (!repaired) {
+                needsScanOutcomes += outcome
+            }
+        }
+
         val pathsToScan = ApplyPipelinePolicy.scanPathsForFileMoves(
-            appliedOutcomes
-                .filterNot { it.sourcePath in noOpPaths }
-                .map { outcome ->
+            needsScanOutcomes.map { outcome ->
                 ApplyPipelinePolicy.FileMovedItem(
                     sourcePath = outcome.sourcePath,
                     resultingPath = outcome.resultingItem?.id ?: outcome.sourcePath,
                     succeeded = outcome.successful,
-                    usedFileLevelMove = outcome.sourcePath !in atomicPaths
+                    usedFileLevelMove = true
                 )
-                }
+            }
         )
         if (pathsToScan.isNotEmpty()) {
             Log.d(logTag, "Batch scan once for ${pathsToScan.size} path(s) after file-level moves.")
             fileOperationsHelper.scanPaths(pathsToScan)
         }
-
-        appliedOutcomes
-            .filter {
-                it.successful && it.resultingItem != null &&
-                    it.sourcePath !in atomicPaths &&
-                    it.sourcePath !in noOpPaths
-            }
-            .forEach { outcome ->
-                mediaMoveRepository.tryUpdateStaleRow(
-                    oldPath = outcome.sourcePath,
-                    newPath = outcome.resultingItem!!.id,
-                    isVideo = plan.validatedChanges
-                        .firstOrNull { it.item.id == outcome.sourcePath }
-                        ?.item
-                        ?.isVideo == true
-                )
-            }
     }
 
     /**
@@ -4402,18 +4415,41 @@ class SwiperViewModel @Inject constructor(
         val settledPathsByKey = settlement.settledPaths
         val settledChanges = validatedChanges.filter { it.item.id in settledPathsByKey }
         val failedChanges = validatedChanges.filter { it.item.id in settlement.failedPaths }
+        val failedMoveCount = failedChanges.count { it.action is SwiperAction.Move }
+        val dominantMoveFailureCode = MoveVerificationPolicy.dominantFailureCode(
+            moveOutcomes
+                .filterNot { it.successful }
+                .mapNotNull { outcome ->
+                    outcome.verificationCode
+                        ?: if (MoveVerificationPolicy.isProviderFailure(outcome.failureReason)) {
+                            MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+                        } else {
+                            null
+                        }
+                }
+        )
+        val moveFailureReasonLabel = localizedMoveFailureReason(dominantMoveFailureCode)
 
         if (settledChanges.isEmpty()) {
-            Log.e(logTag, "settleBatch: every item failed, leaving the queue untouched.")
+            Log.e(
+                logTag,
+                "settleBatch: every item failed (failedMoves=$failedMoveCount, code=$dominantMoveFailureCode), leaving the queue untouched."
+            )
             // `error` is rendered behind the summary sheet, so it alone left the user staring at a
             // sheet that appeared to do nothing. The toast is what makes the failure visible while
             // the sheet is still open.
-            val failureMessage = context.getString(
-                overrideToastMessage ?: R.string.failed_apply_changes
-            )
+            val failureMessage = when {
+                overrideToastMessage != null -> context.getString(overrideToastMessage)
+                failedMoveCount > 0 -> context.getString(
+                    R.string.move_failed_all_toast,
+                    failedMoveCount,
+                    moveFailureReasonLabel
+                )
+                else -> context.getString(R.string.failed_apply_changes)
+            }
             _uiState.update {
                 it.copy(
-                    error = context.getString(R.string.failed_apply_changes),
+                    error = failureMessage,
                     toastMessage = failureMessage,
                     showSummarySheet = true,
                     isApplyingChanges = false
@@ -4499,7 +4535,17 @@ class SwiperViewModel @Inject constructor(
             SettlementFeedbackPolicy.Feedback.Override ->
                 context.getString(overrideToastMessage ?: R.string.changes_applied_success)
             is SettlementFeedbackPolicy.Feedback.Partial ->
-                context.getString(R.string.changes_applied_partial, feedback.applied, feedback.failed)
+                if (failedMoveCount > 0) {
+                    context.getString(
+                        R.string.move_failed_partial_toast,
+                        feedback.applied,
+                        feedback.failed,
+                        failedMoveCount,
+                        moveFailureReasonLabel
+                    )
+                } else {
+                    context.getString(R.string.changes_applied_partial, feedback.applied, feedback.failed)
+                }
             SettlementFeedbackPolicy.Feedback.SingleApplied ->
                 context.getString(R.string.summary_single_change_applied_toast)
             SettlementFeedbackPolicy.Feedback.AllFailed,
@@ -4584,10 +4630,32 @@ class SwiperViewModel @Inject constructor(
         if (failedChanges.isNotEmpty()) {
             Log.w(
                 logTag,
-                "settleBatch: ${settledChanges.size} settled, ${failedChanges.size} kept in the queue."
+                "settleBatch: ${settledChanges.size} settled, ${failedChanges.size} kept in the queue (failedMoves=$failedMoveCount, code=$dominantMoveFailureCode)."
             )
         }
     }
+
+    private fun localizedMoveFailureReason(code: MoveVerificationPolicy.ResultCode?): String =
+        context.getString(
+            when (code) {
+                MoveVerificationPolicy.ResultCode.SOURCE_STILL_EXISTS ->
+                    R.string.move_fail_reason_source_still_exists
+                MoveVerificationPolicy.ResultCode.DEST_MISSING,
+                MoveVerificationPolicy.ResultCode.DEST_NOT_A_FILE ->
+                    R.string.move_fail_reason_dest_missing
+                MoveVerificationPolicy.ResultCode.WRONG_TARGET_FOLDER,
+                MoveVerificationPolicy.ResultCode.RELATIVE_PATH_MISMATCH ->
+                    R.string.move_fail_reason_wrong_folder
+                MoveVerificationPolicy.ResultCode.SIZE_MISMATCH ->
+                    R.string.move_fail_reason_size_mismatch
+                MoveVerificationPolicy.ResultCode.SOURCE_DELETE_FAILED ->
+                    R.string.move_fail_reason_source_delete_failed
+                MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED ->
+                    R.string.move_fail_reason_provider_rejected
+                MoveVerificationPolicy.ResultCode.VERIFIED,
+                null -> R.string.move_fail_reason_generic
+            }
+        )
 
     fun showAddTargetFolderDialog() {
         _uiState.update { it.copy(showAddTargetFolderDialog = true) }

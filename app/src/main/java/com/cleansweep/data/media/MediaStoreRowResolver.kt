@@ -21,9 +21,11 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.cleansweep.data.model.MediaItem
+import com.cleansweep.domain.media.MediaStorePathHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -79,16 +81,34 @@ class MediaStoreRowResolver @Inject constructor(
     /**
      * Batch lookup of MediaStore rows by absolute paths using chunked `WHERE _DATA IN (...)` queries
      * to avoid N+1 Binder round-trips on large albums or batches.
+     *
+     * Primary-volume aliases (`/storage/emulated/0` vs `/sdcard`) are expanded automatically so a
+     * path mismatch never causes a real indexed row to look unindexed.
      */
     suspend fun findRowsByPaths(paths: List<String>): Map<String, RowInfo> = withContext(Dispatchers.IO) {
         val unique = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (unique.isEmpty()) return@withContext emptyMap()
 
+        val roots = storageRoots()
+        val primaryRoot = roots.firstOrNull() ?: "/storage/emulated/0"
+        // Alias spelling -> caller path(s) so matched rows are returned under the caller's exact key.
+        val aliasToCallerPaths = HashMap<String, MutableList<String>>(unique.size * 2)
+        unique.forEach { callerPath ->
+            val variants = listOf(
+                callerPath,
+                MediaStorePathHelper.canonicalizePath(callerPath, roots, primaryRoot),
+                MediaStorePathHelper.canonicalizePath(callerPath, roots, LEGACY_SDCARD_PATH)
+            ).filter { it.isNotEmpty() }.distinct()
+            variants.forEach { variant ->
+                aliasToCallerPaths.getOrPut(variant) { mutableListOf() }.add(callerPath)
+            }
+        }
+
         val result = HashMap<String, RowInfo>(unique.size)
         val projection = rowProjection()
         val queryUri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
-        unique.chunked(QUERY_CHUNK_SIZE).forEach { chunk ->
+        aliasToCallerPaths.keys.toList().chunked(QUERY_CHUNK_SIZE).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
             val selection = "${MediaStore.Files.FileColumns.DATA} IN ($placeholders)"
             try {
@@ -112,7 +132,7 @@ class MediaStoreRowResolver @Inject constructor(
                             mediaType != MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
                         ) continue
                         val dataPath = cursor.getString(dataCol) ?: continue
-                        result[dataPath] = RowInfo(
+                        val row = RowInfo(
                             id = cursor.getLong(idCol),
                             mediaType = mediaType,
                             isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
@@ -121,6 +141,10 @@ class MediaStoreRowResolver @Inject constructor(
                             displayName = cursor.getString(nameCol),
                             size = cursor.getLong(sizeCol)
                         )
+                        aliasToCallerPaths[dataPath]?.forEach { callerKey ->
+                            result[callerKey] = row
+                        }
+                        result.putIfAbsent(dataPath, row)
                     }
                 }
             } catch (e: Exception) {
@@ -130,42 +154,73 @@ class MediaStoreRowResolver @Inject constructor(
         result
     }
 
-    /** The full row behind [path], or `null` when it is not an image/video row. */
+    /** The full row behind [path] (alias-aware), or `null` when it is not an image/video row. */
     suspend fun findRow(path: String): RowInfo? = withContext(Dispatchers.IO) {
         val trimmed = path.trim()
         if (trimmed.isEmpty()) return@withContext null
+        findRowsByPaths(listOf(trimmed))[trimmed]
+    }
 
-        val projection = rowProjection()
+    /**
+     * Looks up a single row directly by its concrete MediaStore URI (`_ID`).
+     *
+     * Used right after an atomic `update(RELATIVE_PATH, ...)` so post-move verification inspects
+     * the exact row that was updated rather than guessing from an expected path.
+     */
+    suspend fun findRowByUri(uri: Uri): RowInfo? = withContext(Dispatchers.IO) {
         try {
+            val projection = rowProjection()
             context.contentResolver.query(
-                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                uri,
                 projection,
-                "${MediaStore.Files.FileColumns.DATA} = ?",
-                arrayOf(trimmed),
+                null,
+                null,
                 null
             )?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
-                val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID))
-                val mediaType = cursor.getInt(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE))
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val typeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+
+                val inferredVideo = uri.pathSegments.contains("video")
+                val mediaType = if (typeCol >= 0) {
+                    cursor.getInt(typeCol)
+                } else if (inferredVideo) {
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                } else {
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
+                }
                 if (mediaType != MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE &&
                     mediaType != MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
                 ) {
                     return@use null
                 }
                 RowInfo(
-                    id = id,
+                    id = cursor.getLong(idCol),
                     mediaType = mediaType,
                     isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
-                    dataPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)),
+                    dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null,
                     relativePath = relativePathOf(cursor),
-                    displayName = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)),
-                    size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE))
+                    displayName = if (nameCol >= 0) cursor.getString(nameCol) else null,
+                    size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
                 )
             }
         } catch (e: Exception) {
-            Log.w(logTag, "MediaStore lookup failed for $trimmed", e)
+            Log.w(logTag, "MediaStore lookup by URI failed for $uri", e)
             null
         }
+    }
+
+    private fun storageRoots(): List<String> {
+        val primary = runCatching { Environment.getExternalStorageDirectory()?.absolutePath }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        return buildList {
+            if (primary != null) add(primary)
+            add(LEGACY_SDCARD_PATH)
+        }.distinct()
     }
 
     private fun rowProjection(): Array<String> = arrayOf(
@@ -232,5 +287,6 @@ class MediaStoreRowResolver @Inject constructor(
 
     private companion object {
         const val QUERY_CHUNK_SIZE = 200
+        const val LEGACY_SDCARD_PATH = "/sdcard"
     }
 }

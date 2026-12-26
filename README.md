@@ -8,7 +8,9 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 > 本项目基于 [loopotto/CleanSweep](https://github.com/loopotto/CleanSweep)（GPL-3.0）二次开发，详见文末[开源协议与上游归属](#开源协议与上游归属)。
 
-**当前版本：`v1.4.0`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+**当前版本：`v1.4.1`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+
+> `v1.4.1` 为紧急修复版本，彻底修复**移动照片后软件内显示成功/从进度消失、但系统相册仍停留在原相册**的严重问题：建立严格的移动后真实落地校验护栏（MediaStore 原子移动与文件级移动均须核验原文件已消失、目标文件真实存在且目录与大小一致，并直接回查 MediaStore `_ID` 行），堵住 `update() > 0` 盲目信任、`HardenedFileMover` 删除原文件失败仍报成功、原子失败静默降级后漏扫 MediaStore 与 `/sdcard` 路径别名漏查等全部根因；未真正移走的照片一律保留在待处理队列并明确提示失败张数与原因。**数据库仍为 `version = 4`，零 schema 迁移，完全离线（0 处 `INTERNET` 权限）**，可直接覆盖安装 `v1.4.0` 及更早版本并保留全部数据。详见 [v1.4.1 特性](#v141-紧急修复防假移动护栏与真实落地校验)。
 
 > `v1.4.0` 为全量只读体检后的**稳定性、性能与视觉精修大版本**，一次性落地全部 12 项 P0 必修隐患与 12 项 P1 高价值体验/视觉升级：彻底消除大批量 `SavedStateHandle` 崩溃风险、含逗号路径损坏与 API 29 混合删除错位；收敛三重 `ImageLoader` 显著降低内存占用并修复万图 O(N²) 与 N+1 查询瓶颈；加固视频截帧、应用结算串行化、回收站孤儿文件清理、云相册删除核验与 `/sdcard` 路径别名归一化；完善 ExoPlayer 错误回退与弹窗暂停、已完成回看缩放/静音/倍速/翻页手势、回收站视频播放、设置页永久删除风险警示与 ACG Image Tracer 状态检测，并统一自定义强调色与 AMOLED 暗色语义 Token。**数据库仍为 `version = 4`，零 schema 迁移**，可直接覆盖安装 `v1.3.2` 及更早版本并保留全部数据。详见 [v1.4.0 特性](#v140-全量体检修复性能优化与视觉体验升级)。
 
@@ -71,6 +73,18 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 ---
 
 ## 版本特性
+
+### v1.4.1：紧急修复「假移动」与建立移动真实落地校验护栏
+
+本版本针对真机反馈的严重 Bug（**「软件内显示移动走了、整理进度中也看不到对应图片，但系统相册里仍在原相册」**）完成全链路地毯式排查与彻底修复。**数据库保持 `version = 4`，零 schema 迁移，完全离线（0 处 `INTERNET` 权限），可直接覆盖安装 `v1.4.0` 及更早版本并保留全部数据。**
+
+#### 根因定位与修复
+
+- **严防 MediaStore 原子移动假成功（`MediaMoveRepository` + `MoveVerificationPolicy`）**：此前 `ContentResolver.update(uri, RELATIVE_PATH, ...)` 只要返回 `> 0`，在未核验物理文件与 MediaStore 行的情况下即盲目判定为成功，且 `findRow(expectedPath)` 返回空时还会直接回退到预测路径虚构结果项。现改为短退避轮询回查目标 `_ID` 行（`findRowByUri`）并强制核验原文件已不存在、目标文件真实存在且位于目标目录、`RELATIVE_PATH` 与 `_DATA` 一致、文件大小匹配；同时在无重名冲突时精简 `ContentValues`（不重复写入未变化的 `DISPLAY_NAME`）减少 ROM 兼容异常。
+- **杜绝原子失败静默降级破坏云同步与漏扫幽灵行**：此前原子移动被系统拒绝或失败后会静默改走文件级移动，而 `scanAndRepairMovedRows` 仍按初始计划 `atomicPaths` 判断 `usedFileLevelMove`，导致这些文件既破坏了小米云 `_ID` 语义又被跳过 MediaStore 扫描/修补，在系统相册中残留原相册条目。现保持云同步安全语义：原子移动失败或校验未通过绝不静默降级，明确标记失败并保留在待处理队列；`MoveOutcome` 新增 `usedFileLevelMove` 真实执行标记，文件级移动严格按「先修补并核验旧行、失败再批量扫描」消除并发竞态。
+- **堵住文件级移动「复制成功但原文件删除失败仍报 MOVED」漏洞（`HardenedFileMover`）**：此前降级流式复制后若 `delete(source)` 失败，或 `renameTo` 异常残留原文件，仍会返回 `Outcome.MOVED`。现新增 `SOURCE_STILL_EXISTS` / `SOURCE_DELETE_FAILED` 失败状态，失败时回滚副本并如实保留原文件与待处理队列，杜绝假移动与重复副本。
+- **修复 `/sdcard` 与 `/storage/emulated/0` 路径别名漏查（`MediaStoreRowResolver`）**：`findRowsByPaths` / `findRow` 自动双向展开主卷别名并映射回调用方原始路径键，避免已索引媒体被误判为 `NOT_INDEXED` 降级；新增 `findRowByUri` 供原子移动后精确回查。
+- **缓存一致性与清晰失败提示**：移动成功后同步失效相册缓存防幽灵缩略图；全失败或部分失败时明确通过可见 Toast 提示失败张数与具体原因（如「原文件仍在原相册」「目标文件未生成」「系统拒绝或未执行移动」等），绝不静默吞错。
 
 ### v1.4.0：全量体检修复、性能优化与视觉体验升级
 

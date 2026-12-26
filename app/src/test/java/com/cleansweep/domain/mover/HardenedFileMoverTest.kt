@@ -56,8 +56,8 @@ class HardenedFileMoverTest {
         var failCopy = false
         /** When set, `mkdirs` for these paths reports failure. */
         val unwritableDirectories = mutableSetOf<String>()
-        /** When set, `delete` of the source fails (a read-only volume). */
-        var failSourceDelete = false
+        /** When set, `delete` of this path fails (a read-only/locked source). */
+        var undeletablePath: String? = null
 
         var renameCalls = 0
         var copyCalls = 0
@@ -127,7 +127,7 @@ class HardenedFileMoverTest {
 
         override fun delete(path: String): Boolean {
             deleteCalls++
-            if (failSourceDelete && files.containsKey(path)) return false
+            if (path == undeletablePath && files.containsKey(path)) return false
             files.remove(path)
             lastModified.remove(path)
             return true
@@ -293,17 +293,74 @@ class HardenedFileMoverTest {
     }
 
     @Test
-    fun `a source that cannot be deleted still counts as moved`() {
-        // The bytes did arrive; reporting a failure would make the caller retry a move that happened.
+    fun `a source that cannot be deleted fails and rolls back the copy`() {
+        // Never report MOVED while the original is still in the source album.
         val fs = FakeFileSystem().apply {
             addFile(source, 10L)
             failRename = true
-            failSourceDelete = true
+            undeletablePath = source
         }
         val result = HardenedFileMover.move(fs, source, targetFolder)
-        assertEquals(HardenedFileMover.Outcome.MOVED, result.outcome)
-        assertTrue(result.succeeded)
-        assertEquals(10L, fs.files["$targetFolder/IMG_001.jpg"])
+        assertEquals(HardenedFileMover.Outcome.SOURCE_DELETE_FAILED, result.outcome)
+        assertFalse(result.succeeded)
+        assertTrue("the original must remain intact", fs.files.containsKey(source))
+        assertFalse("the duplicate copy must be rolled back", fs.files.containsKey("$targetFolder/IMG_001.jpg"))
+    }
+
+    @Test
+    fun `a source delete failure still fails even if rolling back the copy also fails`() {
+        val fs = object : HardenedFileMover.FileOperations {
+            val files = mutableMapOf(source to 10L)
+            val dirs = mutableSetOf("/storage/emulated/0", "/storage/emulated/0/DCIM", "/storage/emulated/0/DCIM/Camera", "/storage/emulated/0/Pictures", targetFolder)
+
+            override fun exists(path: String): Boolean = path in files || path in dirs
+            override fun isDirectory(path: String): Boolean = path in dirs && path !in files
+            override fun length(path: String): Long = files[path] ?: 0L
+            override fun listNames(directoryPath: String): Set<String>? = emptySet()
+            override fun lastModified(path: String): Long = 100L
+            override fun setLastModified(path: String, millis: Long): Boolean = true
+            override fun makeDirectories(directoryPath: String): Boolean { dirs += directoryPath; return true }
+            override fun rename(sourcePath: String, destinationPath: String): Boolean = false
+            override fun copy(sourcePath: String, destinationPath: String): Boolean {
+                files[destinationPath] = files[sourcePath] ?: 0L
+                return true
+            }
+            override fun delete(path: String): Boolean = false
+        }
+
+        val result = HardenedFileMover.move(fs, source, targetFolder)
+        assertEquals(HardenedFileMover.Outcome.SOURCE_DELETE_FAILED, result.outcome)
+        assertFalse(result.succeeded)
+        assertTrue("the original must still exist", fs.files.containsKey(source))
+    }
+
+    @Test
+    fun `a rename that leaves the source behind fails instead of claiming moved`() {
+        val fs = object : HardenedFileMover.FileOperations {
+            val files = mutableMapOf(source to 10L)
+            val dirs = mutableSetOf("/storage/emulated/0", "/storage/emulated/0/DCIM", "/storage/emulated/0/DCIM/Camera", "/storage/emulated/0/Pictures", targetFolder)
+
+            override fun exists(path: String): Boolean = path in files || path in dirs
+            override fun isDirectory(path: String): Boolean = path in dirs && path !in files
+            override fun length(path: String): Long = files[path] ?: 0L
+            override fun listNames(directoryPath: String): Set<String>? = emptySet()
+            override fun lastModified(path: String): Long = 100L
+            override fun setLastModified(path: String, millis: Long): Boolean = true
+            override fun makeDirectories(directoryPath: String): Boolean { dirs += directoryPath; return true }
+            override fun rename(sourcePath: String, destinationPath: String): Boolean {
+                // Simulate a buggy FUSE/ROM rename that creates destination while leaving source behind.
+                files[destinationPath] = files[sourcePath] ?: 0L
+                return true
+            }
+            override fun copy(sourcePath: String, destinationPath: String): Boolean = false
+            override fun delete(path: String): Boolean = files.remove(path) != null
+        }
+
+        val result = HardenedFileMover.move(fs, source, targetFolder)
+        assertEquals(HardenedFileMover.Outcome.SOURCE_STILL_EXISTS, result.outcome)
+        assertFalse(result.succeeded)
+        assertTrue("source must still exist", fs.files.containsKey(source))
+        assertFalse("duplicate destination must be removed", fs.files.containsKey("$targetFolder/IMG_001.jpg"))
     }
 
     // ----------------------------------------------------------------- helpers

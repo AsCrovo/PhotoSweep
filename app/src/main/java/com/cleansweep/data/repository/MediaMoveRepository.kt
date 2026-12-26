@@ -30,8 +30,10 @@ import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.media.MediaStoreMovePlanner
 import com.cleansweep.domain.media.MediaStorePathHelper
 import com.cleansweep.domain.mover.HardenedFileMover
+import com.cleansweep.domain.mover.MoveVerificationPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -98,7 +100,11 @@ class MediaMoveRepository @Inject constructor(
         /** The item as it now lives in the target album, when the move worked. */
         val resultingItem: MediaItem? = null,
         /** Where it failed, for the log and the user-facing summary. */
-        val failureReason: String? = null
+        val failureReason: String? = null,
+        /** True when this item actually executed via the file-level mover (needs MediaStore refresh). */
+        val usedFileLevelMove: Boolean = false,
+        /** Structured verification verdict for diagnostics and user-facing failure wording. */
+        val verificationCode: MoveVerificationPolicy.ResultCode? = null
     )
 
     /** Result of a whole batch. */
@@ -234,57 +240,34 @@ class MediaMoveRepository @Inject constructor(
     /**
      * Executes [prepared] and reports one outcome per requested item.
      *
-     * The atomic half runs first (one `update` per row), then every degraded item takes the hardened
-     * file-level path. Nothing is re-scanned item by item: the caller scans the batch tails once.
+     * The atomic half runs first (one `update` per row + strict post-move landing verification),
+     * then items that the planner explicitly routed to the file-level path run through
+     * [HardenedFileMover] (also verified on disk).
      *
-     * A row update that throws (`SecurityException` when the grant was revoked,
-     * `IllegalArgumentException` / `UnsupportedOperationException` on ROMs that do not implement a
-     * `RELATIVE_PATH` write, or a `0` row count) is not a failed move: the item is retried on the file
-     * path so the photo still lands where the user asked. No file is ever lost that way.
+     * **Crucial cloud-sync & anti-fake-move rule:** an atomic move that is refused by MediaProvider
+     * (`0 rows`, `SecurityException`, `IllegalArgumentException`) or fails post-move landing
+     * verification (source still in original album, destination missing, wrong folder, size mismatch)
+     * is **never** silently downgraded to `File.renameTo` / copy and **never** reported as `MOVED`.
+     * It stays failed so the item remains queued and the user sees the exact reason.
      */
     suspend fun executeMoves(prepared: PreparedMoves): MoveBatchOutcome = withContext(Dispatchers.IO) {
         val outcomes = mutableListOf<MoveOutcome>()
 
-        // 1. Atomic half.
+        // 1. Atomic half: strictly verified, never silently downgraded to file-level move.
         prepared.atomicMoves.forEach { atomicMove ->
             val item = prepared.itemsByPath[atomicMove.request.sourcePath]
-            val outcome = moveRowAtomically(atomicMove, item)
-            outcomes += outcome
+            outcomes += moveRowAtomically(atomicMove, item)
         }
 
-        // 2. File-level half: explicitly degraded items plus every atomic move that was refused.
-        val needsFileMove = prepared.degradedMoves.map { degraded ->
+        // 2. File-level half: only items explicitly planned for the file path (`DIRECT_FILE` mode
+        //    or planner-degraded such as unindexed / cross-volume / non-standard directory).
+        val fileMoves = prepared.degradedMoves.mapNotNull { degraded ->
             prepared.itemsByPath[degraded.request.sourcePath]?.let { item ->
                 MoveItem(item, degraded.request.targetFolderPath)
             }
-        }.filterNotNull()
-
-        val refusedByProvider = outcomes
-            .filterNot { it.successful }
-            .mapNotNull { failed ->
-                prepared.itemsByPath[failed.sourcePath]?.let { item ->
-                    // Recover the target folder from the original plan.
-                    val target = prepared.atomicMoves
-                        .firstOrNull { it.request.sourcePath == failed.sourcePath }
-                        ?.request
-                        ?.targetFolderPath
-                        ?: prepared.degradedMoves
-                            .firstOrNull { it.request.sourcePath == failed.sourcePath }
-                            ?.request
-                            ?.targetFolderPath
-                    target?.let { MoveItem(item, it) }
-                }
-            }
-
-        val fileMoves = needsFileMove + refusedByProvider
-        if (fileMoves.isNotEmpty()) {
-            val byPath = mutableMapOf<String, MoveOutcome>()
-            fileMoves.forEach { move -> byPath[move.item.id] = moveByFile(move) }
-            // Replace the failed atomic outcomes with their file-level retry; drop the duplicates.
-            val kept = outcomes.filter { it.successful || it.sourcePath !in byPath.keys }
-            outcomes.clear()
-            outcomes += kept
-            outcomes += byPath.values
+        }
+        fileMoves.forEach { move ->
+            outcomes += moveByFile(move)
         }
 
         // 3. Items that were already where they were asked to go: nothing moves, nothing is lost.
@@ -294,7 +277,9 @@ class MediaMoveRepository @Inject constructor(
                 sourcePath = request.sourcePath,
                 successful = true,
                 resultingItem = item,
-                failureReason = null
+                failureReason = null,
+                usedFileLevelMove = false,
+                verificationCode = MoveVerificationPolicy.ResultCode.VERIFIED
             )
         }
 
@@ -302,12 +287,13 @@ class MediaMoveRepository @Inject constructor(
     }
 
     /**
-     * One `ContentResolver.update` that renames the row in place.
+     * One `ContentResolver.update` that moves the row in place, followed by strict landing
+     * verification against both the live MediaStore row (`_ID`) and the physical filesystem.
      *
-     * After a positive row count the item is rebuilt from MediaStore (the authoritative new
-     * `_DATA`/`RELATIVE_PATH`), falling back to the path we predicted when the provider is slow to
-     * reflect the write. **No `scanFile` is needed or wanted** for these rows: a scan would invite a
-     * second provider write and re-introduce the mismatch this whole change removes.
+     * A positive row count from `update()` is NOT proof on its own on Android 11+ / MIUI / HyperOS:
+     * vendor ROMs can return `1` while leaving the source file behind or rejecting `RELATIVE_PATH`
+     * silently. Only when the source file is gone, the destination file exists inside the target
+     * folder with matching size, and the updated row agrees does this return `successful = true`.
      */
     private suspend fun moveRowAtomically(
         atomicMove: MediaStoreMovePlanner.AtomicMove,
@@ -315,65 +301,187 @@ class MediaMoveRepository @Inject constructor(
     ): MoveOutcome {
         val sourcePath = atomicMove.request.sourcePath
         val rowId = atomicMove.request.mediaStoreRowId
-            ?: return MoveOutcome(sourcePath, false, null, "no MediaStore row")
+            ?: return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = "no MediaStore row",
+                usedFileLevelMove = false,
+                verificationCode = MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+            )
+
+        val expectedSize = runCatching { File(sourcePath).length() }
+            .getOrDefault(item?.size ?: 0L)
+            .takeIf { it > 0L }
+            ?: (item?.size ?: 0L)
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.RELATIVE_PATH, atomicMove.relativePath)
-            put(MediaStore.MediaColumns.DISPLAY_NAME, atomicMove.displayName)
+            // Keep ContentValues minimal when no collision rename is needed to avoid vendor ROM quirks.
+            if (atomicMove.displayName != atomicMove.request.displayName) {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, atomicMove.displayName)
+            }
         }
 
         val uri = rowResolver.uriFor(rowId, atomicMove.request.isVideo)
         try {
             val rows = updateRow(uri, values)
             if (rows <= 0) {
-                Log.w(logTag, "Atomic move returned $rows row(s) for $sourcePath, degrading to the file path")
-                return MoveOutcome(sourcePath, false, null, "provider rejected the update (0 rows)")
+                Log.w(logTag, "Atomic move returned $rows row(s) for $sourcePath")
+                return MoveOutcome(
+                    sourcePath = sourcePath,
+                    successful = false,
+                    resultingItem = null,
+                    failureReason = "provider rejected the update (0 rows)",
+                    usedFileLevelMove = false,
+                    verificationCode = MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+                )
             }
-            val resulting = rebuildItemAfterAtomicMove(item, atomicMove, uri)
-            Log.d(logTag, "Atomic move ok: $sourcePath -> ${atomicMove.expectedPath}")
-            return MoveOutcome(sourcePath, true, resulting, null)
         } catch (e: SecurityException) {
-            // The write grant was revoked mid-batch, or the ROM refuses the column outright.
-            Log.w(logTag, "Atomic move denied for $sourcePath, degrading to the file path", e)
-            return MoveOutcome(sourcePath, false, null, "SecurityException: ${e.message}")
+            Log.w(logTag, "Atomic move denied for $sourcePath", e)
+            return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = "SecurityException: ${e.message}",
+                usedFileLevelMove = false,
+                verificationCode = MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+            )
         } catch (e: IllegalArgumentException) {
-            Log.w(logTag, "Atomic move unsupported for $sourcePath, degrading to the file path", e)
-            return MoveOutcome(sourcePath, false, null, "IllegalArgumentException: ${e.message}")
+            Log.w(logTag, "Atomic move unsupported for $sourcePath", e)
+            return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = "IllegalArgumentException: ${e.message}",
+                usedFileLevelMove = false,
+                verificationCode = MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+            )
         } catch (e: UnsupportedOperationException) {
-            Log.w(logTag, "Atomic move unsupported for $sourcePath, degrading to the file path", e)
-            return MoveOutcome(sourcePath, false, null, "UnsupportedOperationException: ${e.message}")
+            Log.w(logTag, "Atomic move unsupported for $sourcePath", e)
+            return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = "UnsupportedOperationException: ${e.message}",
+                usedFileLevelMove = false,
+                verificationCode = MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+            )
         } catch (e: Exception) {
-            Log.e(logTag, "Atomic move failed for $sourcePath, degrading to the file path", e)
-            return MoveOutcome(sourcePath, false, null, e.message.orEmpty())
+            Log.e(logTag, "Atomic move failed for $sourcePath", e)
+            return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = e.message.orEmpty(),
+                usedFileLevelMove = false,
+                verificationCode = MoveVerificationPolicy.ResultCode.PROVIDER_REJECTED
+            )
         }
+
+        // Strict post-move landing verification with short polling for FUSE / provider flush.
+        val roots = storageRoots()
+        val targetFolder = atomicMove.request.normalizedTargetFolder
+        var lastVerdict: MoveVerificationPolicy.Verdict? = null
+        var lastUpdatedRow: MediaStoreRowResolver.RowInfo? = null
+
+        for (waitMs in VERIFY_POLL_DELAYS_MS) {
+            if (waitMs > 0L) delay(waitMs)
+            val updatedRow = runCatching { rowResolver.findRowByUri(uri) }.getOrNull()
+            lastUpdatedRow = updatedRow
+            val candidateDest = MoveVerificationPolicy.resolveAtomicDestinationPath(
+                expectedPath = atomicMove.expectedPath,
+                targetFolderPath = targetFolder,
+                updatedRowDataPath = updatedRow?.dataPath,
+                storageRoots = roots
+            )
+            val sourceFile = File(sourcePath)
+            val destFile = File(candidateDest)
+            val sourceExists = runCatching { sourceFile.exists() }.getOrDefault(true)
+            val destExists = runCatching { destFile.exists() }.getOrDefault(false)
+            val destIsDir = runCatching { destFile.isDirectory }.getOrDefault(false)
+            val destSize = if (destExists && !destIsDir) {
+                runCatching { destFile.length() }.getOrDefault(0L)
+            } else {
+                0L
+            }
+
+            val verdict = MoveVerificationPolicy.verifyAtomicMove(
+                MoveVerificationPolicy.AtomicMoveSnapshot(
+                    sourcePath = sourcePath,
+                    expectedPath = atomicMove.expectedPath,
+                    targetFolderPath = targetFolder,
+                    expectedRelativePath = atomicMove.relativePath,
+                    storageRoots = roots,
+                    expectedFileSize = expectedSize,
+                    sourceExists = sourceExists,
+                    destinationPath = candidateDest,
+                    destinationExists = destExists,
+                    destinationIsDirectory = destIsDir,
+                    destinationFileSize = destSize,
+                    updatedRowDataPath = updatedRow?.dataPath,
+                    updatedRowRelativePath = updatedRow?.relativePath
+                )
+            )
+            lastVerdict = verdict
+            if (verdict.isVerified) {
+                val resolvedPath = verdict.resolvedDestinationPath ?: candidateDest
+                val resulting = rebuildVerifiedItemAfterAtomicMove(
+                    original = item,
+                    atomicMove = atomicMove,
+                    rowUri = uri,
+                    resolvedPath = resolvedPath,
+                    updatedRow = updatedRow,
+                    verifiedSize = destSize
+                )
+                Log.d(logTag, "Atomic move verified: $sourcePath -> $resolvedPath")
+                return MoveOutcome(
+                    sourcePath = sourcePath,
+                    successful = true,
+                    resultingItem = resulting,
+                    failureReason = null,
+                    usedFileLevelMove = false,
+                    verificationCode = MoveVerificationPolicy.ResultCode.VERIFIED
+                )
+            }
+        }
+
+        val failedCode = lastVerdict?.code ?: MoveVerificationPolicy.ResultCode.DEST_MISSING
+        val detail = lastVerdict?.detail ?: "row=${lastUpdatedRow?.dataPath}, rel=${lastUpdatedRow?.relativePath}"
+        Log.e(logTag, "Atomic move FAILED verification for $sourcePath -> ${atomicMove.expectedPath}: $failedCode ($detail)")
+        return MoveOutcome(
+            sourcePath = sourcePath,
+            successful = false,
+            resultingItem = null,
+            failureReason = "${failedCode.name}: $detail",
+            usedFileLevelMove = false,
+            verificationCode = failedCode
+        )
     }
 
     private fun updateRow(uri: Uri, values: ContentValues): Int =
         context.contentResolver.update(uri, values, null, null)
 
     /**
-     * Rebuilds the queue's [MediaItem] for a row that kept its identity.
-     *
-     * `_ID`, `DATE_TAKEN` and `SIZE` are unchanged by a `RELATIVE_PATH` update, so only the path, the
-     * album and the URI need to be refreshed. The file is read from the predicted destination when
-     * MediaProvider has not caught up yet, which is the case for a few hundred milliseconds on some
-     * vendor ROMs.
+     * Rebuilds the queue's [MediaItem] using the verified destination path and row metadata.
      */
-    private suspend fun rebuildItemAfterAtomicMove(
+    private fun rebuildVerifiedItemAfterAtomicMove(
         original: MediaItem?,
         atomicMove: MediaStoreMovePlanner.AtomicMove,
-        rowUri: Uri
+        rowUri: Uri,
+        resolvedPath: String,
+        updatedRow: MediaStoreRowResolver.RowInfo?,
+        verifiedSize: Long
     ): MediaItem {
-        val freshPath = runCatching { rowResolver.findRow(atomicMove.expectedPath)?.dataPath }
-            .getOrNull()
-        val resolvedPath = freshPath?.takeIf { it.isNotBlank() } ?: atomicMove.expectedPath
-        val targetFolder = atomicMove.expectedPath.substringBeforeLast('/', "")
-        val fileSize = runCatching { File(resolvedPath).length() }.getOrDefault(0L)
+        val targetFolder = resolvedPath.substringBeforeLast('/', atomicMove.request.normalizedTargetFolder)
+        val displayName = updatedRow?.displayName?.takeIf { it.isNotBlank() }
+            ?: resolvedPath.substringAfterLast('/', atomicMove.displayName)
+        val fileSize = verifiedSize.takeIf { it > 0L } ?: (updatedRow?.size ?: 0L)
 
         val base = original ?: MediaItem(
             id = resolvedPath,
             uri = rowUri,
-            displayName = atomicMove.displayName,
+            displayName = displayName,
             mimeType = defaultMimeType(atomicMove.request.isVideo),
             dateAdded = System.currentTimeMillis(),
             dateModified = System.currentTimeMillis(),
@@ -387,7 +495,7 @@ class MediaMoveRepository @Inject constructor(
         return base.copy(
             id = resolvedPath,
             uri = rowUri,
-            displayName = atomicMove.displayName,
+            displayName = displayName,
             size = fileSize.takeIf { it > 0L } ?: base.size,
             bucketId = targetFolder,
             bucketName = targetFolder.substringAfterLast('/')
@@ -395,31 +503,97 @@ class MediaMoveRepository @Inject constructor(
     }
 
     /**
-     * The hardened file-level move (plan C-1's silent path, and the fallback for degraded items).
+     * The hardened file-level move (plan C-1's silent path, and planner-degraded items).
      *
      * Delegates to [HardenedFileMover], which never overwrites a same-named file, streams + verifies
-     * across volumes, keeps `lastModified` and rolls back a partial copy.
+     * across volumes, keeps `lastModified`, rolls back partial copies or leftover-source failures,
+     * and then double-checks landing state with [MoveVerificationPolicy.verifyFileMove].
      */
     private fun moveByFile(move: MoveItem): MoveOutcome {
+        val sourcePath = move.item.id
+        val expectedSize = runCatching { File(sourcePath).length() }
+            .getOrDefault(move.item.size)
+            .takeIf { it > 0L }
+            ?: move.item.size
+
         val result = HardenedFileMover.move(
             ops = fileMoverOperations,
-            sourcePath = move.item.id,
+            sourcePath = sourcePath,
             targetFolderPath = move.targetFolderPath
         )
         if (!result.succeeded) {
-            Log.e(logTag, "File-level move failed for ${move.item.id}: ${result.outcome}")
-            return MoveOutcome(move.item.id, false, null, result.outcome.name)
+            val code = when (result.outcome) {
+                HardenedFileMover.Outcome.SOURCE_STILL_EXISTS ->
+                    MoveVerificationPolicy.ResultCode.SOURCE_STILL_EXISTS
+                HardenedFileMover.Outcome.SOURCE_DELETE_FAILED ->
+                    MoveVerificationPolicy.ResultCode.SOURCE_DELETE_FAILED
+                HardenedFileMover.Outcome.SIZE_MISMATCH ->
+                    MoveVerificationPolicy.ResultCode.SIZE_MISMATCH
+                else -> MoveVerificationPolicy.ResultCode.DEST_MISSING
+            }
+            Log.e(logTag, "File-level move failed for $sourcePath: ${result.outcome}")
+            return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = result.outcome.name,
+                usedFileLevelMove = true,
+                verificationCode = code
+            )
         }
+
+        val destFile = File(result.destinationPath)
+        val sourceExists = runCatching { File(sourcePath).exists() }.getOrDefault(true)
+        val destExists = runCatching { destFile.exists() }.getOrDefault(false)
+        val destIsDir = runCatching { destFile.isDirectory }.getOrDefault(false)
+        val destSize = if (destExists && !destIsDir) {
+            runCatching { destFile.length() }.getOrDefault(0L)
+        } else {
+            0L
+        }
+
+        val verdict = MoveVerificationPolicy.verifyFileMove(
+            MoveVerificationPolicy.FileMoveSnapshot(
+                sourcePath = sourcePath,
+                destinationPath = result.destinationPath,
+                targetFolderPath = move.targetFolderPath.trim().trimEnd('/'),
+                storageRoots = storageRoots(),
+                expectedFileSize = expectedSize,
+                sourceExists = sourceExists,
+                destinationExists = destExists,
+                destinationIsDirectory = destIsDir,
+                destinationFileSize = destSize
+            )
+        )
+        if (!verdict.isVerified) {
+            Log.e(logTag, "File-level move FAILED verification for $sourcePath: ${verdict.code} (${verdict.detail})")
+            return MoveOutcome(
+                sourcePath = sourcePath,
+                successful = false,
+                resultingItem = null,
+                failureReason = "${verdict.code.name}: ${verdict.detail.orEmpty()}",
+                usedFileLevelMove = true,
+                verificationCode = verdict.code
+            )
+        }
+
         val targetFolder = result.destinationPath.substringBeforeLast('/', "")
         val newItem = move.item.copy(
             id = result.destinationPath,
-            uri = Uri.fromFile(File(result.destinationPath)),
+            uri = Uri.fromFile(destFile),
             displayName = result.destinationName,
-            size = runCatching { File(result.destinationPath).length() }.getOrDefault(move.item.size),
+            size = destSize.takeIf { it > 0L } ?: move.item.size,
             bucketId = targetFolder,
             bucketName = targetFolder.substringAfterLast('/')
         )
-        return MoveOutcome(move.item.id, true, newItem, null)
+        return MoveOutcome(
+            sourcePath = sourcePath,
+            successful = true,
+            resultingItem = newItem,
+            failureReason = null,
+            usedFileLevelMove = true,
+            verificationCode = MoveVerificationPolicy.ResultCode.VERIFIED
+        )
     }
 
     /** Real file system for [HardenedFileMover]; shared, because it holds no state. */
@@ -428,33 +602,59 @@ class MediaMoveRepository @Inject constructor(
     }
 
     /**
-     * Best-effort refresh of the *old* row after a file-level move.
+     * Best-effort refresh of the *old* row after a verified file-level move.
      *
      * `DIRECT_FILE` mode deliberately avoids a `_ID` delete (see the class KDoc and
-     * `TrashRepository`): on Android 11+ the `/sdcard` FUSE layer already rewrote the row's `_DATA`,
+     * `TrashRepository`): on Android 11+ the `/sdcard` FUSE layer may rewrite the row's `_DATA`,
      * and deleting by id would take the file with it. Instead the old row is pointed at its new
-     * relative path when the provider allows it; when it does not (`SecurityException`, 0 rows, an
-     * unsupported column) the caller falls back to a single `scanPaths([oldPath, newPath])` at the
-     * end of the batch.
+     * relative path when the provider allows it and then verified via `findRowByUri`. When it does
+     * not (`SecurityException`, 0 rows, verification mismatch) the caller falls back to a single
+     * `scanPaths([oldPath, newPath])` for those unverified paths.
      *
-     * @return `true` when the old row was updated and no scan is needed for it.
+     * @return `true` only when the MediaStore row is confirmed to point at [newPath].
      */
     suspend fun tryUpdateStaleRow(oldPath: String, newPath: String, isVideo: Boolean): Boolean =
         withContext(Dispatchers.IO) {
             try {
+                if (!File(newPath).exists()) return@withContext false
+                val roots = storageRoots()
                 val row = rowResolver.findRow(oldPath) ?: return@withContext false
                 val targetFolder = newPath.substringBeforeLast('/', "")
-                val relative = MediaStorePathHelper.toRelativePath(targetFolder, storageRoots())
+                val relative = MediaStorePathHelper.toRelativePath(targetFolder, roots)
                     ?: return@withContext false
+                if (MoveVerificationPolicy.isRowPointingToDestination(
+                        rowDataPath = row.dataPath,
+                        rowRelativePath = row.relativePath,
+                        newPath = newPath,
+                        targetFolderPath = targetFolder,
+                        expectedRelativePath = relative,
+                        storageRoots = roots
+                    )
+                ) {
+                    return@withContext true
+                }
                 val displayName = MediaStorePathHelper.sanitizeDisplayName(newPath.substringAfterLast('/'))
                     ?: return@withContext false
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    if (displayName != row.displayName) {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    }
                 }
-                val rows = context.contentResolver.update(rowResolver.uriFor(row.id, row.isVideo || isVideo), values, null, null)
+                val uri = rowResolver.uriFor(row.id, row.isVideo || isVideo)
+                val rows = context.contentResolver.update(uri, values, null, null)
                 Log.d(logTag, "Stale row update for $oldPath -> $newPath: $rows row(s)")
-                rows > 0
+                if (rows <= 0) return@withContext false
+                val refreshed = runCatching { rowResolver.findRowByUri(uri) }.getOrNull()
+                val oldGone = runCatching { !File(oldPath).exists() }.getOrDefault(false)
+                oldGone && MoveVerificationPolicy.isRowPointingToDestination(
+                    rowDataPath = refreshed?.dataPath,
+                    rowRelativePath = refreshed?.relativePath,
+                    newPath = newPath,
+                    targetFolderPath = targetFolder,
+                    expectedRelativePath = relative,
+                    storageRoots = roots
+                )
             } catch (e: SecurityException) {
                 Log.d(logTag, "Stale row update denied for $oldPath, a scan will fix it", e)
                 false
@@ -470,5 +670,8 @@ class MediaMoveRepository @Inject constructor(
     private companion object {
         /** `/sdcard` alias of the primary volume; still the spelling most pickers hand back. */
         const val LEGACY_SDCARD_PATH = "/sdcard"
+
+        /** Short backoff polling window while MediaProvider / FUSE flushes an atomic rename. */
+        val VERIFY_POLL_DELAYS_MS = longArrayOf(0L, 120L, 240L, 400L)
     }
 }

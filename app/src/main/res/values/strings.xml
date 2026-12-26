@@ -791,6 +791,15 @@
     <string name="permanent_delete_cancelled_toast">Nothing was deleted, your selection is still pending</string>
     <string name="delete_request_failed_toast">The system refused to prepare this delete. Nothing was deleted and your selection is still pending.</string>
     <string name="changes_applied_partial">%1$d applied, %2$d kept in the queue</string>
+    <string name="move_failed_all_toast">%1$d move(s) failed (%2$s) and stayed in the queue. Retry or switch to Fast and silent in Settings.</string>
+    <string name="move_failed_partial_toast">%1$d applied, %2$d kept in the queue (%3$d move(s) failed: %4$s)</string>
+    <string name="move_fail_reason_source_still_exists">source file still in original album</string>
+    <string name="move_fail_reason_dest_missing">destination file missing</string>
+    <string name="move_fail_reason_wrong_folder">destination folder mismatch</string>
+    <string name="move_fail_reason_size_mismatch">file size mismatch</string>
+    <string name="move_fail_reason_source_delete_failed">could not remove original file</string>
+    <string name="move_fail_reason_provider_rejected">system rejected or skipped move</string>
+    <string name="move_fail_reason_generic">move verification failed</string>
 
     <!-- Trash -->
     <string name="trash_title">Trash</string>

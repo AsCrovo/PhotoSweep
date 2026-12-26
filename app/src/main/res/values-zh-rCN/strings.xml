@@ -758,6 +758,15 @@
     <string name="permanent_delete_cancelled_toast">未删除任何照片，本次选择仍然保留</string>
     <string name="delete_request_failed_toast">系统未能准备本次删除授权，没有删除任何照片，本次选择仍然保留。</string>
     <string name="changes_applied_partial">已应用 %1$d 项，%2$d 项留在待处理队列</string>
+    <string name="move_failed_all_toast">有 %1$d 张照片移动失败（%2$s），已保留在待处理队列。可重试或到设置切换「极速静默」。</string>
+    <string name="move_failed_partial_toast">已应用 %1$d 项，%2$d 项留在待处理队列（%3$d 张移动失败：%4$s）</string>
+    <string name="move_fail_reason_source_still_exists">原文件仍在原相册</string>
+    <string name="move_fail_reason_dest_missing">目标文件未生成</string>
+    <string name="move_fail_reason_wrong_folder">目标目录不一致</string>
+    <string name="move_fail_reason_size_mismatch">文件大小校验失败</string>
+    <string name="move_fail_reason_source_delete_failed">无法移除原文件</string>
+    <string name="move_fail_reason_provider_rejected">系统拒绝或未执行移动</string>
+    <string name="move_fail_reason_generic">移动校验未通过</string>
 
     <!-- 回收站 -->
     <string name="trash_title">回收站</string>

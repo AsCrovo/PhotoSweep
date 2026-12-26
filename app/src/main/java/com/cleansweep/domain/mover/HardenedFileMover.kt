@@ -77,7 +77,13 @@ object HardenedFileMover {
         COPY_FAILED,
 
         /** The copy produced a destination of the wrong size; the fragment was removed again. */
-        SIZE_MISMATCH
+        SIZE_MISMATCH,
+
+        /** The rename reported success, yet the original file is still present at the source path. */
+        SOURCE_STILL_EXISTS,
+
+        /** The fallback copy succeeded, but deleting the original failed (copy rolled back). */
+        SOURCE_DELETE_FAILED
     }
 
     /** The chosen destination plus the verdict of the move. */
@@ -183,7 +189,15 @@ object HardenedFileMover {
         if (ops.rename(source, destination)) {
             val check = verify(sourceLength, ops.exists(destination), ops.isDirectory(destination), ops.length(destination))
             if (check == VerifyResult.VERIFIED) {
-                return Result(Outcome.MOVED, source, destination, destination.substringAfterLast('/'), renamed)
+                if (!ops.exists(source)) {
+                    return Result(Outcome.MOVED, source, destination, destination.substringAfterLast('/'), renamed)
+                }
+                // FUSE/ROM quirk: renameTo reported true while leaving the original behind.
+                // Never treat a leftover source as MOVED; roll back the copy when safe.
+                if (destination != source && ops.exists(destination) && !ops.isDirectory(destination)) {
+                    ops.delete(destination)
+                }
+                return Result(Outcome.SOURCE_STILL_EXISTS, source, destination, destination.substringAfterLast('/'), renamed)
             }
             // Same-volume rename produced an unverifiable destination: put it back, never leave the
             // user with a photo that is nowhere.
@@ -218,10 +232,21 @@ object HardenedFileMover {
             )
         }
 
-        if (!ops.delete(source)) {
-            // The bytes did arrive, so this is a success with a leftover original. Reporting it as a
-            // failure would make the caller retry a move that already happened.
-            return Result(Outcome.MOVED, source, destination, destination.substringAfterLast('/'), renamed)
+        val sourceDeleted = ops.delete(source)
+        val sourceStillExists = ops.exists(source)
+        if (!sourceDeleted || sourceStillExists) {
+            // Do not report MOVED when the original is still in the source album: roll back the
+            // newly written copy so no duplicate is left behind and keep the item queued.
+            if (destination != source && ops.exists(destination) && !ops.isDirectory(destination)) {
+                ops.delete(destination)
+            }
+            return Result(
+                Outcome.SOURCE_DELETE_FAILED,
+                source,
+                destination,
+                destination.substringAfterLast('/'),
+                renamed
+            )
         }
         return Result(Outcome.MOVED, source, destination, destination.substringAfterLast('/'), renamed)
     }
