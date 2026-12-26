@@ -858,4 +858,54 @@
     <string name="trace_status_badge_ready">已就绪</string>
     <string name="trace_status_badge_missing">未安装</string>
     <string name="trash_video_play_desc">播放视频预览</string>
+
+    <!-- v1.5.0 移动历史 -->
+    <string name="move_history_title">移动历史</string>
+    <string name="move_history_entry_summary_empty">暂无移动记录</string>
+    <string name="move_history_search_hint">搜索文件名、原相册、目标相册或任务…</string>
+    <string name="move_history_clear_action">清空记录</string>
+    <string name="move_history_clear_confirm_title">要清空移动历史记录吗？</string>
+    <string name="move_history_clear_confirm_body">此操作仅清空软件内的移动历史记录，绝不会删除或移动手机中的任何照片或视频文件。</string>
+    <string name="move_history_clear_confirm_button">清空记录</string>
+    <string name="move_history_cleared_toast">已清空移动历史记录</string>
+    <string name="move_history_empty_title">暂无移动历史</string>
+    <string name="move_history_empty_body">在整理中真正移动成功的照片和视频会记录在这里，方便随时查看去向并一键移回原相册。</string>
+    <string name="move_history_search_empty_title">未找到匹配的记录</string>
+    <string name="move_history_search_empty_body">试试更换文件名、相册名或任务关键词。</string>
+    <string name="move_history_date_today">今天</string>
+    <string name="move_history_date_yesterday">昨天</string>
+    <string name="move_history_batch_title">批量移动 · %1$d 项</string>
+    <string name="move_history_batch_revert_action">整批移回</string>
+    <string name="move_history_batch_all_reverted">已全部撤回</string>
+    <string name="move_history_revert_single_action">移回原相册</string>
+    <string name="move_history_reverted_badge">已撤回</string>
+    <string name="move_history_missing_file_hint">文件已不在目标位置</string>
+    <string name="move_history_reverting_banner">正在移回原相册并校验落地…</string>
+    <string name="move_history_revert_success_toast">已移回 %1$d 项到原相册</string>
+    <string name="move_history_revert_partial_toast">已移回 %1$d 项，%2$d 项失败（%3$s）</string>
+    <string name="move_history_revert_failed_toast">移回失败：%1$s</string>
+    <string name="move_history_revert_cancelled_toast">已取消授权，未移回任何文件</string>
+    <string name="move_history_write_request_failed_toast">系统未能准备移回授权，文件保持原状；可到设置中改用「极速静默」移动方式。</string>
+    <string name="move_history_missing_file_toast">文件已不在目标位置，无法移回</string>
+    <string name="move_history_invalid_source_toast">原相册路径无效，无法移回</string>
+    <string name="move_history_unknown_album">未知相册</string>
+    <string name="move_history_video_badge">视频</string>
+    <string name="move_history_detail_title">移动详情</string>
+    <string name="move_history_detail_source">原路径</string>
+    <string name="move_history_detail_target">目标路径</string>
+    <string name="move_history_detail_size">文件大小</string>
+    <string name="move_history_detail_task">所属任务</string>
+    <string name="move_history_detail_moved_at">移动时间</string>
+    <string name="move_history_detail_reverted_at">撤回时间</string>
+    <string name="move_history_batch_revert_confirm_title">要整批移回原相册吗？</string>
+    <string name="move_history_batch_revert_confirm_body">将把该批次中仍位于目标相册的 %1$d 项文件移回各自的原始相册。若使用 MediaStore 原子移动，系统会弹出一次授权确认。</string>
+    <string name="move_history_hero_subtitle">共 %1$d 条记录 · %2$d 项可撤回</string>
+    <string name="move_history_hero_active_pill">未撤回 %1$d</string>
+    <string name="move_history_hero_reverted_pill">已撤回 %1$d</string>
+    <plurals name="move_history_entry_summary_count">
+        <item quantity="other">共 %1$d 条记录（%2$d 项可移回）</item>
+    </plurals>
+    <plurals name="move_history_batch_item_count">
+        <item quantity="other">%1$d 项</item>
+    </plurals>
 </resources>

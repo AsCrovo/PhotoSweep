@@ -164,6 +164,7 @@ fun SwiperScreen(
     onNavigateUp: () -> Unit,
     onNavigateUpAndReset: () -> Unit,
     onNavigateToSettings: () -> Unit = {},
+    onNavigateToMoveHistory: () -> Unit = {},
     viewModel: SwiperViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -540,6 +541,14 @@ fun SwiperScreen(
                                         )
                                         AppMenuDivider()
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.move_history_title)) },
+                                        leadingIcon = { Icon(Icons.Default.History, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onNavigateToMoveHistory()
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.reset_action_bar_layout_title)) },
                                         leadingIcon = { Icon(Icons.Default.RestartAlt, null) },

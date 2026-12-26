@@ -896,4 +896,56 @@
     <string name="trace_status_badge_ready">Ready</string>
     <string name="trace_status_badge_missing">Not installed</string>
     <string name="trash_video_play_desc">Play video preview</string>
+
+    <!-- v1.5.0 Move History -->
+    <string name="move_history_title">Move History</string>
+    <string name="move_history_entry_summary_empty">No move records yet</string>
+    <string name="move_history_search_hint">Search file name, source or target album…</string>
+    <string name="move_history_clear_action">Clear history</string>
+    <string name="move_history_clear_confirm_title">Clear move history?</string>
+    <string name="move_history_clear_confirm_body">This only removes move history records inside the app. No photos or videos on your device will be deleted or moved.</string>
+    <string name="move_history_clear_confirm_button">Clear</string>
+    <string name="move_history_cleared_toast">Move history cleared</string>
+    <string name="move_history_empty_title">No move history yet</string>
+    <string name="move_history_empty_body">Verified moves made while organizing appear here so you can review where files went and move them back anytime.</string>
+    <string name="move_history_search_empty_title">No matching records</string>
+    <string name="move_history_search_empty_body">Try another file name, album name, or task keyword.</string>
+    <string name="move_history_date_today">Today</string>
+    <string name="move_history_date_yesterday">Yesterday</string>
+    <string name="move_history_batch_title">Batch move · %1$d items</string>
+    <string name="move_history_batch_revert_action">Revert batch</string>
+    <string name="move_history_batch_all_reverted">All reverted</string>
+    <string name="move_history_revert_single_action">Move back</string>
+    <string name="move_history_reverted_badge">Reverted</string>
+    <string name="move_history_missing_file_hint">File is no longer at the target location</string>
+    <string name="move_history_reverting_banner">Moving back and verifying…</string>
+    <string name="move_history_revert_success_toast">Moved %1$d item(s) back to original album</string>
+    <string name="move_history_revert_partial_toast">Moved %1$d back, %2$d failed (%3$s)</string>
+    <string name="move_history_revert_failed_toast">Move back failed: %1$s</string>
+    <string name="move_history_revert_cancelled_toast">Permission cancelled. No files were moved back.</string>
+    <string name="move_history_write_request_failed_toast">Could not prepare move-back permission. No files were changed; try Fast and silent in Settings.</string>
+    <string name="move_history_missing_file_toast">File is no longer at the target location</string>
+    <string name="move_history_invalid_source_toast">Original album path is invalid</string>
+    <string name="move_history_unknown_album">Unknown album</string>
+    <string name="move_history_video_badge">Video</string>
+    <string name="move_history_detail_title">Move details</string>
+    <string name="move_history_detail_source">From path</string>
+    <string name="move_history_detail_target">To path</string>
+    <string name="move_history_detail_size">File size</string>
+    <string name="move_history_detail_task">Task</string>
+    <string name="move_history_detail_moved_at">Moved at</string>
+    <string name="move_history_detail_reverted_at">Reverted at</string>
+    <string name="move_history_batch_revert_confirm_title">Revert this batch?</string>
+    <string name="move_history_batch_revert_confirm_body">Move %1$d available item(s) from this batch back to their original albums. MediaStore atomic mode will ask for permission once.</string>
+    <string name="move_history_hero_subtitle">%1$d records · %2$d revertible</string>
+    <string name="move_history_hero_active_pill">%1$d active</string>
+    <string name="move_history_hero_reverted_pill">%1$d reverted</string>
+    <plurals name="move_history_entry_summary_count">
+        <item quantity="one">%1$d record (%2$d revertible)</item>
+        <item quantity="other">%1$d records (%2$d revertible)</item>
+    </plurals>
+    <plurals name="move_history_batch_item_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
 </resources>

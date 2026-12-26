@@ -31,6 +31,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.cleansweep.ui.screens.history.MoveHistoryScreen
 import com.cleansweep.ui.screens.onboarding.OnboardingScreen
 import com.cleansweep.ui.screens.osslicenses.OpenSourceLicensesScreen
 import com.cleansweep.ui.screens.session.SessionSetupScreen
@@ -55,6 +56,7 @@ sealed class Screen(val route: String) {
     }
     object Settings : Screen("settings")
     object Trash : Screen("trash")
+    object MoveHistory : Screen("move_history")
     object Libraries: Screen("libraries") // New screen for licenses
 }
 
@@ -141,7 +143,8 @@ fun AppNavigation(
                 onOpenTask = { taskId -> navController.navigate(Screen.Swiper.createRoute(taskId)) },
                 onCreateTask = { navController.navigate(Screen.SessionSetup.createRoute(forceRefresh = false)) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                onNavigateToTrash = { navController.navigate(Screen.Trash.route) }
+                onNavigateToTrash = { navController.navigate(Screen.Trash.route) },
+                onNavigateToMoveHistory = { navController.navigate(Screen.MoveHistory.route) }
             )
         }
 
@@ -156,7 +159,8 @@ fun AppNavigation(
                 taskId = taskId,
                 onNavigateUp = returnToTaskList,
                 onNavigateUpAndReset = returnToTaskList,
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                onNavigateToMoveHistory = { navController.navigate(Screen.MoveHistory.route) }
             )
         }
 
@@ -164,12 +168,19 @@ fun AppNavigation(
             SettingsScreen(
                 onNavigateUp = { navController.navigateUp() },
                 onNavigateToLibraries = { navController.navigate(Screen.Libraries.route) },
-                onNavigateToTrash = { navController.navigate(Screen.Trash.route) }
+                onNavigateToTrash = { navController.navigate(Screen.Trash.route) },
+                onNavigateToMoveHistory = { navController.navigate(Screen.MoveHistory.route) }
             )
         }
 
         composable(Screen.Trash.route) {
             TrashScreen(
+                onNavigateUp = { navController.navigateUp() }
+            )
+        }
+
+        composable(Screen.MoveHistory.route) {
+            MoveHistoryScreen(
                 onNavigateUp = { navController.navigateUp() }
             )
         }

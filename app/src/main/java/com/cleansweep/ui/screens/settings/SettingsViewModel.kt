@@ -35,6 +35,7 @@ import com.cleansweep.data.repository.MoveMode
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
+import com.cleansweep.data.repository.MoveHistoryRepository
 import com.cleansweep.data.repository.TrashRepository
 import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.domain.bus.AppLifecycleEventBus
@@ -101,6 +102,7 @@ class SettingsViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     private val mediaRepository: MediaRepository,
     private val trashRepository: TrashRepository,
+    private val moveHistoryRepository: MoveHistoryRepository,
     private val appLifecycleEventBus: AppLifecycleEventBus,
     private val folderUpdateEventBus: FolderUpdateEventBus,
     private val indexingStatusCache: MediaIndexingStatusCache,
@@ -344,6 +346,14 @@ class SettingsViewModel @Inject constructor(
 
     /** Number of photos waiting in the app recycle bin; drives the settings entry subtitle. */
     val trashCount: StateFlow<Int> = trashRepository.trashCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** Total count of recorded moves in move_history. */
+    val moveHistoryTotalCount: StateFlow<Int> = moveHistoryRepository.totalCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** Count of moves in move_history that have not been reverted yet. */
+    val moveHistoryActiveCount: StateFlow<Int> = moveHistoryRepository.activeCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val hintOnExistingFolderName: StateFlow<Boolean> =

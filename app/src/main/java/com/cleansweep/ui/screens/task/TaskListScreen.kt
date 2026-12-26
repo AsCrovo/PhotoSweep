@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -140,6 +141,7 @@ fun TaskListScreen(
     onCreateTask: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToTrash: () -> Unit = {},
+    onNavigateToMoveHistory: () -> Unit = {},
     viewModel: TaskListViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -184,6 +186,23 @@ fun TaskListScreen(
                         }
                     },
                     actions = {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isAmoled) MaterialTheme.semanticColors.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                            border = cardHairlineBorder(),
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            IconButton(
+                                onClick = onNavigateToMoveHistory,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.History,
+                                    contentDescription = stringResource(R.string.move_history_title),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Surface(
                             shape = CircleShape,
                             color = if (isAmoled) MaterialTheme.semanticColors.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),

@@ -1,7 +1,7 @@
 # AGENTS.md · PhotoSweep 架构速查卡
 
 > 面向 AI / 开发者的开局速查。详细用户向说明见 `README.md`（37 KB，按版本记录特性）；
-> 本文件只列「改代码前必须知道的事实」。当前版本：`versionCode 14 / versionName 1.4.1`。
+> 本文件只列「改代码前必须知道的事实」。当前版本：`versionCode 15 / versionName 1.5.0`。
 
 ## 1. 项目定位与技术栈
 
@@ -25,7 +25,7 @@
 | `ui/MainActivity.kt` | 唯一 Activity；SplashScreen 等待偏好加载；主题 / 动态色 / 强调色 / 语言（`AppCompatDelegate.setApplicationLocales`）；启动时 `proactiveIndexer.scheduleGlobalIndex()` |
 | `ui/MainViewModel.kt` | 暴露 theme/locale/accent/onboarding 状态；`onAppResumed()` 检测外部文件变化后投递 `AppLifecycleEventBus` |
 | `ui/MainApp.kt` | 检查 onboarding 与 `MANAGE_EXTERNAL_STORAGE`；已授权直达 `Screen.TaskList`，未授权显示 `PermissionRequiredScreen` |
-| `ui/navigation/AppNavigation.kt` | 路由：`onboarding`、`session_setup?forceRefresh={bool}`、`tasks`、`swiper/{taskId}`、`settings`、`trash`、`libraries`。**返回栈约束**：`returnToTaskList` 兜底；新建任务进入 Swiper 时 `popUpTo(TaskList.route)` 弹出创建页；`onNavigateUpAndReset` 通过 `RESET_SEARCH_RESULT_KEY` 通知任务列表重置搜索；所有返回路径都落在 `tasks` |
+| `ui/navigation/AppNavigation.kt` | 路由：`onboarding`、`session_setup?forceRefresh={bool}`、`tasks`、`swiper/{taskId}`、`settings`、`trash`、`move_history`、`libraries`。**返回栈约束**：`returnToTaskList` 兜底；新建任务进入 Swiper 时 `popUpTo(TaskList.route)` 弹出创建页；`onNavigateUpAndReset` 通过 `RESET_SEARCH_RESULT_KEY` 通知任务列表重置搜索；所有返回路径都落在 `tasks` |
 | `ui/BaseActivity.kt`、`ui/theme/` | `BaseActivity` 在 `onResume` 触发 `mainViewModel.onAppResumed()` 检测外部变化；`AppTheme` 5 档（`SYSTEM`/`LIGHT`/`DARK`/`DARKER`/`AMOLED`）+ 动态取色 + 预设强调色（`AccentColors`、`Typography`、`SemanticColors`） |
 | `util/ProactiveIndexer.kt` + `work/ProactiveIndexingWorker.kt` | `@HiltWorker` 唯一后台任务 `GlobalMediaIndex`（`ExistingWorkPolicy.KEEP`、要求存储不低），扫描未索引媒体并预热缩略图 |
 
@@ -33,13 +33,14 @@
 
 | 文件 | 职责 |
 |---|---|
-| `data/db/CleanSweepDatabase.kt` | Room DB `photosweep_db`，`version = 4`，`exportSchema = true`；5 张表：`folder_details_cache`、`organization_tasks`、`task_media_states`、`task_target_albums`、`trash_items`；schema JSON 在 `app/schemas/com.cleansweep.data.db.CleanSweepDatabase/1..4.json` |
-| `data/db/Migrations.kt` | 显式迁移 `MIGRATION_1_2`（任务表）、`MIGRATION_2_3`（回收站表）、`MIGRATION_3_4`（`task_target_albums` + `organization_tasks.targetAlbumsInitialized`），汇总为 `ALL_MIGRATIONS`；无 autoMigration |
+| `data/db/CleanSweepDatabase.kt` | Room DB `photosweep_db`，`version = 5`，`exportSchema = true`；6 张表：`folder_details_cache`、`organization_tasks`、`task_media_states`、`task_target_albums`、`trash_items`、`move_history`；schema JSON 在 `app/schemas/com.cleansweep.data.db.CleanSweepDatabase/1..5.json` |
+| `data/db/Migrations.kt` | 显式迁移 `MIGRATION_1_2`（任务表）、`MIGRATION_2_3`（回收站表）、`MIGRATION_3_4`（`task_target_albums` + `organization_tasks.targetAlbumsInitialized`）、`MIGRATION_4_5`（`move_history` 表及索引），汇总为 `ALL_MIGRATIONS`；无 autoMigration |
 | `di/DatabaseModule.kt` | `Room.databaseBuilder(...).addMigrations(*ALL_MIGRATIONS)`；**仅 `BuildConfig.DEBUG` 才追加 `fallbackToDestructiveMigration(dropAllTables = true)`**，Release 绝不删库，schema 不符直接抛异常 |
 | `data/db/entity/TaskMediaStateEntity.kt` | `MediaDecision` 词汇表：`KEEP`/`DELETE`/`MOVE`/`SKIP`/`PENDING`/`PENDING_DELETE`/`PENDING_MOVE`（按字符串持久化，名字不可改；`FINAL_DECISIONS` 只含前三个） |
 | `data/db/entity/OrganizationTaskEntity.kt` | `TaskStatus`（`ACTIVE`/`COMPLETED`/`ARCHIVED`）；`bucketPathsJson` = 该任务的「整理相册（源相册）」，`anchorMediaPath` 断点续整，`targetAlbumsInitialized` 目标相册一次性初始化标志 |
-| `data/db/entity/TaskTargetAlbumEntity.kt`、`TrashItemEntity.kt`、`FolderDetailsCache.kt` | 项目级移动目标相册（主键 `taskId+path`，级联删除）；回收站行（30 天保留）；相册列表缓存 |
-| `data/db/dao/*.kt` | `OrganizationTaskDao`（任务 + 状态 upsert/批量删，`updateBucketPathsAndClearStates` 同事务）、`TaskTargetAlbumDao`（`removeTargetAndPendingMoves`、`renameTargetAndPendingMoves` 同事务）、`TrashDao`、`FolderDetailsDao` |
+| `data/db/entity/TaskTargetAlbumEntity.kt`、`TrashItemEntity.kt`、`MoveHistoryEntity.kt`、`FolderDetailsCache.kt` | 项目级移动目标相册（主键 `taskId+path`，级联删除）；回收站行（30 天保留）；移动历史行（按 `batchId` 分组、保留最近 5000 条、`revertedAt` 标记撤回）；相册列表缓存 |
+| `data/db/dao/*.kt` | `OrganizationTaskDao`（任务 + 状态 upsert/批量删，`updateBucketPathsAndClearStates` 同事务）、`TaskTargetAlbumDao`（`removeTargetAndPendingMoves`、`renameTargetAndPendingMoves` 同事务）、`TrashDao`、`MoveHistoryDao`（`insertAndPrune` 同事务）、`FolderDetailsDao` |
+| `data/repository/MoveHistoryRepository.kt` + `domain/history/MoveHistoryPolicy.kt` | 移动历史仓库与纯 JVM 规则：仅落地校验通过（`VERIFIED`、非 no-op）才写入；按文件名/原相册/目标相册/任务名搜索；按日期与批次倒序分组；撤回候选拆分与 `revertedAt` 标记；默认上限 5000 条 |
 | `domain/repository/TaskRepository.kt` + `data/repository/TaskRepositoryImpl.kt` | 任务 CRUD、整理相册增删（`addSourceAlbum`/`removeSourceAlbum` 只清理任务自己的 decision 行，**不删设备照片**）、目标相册增删改（`removeTargetAlbum` 同时丢弃指向它的 `PENDING_MOVE`）、状态保存（`saveState(s)`/`clearStates` 按 900 分块）/ 恢复判断（`countStatesWithDecisions`）；`TaskBucketPathsCodec` 编解码路径列表 |
 | `domain/repository/MediaRepository.kt` + `data/repository/DirectMediaRepositoryImpl.kt` | 媒体扫描/排序/缓存/索引状态/相册列表；`scanPathsAndWait` 走 `ScanWaitPolicy` 12 秒超时；`createNewFolder`、`handleFolderRename/Move` 等文件系统工具 |
 | `data/repository/PreferencesRepository.kt` | DataStore `"settings"`；`DeleteMode`（`APP_TRASH`/`SYSTEM_TRASH`/`PERMANENT`）、`MoveMode`（`MEDIA_STORE_ATOMIC`/`DIRECT_FILE`）、主题/语言/敏感度/底栏布局/外部新媒体策略 `AUTO_APPEND`/`PROMPT_MANUAL` 等全部偏好 |
@@ -89,12 +90,13 @@
 | `ui/screens/settings/SettingsScreen.kt`（约 2150 行）+ `SettingsViewModel.kt` | 设置页：带关键词搜索；主题/语言/强调色、删除方式与移动方式（带「兼容云同步 / 可能云回补」副标题）、外部新媒体策略、底栏布局与恢复默认、索引状态、重置历史/收藏、关于与开源许可、回收站入口 |
 | `ui/screens/session/SessionSetupScreen.kt` + `SessionSetupViewModel.kt` | 新建任务（选整理相册 + 排序 + 标题），创建后跳 `swiper/{taskId}`，读取 `RESET_SEARCH_RESULT_KEY` 处理重置返回 |
 | `ui/screens/trash/TrashScreen.kt` + `TrashViewModel.kt` | 回收站：单击预览、长按多选、还原、彻底删除、剩余天数 |
+| `ui/screens/history/MoveHistoryScreen.kt` + `MoveHistoryViewModel.kt` | 移动历史：顶部搜索、按日期与批次倒序分组、视频缩略图播放角标、单条/整批移回原相册（复用 `MediaMoveRepository` + API 30+ 授权弹窗与落地校验）、缺失文件禁用提示、清空记录二次确认（绝不删文件） |
 | `ui/screens/onboarding/OnboardingScreen.kt`、`osslicenses/OpenSourceLicensesScreen.kt` | 引导页；AboutLibraries 许可页 |
 | `ui/components/*.kt`、`util/*.kt` | `AppDialog`、`FolderSearchManager`（共享文件夹搜索状态）、`FastScrollbar`、`VisualPrimitives`（`AmbientBackdrop` 等）；`PermissionManager`（MANAGE_EXTERNAL_STORAGE）、`FileManager`/`FileOperationsHelper`、`HiddenFileFilter`、`CoilPreloader`、`ThumbnailPrewarmer` |
 
 ## 3. 已知硬约束与避坑清单
 
-1. **每次修 bug / 功能改动必须递增 `versionCode` 与 `versionName`**（项目硬约束）：在 `app/build.gradle.kts` 的 `defaultConfig` 中同步提升（当前 `versionCode 14` / `versionName "1.4.1"`；发布节点：`6→1.2.2`、`7→1.3.0`、`8/9→仍 1.3.0`、`10→1.3.0`、`11→1.3.1`、`12→1.3.2`、`13→1.4.0`、`14→1.4.1`），并在同一提交里同步 README 版本说明。仓库现状提示：29 个提交中仅 12 个改过 `build.gradle.kts`（部分历史 `fix:`/`feat:` 漏 bump，纯文档提交如 `bc71f5d` 则不改版本），不要照抄漏 bump 的历史，代码改动务必自行递增；纯文档提交不强制。
+1. **每次修 bug / 功能改动必须递增 `versionCode` 与 `versionName`**（项目硬约束）：在 `app/build.gradle.kts` 的 `defaultConfig` 中同步提升（当前 `versionCode 15` / `versionName "1.5.0"`；发布节点：`6→1.2.2`、`7→1.3.0`、`8/9→仍 1.3.0`、`10→1.3.0`、`11→1.3.1`、`12→1.3.2`、`13→1.4.0`、`14→1.4.1`、`15→1.5.0`），并在同一提交里同步 README 版本说明。仓库现状提示：29 个提交中仅 12 个改过 `build.gradle.kts`（部分历史 `fix:`/`feat:` 漏 bump，纯文档提交如 `bc71f5d` 则不改版本），不要照抄漏 bump 的历史，代码改动务必自行递增；纯文档提交不强制。
 2. **离线红线**：不新增 `INTERNET` 权限、网络库、遥测/上传；合并清单允许出现 media3/work 带入的 `ACCESS_NETWORK_STATE`/`RECEIVE_BOOT_COMPLETED`，但 `INTERNET` 必须为 0，发版前 `aapt2 dump permissions` 复核。
 3. **MediaStore 原子语义**：移动优先 `ContentResolver.update(RELATIVE_PATH, DISPLAY_NAME)` 保留 `_ID`；删除/回收站请求必须用 `MediaStoreRowResolver` 给出的具体 `images|video/media/<id>` URI；每批一次授权弹窗；**任何系统弹窗被取消绝不降级为 `File.delete`/`renameTo`**；删除授权后只做存在性核验，不二次 delete。
 4. **先移动后删除**：混合批次顺序由 `ApplyPipelinePolicy` 固定；移动授权只在 `atomicMoveCount > 0` 时请求；`ScreenshotAndDelete` 只有截帧成功才允许删除原视频，失败必须留在队列。

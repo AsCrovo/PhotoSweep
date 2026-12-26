@@ -47,6 +47,7 @@ import com.cleansweep.data.repository.FolderBarLayout
 import com.cleansweep.data.repository.FolderNameLayout
 import com.cleansweep.data.repository.MediaDeleteRepository
 import com.cleansweep.data.repository.MediaMoveRepository
+import com.cleansweep.data.repository.MoveHistoryRepository
 import com.cleansweep.data.repository.MoveMode
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.data.repository.SummaryViewMode
@@ -421,6 +422,7 @@ class SwiperViewModel @Inject constructor(
     private val mediaStoreChangeObserver: MediaStoreChangeObserver,
     private val trashRepository: TrashRepository,
     private val mediaMoveRepository: MediaMoveRepository,
+    private val moveHistoryRepository: MoveHistoryRepository,
     private val mediaDeleteRepository: MediaDeleteRepository,
     val folderSearchManager: FolderSearchManager
 ) : ViewModel() {
@@ -3837,6 +3839,22 @@ class SwiperViewModel @Inject constructor(
                 // A move affects both the source and target album caches; invalidate so ghosts
                 // cannot linger when reopening the album or task.
                 mediaRepository.invalidateMediaCache(null)
+            }
+            // Record verified moves into move_history under a shared batchId.
+            // Excluded: failed moves, unverified moves, and same-folder no-ops.
+            val batchTaskId = currentTaskId.takeIf { it > 0L }
+            val batchTaskName = _uiState.value.taskTitle.takeIf { it.isNotBlank() }
+            withContext(NonCancellable) {
+                runCatching {
+                    moveHistoryRepository.recordVerifiedMoves(
+                        outcomes = appliedOutcomes,
+                        noOpPaths = noOpPaths,
+                        taskId = batchTaskId,
+                        taskName = batchTaskName
+                    )
+                }.onFailure { e ->
+                    Log.e(logTag, "Failed to record move history", e)
+                }
             }
             scanAndRepairMovedRows(plan, appliedOutcomes)
         }

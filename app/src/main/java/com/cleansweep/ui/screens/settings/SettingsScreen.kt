@@ -202,6 +202,7 @@ fun SettingsScreen(
     onNavigateUp: () -> Unit,
     onNavigateToLibraries: () -> Unit,
     onNavigateToTrash: () -> Unit = {},
+    onNavigateToMoveHistory: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -236,6 +237,8 @@ fun SettingsScreen(
     val deleteMode by viewModel.deleteMode.collectAsState()
     val moveMode by viewModel.moveMode.collectAsState()
     val trashCount by viewModel.trashCount.collectAsState()
+    val moveHistoryTotalCount by viewModel.moveHistoryTotalCount.collectAsState()
+    val moveHistoryActiveCount by viewModel.moveHistoryActiveCount.collectAsState()
     val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsState()
     val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsState()
     val pathOptions = viewModel.standardAlbumDirectories
@@ -693,6 +696,27 @@ fun SettingsScreen(
                                         stringResource(R.string.trash_entry_summary_empty)
                                     },
                                     onClick = onNavigateToTrash
+                                )
+                            },
+                            SettingContent(
+                                titleRes = R.string.move_history_title,
+                                keywords = listOf("move", "history", "undo", "revert", "restore", "移动历史", "移动记录", "撤回", "移回"),
+                                icon = Icons.Default.History,
+                                iconTint = { MaterialTheme.semanticColors.move }
+                            ) {
+                                SettingsItem(
+                                    title = stringResource(R.string.move_history_title),
+                                    summary = if (moveHistoryTotalCount > 0) {
+                                        pluralStringResource(
+                                            R.plurals.move_history_entry_summary_count,
+                                            moveHistoryTotalCount,
+                                            moveHistoryTotalCount,
+                                            moveHistoryActiveCount
+                                        )
+                                    } else {
+                                        stringResource(R.string.move_history_entry_summary_empty)
+                                    },
+                                    onClick = onNavigateToMoveHistory
                                 )
                             },
                         )

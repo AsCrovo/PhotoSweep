@@ -23,6 +23,7 @@ import com.cleansweep.BuildConfig
 import com.cleansweep.data.db.ALL_MIGRATIONS
 import com.cleansweep.data.db.CleanSweepDatabase
 import com.cleansweep.data.db.dao.FolderDetailsDao
+import com.cleansweep.data.db.dao.MoveHistoryDao
 import com.cleansweep.data.db.dao.OrganizationTaskDao
 import com.cleansweep.data.db.dao.TaskTargetAlbumDao
 import com.cleansweep.data.db.dao.TrashDao
@@ -53,7 +54,7 @@ object DatabaseModule {
                 // acceptable price for a version mismatch, so the escape hatch now exists only in
                 // debug builds, where a bad schema is the developer's own business.
                 //
-                // Release builds keep the explicit migrations (all 1 -> 4) and fail loudly instead:
+                // Release builds keep the explicit migrations (all 1 -> 5) and fail loudly instead:
                 // an `IllegalStateException` from Room is recoverable, a wiped database is not.
                 if (BuildConfig.DEBUG) {
                     fallbackToDestructiveMigration(dropAllTables = true)
@@ -84,5 +85,11 @@ object DatabaseModule {
     @Singleton
     fun provideTrashDao(database: CleanSweepDatabase): TrashDao {
         return database.trashDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideMoveHistoryDao(database: CleanSweepDatabase): MoveHistoryDao {
+        return database.moveHistoryDao()
     }
 }

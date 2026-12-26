@@ -131,5 +131,41 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+/**
+ * Version 4 -> 5.
+ *
+ * Adds `move_history` for recording verified media moves and supporting single-item / whole-batch
+ * revert back to the original album. All existing tables and rows are left untouched.
+ */
+val MIGRATION_4_5_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `move_history` (" +
+        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`batchId` TEXT NOT NULL, " +
+        "`sourcePath` TEXT NOT NULL, " +
+        "`sourceFolderName` TEXT NOT NULL, " +
+        "`targetPath` TEXT NOT NULL, " +
+        "`targetFolderName` TEXT NOT NULL, " +
+        "`fileName` TEXT NOT NULL, " +
+        "`mimeType` TEXT NOT NULL, " +
+        "`isVideo` INTEGER NOT NULL, " +
+        "`fileSize` INTEGER NOT NULL, " +
+        "`taskId` INTEGER, " +
+        "`taskName` TEXT, " +
+        "`movedAt` INTEGER NOT NULL, " +
+        "`revertedAt` INTEGER)",
+    "CREATE INDEX IF NOT EXISTS `index_move_history_batchId` " +
+        "ON `move_history` (`batchId`)",
+    "CREATE INDEX IF NOT EXISTS `index_move_history_movedAt` " +
+        "ON `move_history` (`movedAt`)",
+    "CREATE INDEX IF NOT EXISTS `index_move_history_revertedAt` " +
+        "ON `move_history` (`revertedAt`)"
+)
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_4_5_STATEMENTS.forEach(db::execSQL)
+    }
+}
+
 /** Every migration the app ships, in the order Room should be able to run them. */
-val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
