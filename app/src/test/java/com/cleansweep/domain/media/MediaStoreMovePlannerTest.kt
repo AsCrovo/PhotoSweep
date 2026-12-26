@@ -231,6 +231,24 @@ class MediaStoreMovePlannerTest {
     }
 
     @Test
+    fun `moving into the same folder via sdcard alias is also a no-op`() {
+        val plan = MediaStoreMovePlanner.plan(
+            requests = listOf(
+                request(
+                    source = "/storage/emulated/0/DCIM/Camera/IMG_001.jpg",
+                    target = "/sdcard/DCIM/Camera/"
+                )
+            ),
+            storageRoots = roots,
+            platformSupportsAtomicMove = true,
+            takenNamesIn = alwaysEmpty
+        )
+        assertTrue(plan.atomicMoves.isEmpty())
+        assertTrue(plan.degradedMoves.isEmpty())
+        assertEquals(1, plan.noOps.size)
+    }
+
+    @Test
     fun `an empty request list plans nothing`() {
         val plan = MediaStoreMovePlanner.plan(emptyList(), roots, true, alwaysEmpty)
         assertTrue(plan.isEmpty)

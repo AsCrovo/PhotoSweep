@@ -76,9 +76,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -415,36 +423,62 @@ private fun TrashPreviewDialog(
             // The whole card scrolls: on a short screen the meta block is what gives way, never
             // the image, and the two actions stay reachable either way.
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                // Image area: the close button floats over it, the media stays uncropped.
+                // Image / video area: the close button floats over it, the media stays uncropped.
+                val context = LocalContext.current
+                var isPlayingVideo by remember(row.id) { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(320.dp)
                         .background(Color.Black)
                 ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(File(row.trashPath))
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = row.displayName,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (row.isVideo) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(56.dp)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
+                    if (row.isVideo && isPlayingVideo) {
+                        val player = remember(row.trashPath) {
+                            ExoPlayer.Builder(context).build().apply {
+                                repeatMode = Player.REPEAT_MODE_ALL
+                                setMediaItem(ExoMediaItem.fromUri(android.net.Uri.fromFile(File(row.trashPath))))
+                                prepare()
+                                playWhenReady = true
+                            }
+                        }
+                        DisposableEffect(player) {
+                            onDispose { player.release() }
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    this.player = player
+                                    useController = true
+                                }
+                            },
+                            update = { view -> view.player = player },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(File(row.trashPath))
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = row.displayName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (row.isVideo) {
+                            IconButton(
+                                onClick = { isPlayingVideo = true },
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(56.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = stringResource(R.string.trash_video_play_desc),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
                         }
                     }
                     IconButton(
@@ -724,7 +758,7 @@ private fun TrashGridItem(
         colors = CardDefaults.cardColors(
             containerColor = when {
                 isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isAmoled) 0.35f else 0.92f)
-                isAmoled -> Color(0xFF07090D)
+                isAmoled -> MaterialTheme.semanticColors.amoledCardMuted
                 else -> MaterialTheme.colorScheme.surfaceContainerLow
             }
         ),

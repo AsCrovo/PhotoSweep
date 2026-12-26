@@ -324,7 +324,7 @@ private fun SummarySheetContent(
             Surface(
                 onClick = onToggleViewMode,
                 shape = CircleShape,
-                color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
+                color = if (isAmoled) semantics.amoledElevatedPill else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 border = cardHairlineBorder()
             ) {
@@ -816,7 +816,7 @@ private fun MediaItemRow(
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (isAmoled) semantics.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.85.dp, rowAccent.copy(alpha = 0.22f)),
         modifier = Modifier
             .fillMaxWidth()

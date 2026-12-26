@@ -62,22 +62,34 @@ object AppModule {
     @Singleton
     fun provideImageLoader(@ApplicationContext context: Context): ImageLoader {
         return ImageLoader.Builder(context)
+            .components {
+                add(coil.decode.VideoFrameDecoder.Factory())
+                add(ImageDecoderDecoder.Factory())
+            }
+            .memoryCache {
+                coil.memory.MemoryCache.Builder(context)
+                    // Single shared memory cache (25% of available heap) across all screens
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(512L * 1024 * 1024) // 512MB
+                    .build()
+            }
+            .crossfade(true)
             .respectCacheHeaders(false)
+            .allowRgb565(true)
             .build()
     }
 
-    // --- Provider for the GIF-specific ImageLoader ---
+    // Reuses the single shared ImageLoader (which already includes ImageDecoderDecoder)
+    // so animated GIFs do not allocate a second memory/disk cache.
     @Provides
     @Singleton
     @GifImageLoader
-    fun provideGifImageLoader(@ApplicationContext context: Context): ImageLoader {
-        return ImageLoader.Builder(context)
-            .components {
-                add(ImageDecoderDecoder.Factory())
-            }
-            .respectCacheHeaders(false)
-            .build()
-    }
+    fun provideGifImageLoader(sharedImageLoader: ImageLoader): ImageLoader = sharedImageLoader
 
     @Provides
     @Singleton

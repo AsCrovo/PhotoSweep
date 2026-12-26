@@ -56,7 +56,7 @@ class MainViewModel @Inject constructor(
     val currentTheme: StateFlow<AppTheme> = preferencesRepository.themeFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = AppTheme.SYSTEM
         )
 

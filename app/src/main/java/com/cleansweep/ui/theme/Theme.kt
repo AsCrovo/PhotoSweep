@@ -29,6 +29,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -51,25 +52,38 @@ data class SemanticColors(
     val keep: Color,
     val keepContainer: Color,
     val onKeepContainer: Color,
+    val keepStrong: Color,
+    val keepBorder: Color,
     val delete: Color,
     val deleteContainer: Color,
     val onDeleteContainer: Color,
+    val deleteStrong: Color,
     val move: Color,
     val moveContainer: Color,
     val onMoveContainer: Color,
     val warning: Color,
     val warningContainer: Color,
     val onWarningContainer: Color,
-    val accentCyan: Color
+    val accentCyan: Color,
+    val amoledCardSurface: Color = Color(0xFF0A0D12),
+    val amoledCardMuted: Color = Color(0xFF07090D),
+    val amoledElevatedPill: Color = Color(0xFF10141B),
+    val amoledBarSurface: Color = Color(0xFF040609),
+    val amoledDeckMid: Color = Color(0xFF0B0E14),
+    val amoledTrack: Color = Color(0xFF171C24),
+    val amoledHeroStart: Color = Color(0xFF0A121E)
 )
 
 private val LightSemanticColors = SemanticColors(
     keep = Color(0xFF158055),
     keepContainer = Color(0xFFDDF5EA),
     onKeepContainer = Color(0xFF063924),
+    keepStrong = Color(0xFF158055),
+    keepBorder = Color(0xFF158055),
     delete = Color(0xFFC62828),
     deleteContainer = Color(0xFFFDE4E4),
     onDeleteContainer = Color(0xFF530909),
+    deleteStrong = Color(0xFFC62828),
     move = Color(0xFF0E6BA8),
     moveContainer = Color(0xFFDCF0FF),
     onMoveContainer = Color(0xFF062C47),
@@ -83,9 +97,12 @@ private val DarkSemanticColors = SemanticColors(
     keep = Color(0xFF52E0A2),
     keepContainer = Color(0xFF103125),
     onKeepContainer = Color(0xFFBDF5DC),
+    keepStrong = Color(0xFF17925F),
+    keepBorder = Color(0xFF4ADEA0),
     delete = Color(0xFFFF8A80),
     deleteContainer = Color(0xFF391419),
     onDeleteContainer = Color(0xFFFFD8D5),
+    deleteStrong = Color(0xFFD63B3B),
     move = Color(0xFF74C7FF),
     moveContainer = Color(0xFF0E2B42),
     onMoveContainer = Color(0xFFCBEAFF),
@@ -207,6 +224,7 @@ private val AmoledColorScheme = darkColorScheme(
     onPrimaryContainer = Color(0xFFD8E8FF),
     secondary = Color(0xFFB6C6DB),
     onSecondary = Color(0xFF213144),
+    onSecondaryContainer = Color(0xFFDCE7F6),
     tertiary = Color(0xFF6FE3D8),
     onTertiary = Color(0xFF003734),
     tertiaryContainer = Color(0xFF0B4F4B),
@@ -280,7 +298,7 @@ fun CleanSweepTheme(
             } else {
                 val accentColor = predefinedAccentColors.find { it.key == accentColorKey }
                     ?: predefinedAccentColors.first()
-                baseColorScheme.copy(primary = accentColor.darkColor)
+                baseColorScheme.withCustomAccent(accentColor.darkColor, isDark = true)
             }
         }
 
@@ -299,8 +317,9 @@ fun CleanSweepTheme(
             }
             val accentColor = predefinedAccentColors.find { it.key == accentColorKey }
                 ?: predefinedAccentColors.first()
-            baseColorScheme.copy(
-                primary = if (darkTheme) accentColor.darkColor else accentColor.lightColor
+            baseColorScheme.withCustomAccent(
+                accent = if (darkTheme) accentColor.darkColor else accentColor.lightColor,
+                isDark = darkTheme
             )
         }
     }
@@ -347,4 +366,29 @@ val AppTheme.isDark: Boolean
         AppTheme.SYSTEM -> isSystemInDarkTheme()
         AppTheme.LIGHT -> false
         AppTheme.DARK, AppTheme.DARKER, AppTheme.AMOLED -> true
+    }
+
+/**
+ * Derives coherent tonal container and secondary accents when the user picks a custom accent
+ * color with Dynamic Color turned off, preventing blue containers from clashing with non-blue primaries.
+ */
+private fun ColorScheme.withCustomAccent(accent: Color, isDark: Boolean): ColorScheme =
+    if (isDark) {
+        copy(
+            primary = accent,
+            onPrimary = lerp(accent, Color.Black, 0.82f),
+            primaryContainer = lerp(Color(0xFF141820), accent, 0.34f),
+            onPrimaryContainer = lerp(accent, Color.White, 0.72f),
+            secondaryContainer = lerp(surfaceContainer, accent, 0.2f),
+            onSecondaryContainer = lerp(onSurface, accent, 0.2f)
+        )
+    } else {
+        copy(
+            primary = accent,
+            onPrimary = Color.White,
+            primaryContainer = lerp(Color.White, accent, 0.16f),
+            onPrimaryContainer = lerp(accent, Color.Black, 0.62f),
+            secondaryContainer = lerp(Color.White, accent, 0.1f),
+            onSecondaryContainer = lerp(accent, Color.Black, 0.55f)
+        )
     }

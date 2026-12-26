@@ -144,6 +144,7 @@ class TrashRepository @Inject constructor(
         var succeeded = 0
         var failed = 0
         val rows = mutableListOf<TrashItemEntity>()
+        val movedOriginalPaths = mutableListOf<String>()
 
         items.forEach { item ->
             val source = resolveSourceFile(item)
@@ -196,9 +197,7 @@ class TrashRepository @Inject constructor(
                 return@forEach
             }
 
-            // Old paths only: a re-scan makes MediaProvider drop the stale row. Never delete by
-            // `_ID` here - see the KDoc of moveToAppTrash for the FUSE data-loss it causes.
-            refreshMediaStoreForOriginals(listOf(source.absolutePath))
+            movedOriginalPaths += source.absolutePath
 
             val now = System.currentTimeMillis()
             rows += TrashItemEntity(
@@ -214,11 +213,27 @@ class TrashRepository @Inject constructor(
             succeeded++
         }
 
+        // Old paths only: one batched scan makes MediaProvider drop stale rows without N IPC calls.
+        // Never delete by `_ID` here - see the KDoc of moveToAppTrash for the FUSE data-loss it causes.
+        if (movedOriginalPaths.isNotEmpty()) {
+            refreshMediaStoreForOriginals(movedOriginalPaths)
+        }
+
         if (rows.isNotEmpty()) {
             try {
                 trashDao.insertAll(rows)
             } catch (e: Exception) {
-                Log.e(logTag, "Failed to persist ${rows.size} trash rows", e)
+                Log.e(logTag, "Failed to persist ${rows.size} trash rows; attempting rollback", e)
+                rows.forEach { row ->
+                    val dest = File(row.trashPath)
+                    val orig = File(row.originalPath)
+                    if (dest.exists() && !orig.exists()) {
+                        if (moveFile(dest, orig)) {
+                            succeeded--
+                            failed++
+                        }
+                    }
+                }
             }
         }
 
@@ -386,36 +401,65 @@ class TrashRepository @Inject constructor(
      */
     suspend fun purgeExpiredAndOrphans(): Int = withContext(Dispatchers.IO) {
         val all = trashDao.getAll()
-        if (all.isEmpty()) return@withContext 0
-
         val now = System.currentTimeMillis()
-        val expired = TrashPathHelper.filterExpired(all, now)
-        val orphans = TrashPathHelper.filterOrphans(
-            items = all,
-            fileExists = { path ->
-                try {
-                    File(path).isFile
-                } catch (e: Exception) {
-                    false
+        val expired = if (all.isEmpty()) emptyList() else TrashPathHelper.filterExpired(all, now)
+        val orphans = if (all.isEmpty()) {
+            emptyList()
+        } else {
+            TrashPathHelper.filterOrphans(
+                items = all,
+                fileExists = { path ->
+                    try {
+                        File(path).isFile
+                    } catch (e: Exception) {
+                        false
+                    }
                 }
-            }
-        )
+            )
+        }
 
         val victims = (expired + orphans).distinctBy { it.id }
-        if (victims.isEmpty()) return@withContext 0
-
-        victims.forEach { row ->
-            val file = File(row.trashPath)
-            if (file.exists()) file.delete()
+        if (victims.isNotEmpty()) {
+            victims.forEach { row ->
+                val file = File(row.trashPath)
+                if (file.exists()) file.delete()
+            }
+            try {
+                trashDao.deleteByIds(victims.map { it.id })
+            } catch (e: Exception) {
+                Log.e(logTag, "Failed to purge ${victims.size} trashed rows", e)
+            }
         }
-        try {
-            trashDao.deleteByIds(victims.map { it.id })
-        } catch (e: Exception) {
-            Log.e(logTag, "Failed to purge ${victims.size} trashed rows", e)
-        }
 
-        Log.d(logTag, "purgeExpiredAndOrphans: ${expired.size} expired, ${orphans.size} orphans")
-        victims.size
+        // Also sweep untracked orphan files inside `.PhotoSweepTrash/` (e.g. from a crash between
+        // file move and DB insert) whose mtime is older than the safety grace window.
+        val trackedPaths = all.map { it.trashPath }.toHashSet()
+        val untrackedCutoff = now - UNTRACKED_ORPHAN_GRACE_MS
+        var untrackedPurged = 0
+        runCatching {
+            val dir = trashDirectory()
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile &&
+                        file.name != TrashPathHelper.NOMEDIA_FILE_NAME &&
+                        file.absolutePath !in trackedPaths &&
+                        file.lastModified() in 1L..untrackedCutoff
+                    ) {
+                        if (file.delete()) untrackedPurged++
+                    }
+                }
+            }
+        }.onFailure { Log.w(logTag, "Failed to sweep untracked trash files", it) }
+
+        Log.d(
+            logTag,
+            "purgeExpiredAndOrphans: ${expired.size} expired, ${orphans.size} db orphans, $untrackedPurged untracked files"
+        )
+        victims.size + untrackedPurged
+    }
+
+    private companion object {
+        const val UNTRACKED_ORPHAN_GRACE_MS = 60L * 60L * 1000L // 1 hour
     }
 
     // ------------------------------------------------------- system trash

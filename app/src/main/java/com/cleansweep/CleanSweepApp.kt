@@ -23,9 +23,6 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
-import coil.decode.VideoFrameDecoder
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
 import com.cleansweep.data.repository.TrashRepository
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +46,9 @@ class CleanSweepApp : Application(), ImageLoaderFactory, Configuration.Provider 
             .setWorkerFactory(workerFactory)
             .build()
 
+    @Inject
+    lateinit var sharedImageLoader: ImageLoader
+
     /** Reads and prunes the app trash; safe to touch off the main thread. */
     @Inject
     lateinit var trashRepository: TrashRepository
@@ -68,26 +68,5 @@ class CleanSweepApp : Application(), ImageLoaderFactory, Configuration.Provider 
         }
     }
 
-    override fun newImageLoader(): ImageLoader {
-        return ImageLoader.Builder(this)
-            .components {
-                add(VideoFrameDecoder.Factory())
-            }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    // 25% of available memory for cache
-                    .maxSizePercent(0.25)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(512L * 1024 * 1024) // 512MB
-                    .build()
-            }
-            .crossfade(true)
-            .respectCacheHeaders(false) // Don't rely on network response headers for caching
-            .allowRgb565(true) // Use RGB_565 for better memory usage
-            .build()
-    }
+    override fun newImageLoader(): ImageLoader = sharedImageLoader
 }

@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.LocalAppTheme
 import com.cleansweep.ui.theme.isDark
+import com.cleansweep.ui.theme.semanticColors
 
 /**
  * Full-bleed atmospheric backdrop shared across PhotoSweep screens.
@@ -143,11 +144,12 @@ fun GradientProgressBar(
     val clamped = progress.coerceIn(0f, 1f)
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
 
+    val amoledTrack = MaterialTheme.semanticColors.amoledTrack
     Box(
         modifier = modifier
             .height(height)
             .clip(CircleShape)
-            .background(if (isAmoled) Color(0xFF171C24) else trackColor)
+            .background(if (isAmoled) amoledTrack else trackColor)
     ) {
         if (clamped > 0f) {
             Box(

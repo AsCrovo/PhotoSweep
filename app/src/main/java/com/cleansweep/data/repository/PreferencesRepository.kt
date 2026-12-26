@@ -315,8 +315,7 @@ class PreferencesRepository @Inject constructor(
 
     val previouslySelectedBucketsFlow: Flow<List<String>> = context.dataStore.data
         .map { preferences ->
-            val bucketString = preferences[PreferencesKeys.PREVIOUS_BUCKETS] ?: ""
-            if (bucketString.isEmpty()) emptyList() else bucketString.split(",")
+            PreferencePathSetCodec.decodeList(preferences[PreferencesKeys.PREVIOUS_BUCKETS])
         }
 
     val summaryViewModeFlow: Flow<SummaryViewMode> = context.dataStore.data
@@ -363,52 +362,27 @@ class PreferencesRepository @Inject constructor(
      */
     val hiddenQuickBarFoldersFlow: Flow<Set<String>> = context.dataStore.data
         .map { preferences ->
-            val pathsString = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
-            if (pathsString.isEmpty()) {
-                emptySet()
-            } else {
-                pathsString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS])
         }
 
     val processedMediaPathsFlow: Flow<Set<String>> = context.dataStore.data
         .map { preferences ->
-            val pathsString = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
-            if (pathsString.isEmpty()) {
-                emptySet()
-            } else {
-                pathsString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS])
         }
 
     val sourceFavoriteFoldersFlow: Flow<Set<String>> = context.dataStore.data
         .map { preferences ->
-            val favoritesString = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
-            if (favoritesString.isEmpty()) {
-                emptySet()
-            } else {
-                favoritesString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS])
         }
 
     val targetFavoriteFoldersFlow: Flow<Set<String>> = context.dataStore.data
         .map { preferences ->
-            val favoritesString = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
-            if (favoritesString.isEmpty()) {
-                emptySet()
-            } else {
-                favoritesString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS])
         }
 
     val permanentlySortedFoldersFlow: Flow<Set<String>> = context.dataStore.data
         .map { preferences ->
-            val pathsString = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            if (pathsString.isEmpty()) {
-                emptySet()
-            } else {
-                pathsString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS])
         }
 
     val addFavoriteToTargetByDefaultFlow: Flow<Boolean> = context.dataStore.data
@@ -656,7 +630,7 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun savePreviouslySelectedBuckets(bucketIds: List<String>) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.PREVIOUS_BUCKETS] = bucketIds.joinToString(",")
+            preferences[PreferencesKeys.PREVIOUS_BUCKETS] = PreferencePathSetCodec.encodeList(bucketIds)
         }
     }
 
@@ -695,13 +669,10 @@ class PreferencesRepository @Inject constructor(
     suspend fun hideQuickBarFolder(folderPath: String) {
         if (folderPath.isBlank()) return
         context.dataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
-            val hidden = if (current.isEmpty()) {
-                mutableSetOf(folderPath)
-            } else {
-                current.split(",").filter { it.isNotBlank() }.toMutableSet().apply { add(folderPath) }
-            }
-            preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = hidden.joinToString(",")
+            val hidden = PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS])
+                .toMutableSet()
+                .apply { add(folderPath) }
+            preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = PreferencePathSetCodec.encodeSet(hidden)
         }
     }
 
@@ -709,26 +680,17 @@ class PreferencesRepository @Inject constructor(
     suspend fun unhideQuickBarFolder(folderPath: String) {
         if (folderPath.isBlank()) return
         context.dataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
-            if (current.isEmpty()) return@edit
-            val hidden = current.split(",").filter { it.isNotBlank() && it != folderPath }
-            preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = hidden.joinToString(",")
+            val current = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: return@edit
+            val remaining = PreferencePathSetCodec.decodeSet(current) - folderPath
+            preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = PreferencePathSetCodec.encodeSet(remaining)
         }
     }
 
     suspend fun addProcessedMediaPaths(mediaPaths: Set<String>) {
         if (mediaPaths.isEmpty()) return
         context.dataStore.edit { preferences ->
-            val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
-            val pathsSet = if (currentPaths.isEmpty()) {
-                mediaPaths
-            } else {
-                currentPaths.split(",")
-                    .filter { it.isNotBlank() }
-                    .toMutableSet()
-                    .apply { addAll(mediaPaths) }
-            }
-            preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = pathsSet.joinToString(",")
+            val pathsSet = PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS]) + mediaPaths
+            preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = PreferencePathSetCodec.encodeSet(pathsSet)
         }
     }
 
@@ -740,16 +702,15 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun removeProcessedMediaPathsInFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
-            if (currentPaths.isNotEmpty()) {
-                val newPaths = currentPaths.split(',')
+            val current = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS]
+            if (!current.isNullOrEmpty()) {
+                val newPaths = PreferencePathSetCodec.decodeSet(current)
                     .filter { path ->
-                        if (path.isBlank()) return@filter false
                         val parent = try { File(path).parent } catch (e: Exception) { null }
                         parent != folderPath
                     }
-                    .joinToString(",")
-                preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = newPaths
+                    .toSet()
+                preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = PreferencePathSetCodec.encodeSet(newPaths)
             }
         }
     }
@@ -762,35 +723,21 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun addSourceFavoriteFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val currentFavorites = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
-            val favoritesSet = if (currentFavorites.isEmpty()) {
-                setOf(folderPath)
-            } else {
-                currentFavorites.split(",").filter { it.isNotBlank() }.toMutableSet().apply {
-                    add(folderPath)
-                }
-            }
-            preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            val favoritesSet = PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS]) + folderPath
+            preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = PreferencePathSetCodec.encodeSet(favoritesSet)
         }
     }
 
     suspend fun addTargetFavoriteFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val currentFavorites = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
-            val favoritesSet = if (currentFavorites.isEmpty()) {
-                setOf(folderPath)
-            } else {
-                currentFavorites.split(",").filter { it.isNotBlank() }.toMutableSet().apply {
-                    add(folderPath)
-                }
-            }
-            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            val favoritesSet = PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS]) + folderPath
+            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = PreferencePathSetCodec.encodeSet(favoritesSet)
             // Fix 3: favouriting a folder always brings it back to the quick bar, otherwise a
             // manual removal would silently override the favourite forever.
-            val hidden = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
-            if (hidden.isNotEmpty()) {
-                val remaining = hidden.split(",").filter { it.isNotBlank() && it != folderPath }
-                preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = remaining.joinToString(",")
+            val hidden = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS]
+            if (!hidden.isNullOrEmpty()) {
+                val remaining = PreferencePathSetCodec.decodeSet(hidden) - folderPath
+                preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = PreferencePathSetCodec.encodeSet(remaining)
             }
         }
     }
@@ -798,45 +745,33 @@ class PreferencesRepository @Inject constructor(
     suspend fun addTargetFavoriteFolders(folderPaths: Set<String>) {
         if (folderPaths.isEmpty()) return
         context.dataStore.edit { preferences ->
-            val currentFavorites = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
-            val favoritesSet = if (currentFavorites.isEmpty()) {
-                folderPaths
-            } else {
-                currentFavorites.split(",").filter { it.isNotBlank() }.toMutableSet().apply {
-                    addAll(folderPaths)
-                }
-            }
-            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            val favoritesSet = PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS]) + folderPaths
+            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = PreferencePathSetCodec.encodeSet(favoritesSet)
             // Fix 3: batch favouriting also clears the manual "hidden from bar" marks.
-            val hidden = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] ?: ""
-            if (hidden.isNotEmpty()) {
-                val remaining = hidden.split(",")
-                    .filter { it.isNotBlank() && it !in folderPaths }
-                preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = remaining.joinToString(",")
+            val hidden = preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS]
+            if (!hidden.isNullOrEmpty()) {
+                val remaining = PreferencePathSetCodec.decodeSet(hidden) - folderPaths
+                preferences[PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS] = PreferencePathSetCodec.encodeSet(remaining)
             }
         }
     }
 
     suspend fun removeSourceFavoriteFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val currentFavorites = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
-            if (currentFavorites.isNotEmpty()) {
-                val favoritesSet = currentFavorites.split(",")
-                    .filter { it.isNotBlank() && it != folderPath }
-                    .toSet()
-                preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            val current = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS]
+            if (!current.isNullOrEmpty()) {
+                val favoritesSet = PreferencePathSetCodec.decodeSet(current) - folderPath
+                preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = PreferencePathSetCodec.encodeSet(favoritesSet)
             }
         }
     }
 
     suspend fun removeTargetFavoriteFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val currentFavorites = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
-            if (currentFavorites.isNotEmpty()) {
-                val favoritesSet = currentFavorites.split(",")
-                    .filter { it.isNotBlank() && it != folderPath }
-                    .toSet()
-                preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            val current = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS]
+            if (!current.isNullOrEmpty()) {
+                val favoritesSet = PreferencePathSetCodec.decodeSet(current) - folderPath
+                preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = PreferencePathSetCodec.encodeSet(favoritesSet)
             }
         }
     }
@@ -974,42 +909,50 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun updateFolderPath(oldPath: String, newPath: String) {
         context.dataStore.edit { preferences ->
-            val keysToUpdate = listOf(
+            val setKeysToUpdate = listOf(
                 PreferencesKeys.SOURCE_FAVORITE_FOLDERS,
                 PreferencesKeys.TARGET_FAVORITE_FOLDERS,
-                PreferencesKeys.PREVIOUS_BUCKETS,
-                KEY_DEFAULT_ALBUM_PATH,
+                PreferencesKeys.HIDDEN_QUICK_BAR_FOLDERS,
                 PreferencesKeys.PERMANENTLY_SORTED_FOLDERS
             )
-
-            keysToUpdate.forEach { key ->
+            setKeysToUpdate.forEach { key ->
                 val currentValue = preferences[key]
-                if (currentValue != null && currentValue.contains(oldPath)) {
-                    // Use a more robust replacement to avoid partial matches
-                    val pathSet = currentValue.split(',').map {
-                        if (it == oldPath) newPath else it
-                    }.toSet()
-                    preferences[key] = pathSet.joinToString(",")
+                if (!currentValue.isNullOrEmpty()) {
+                    val decoded = PreferencePathSetCodec.decodeSet(currentValue)
+                    if (oldPath in decoded) {
+                        val updated = decoded.map { if (it == oldPath) newPath else it }.toSet()
+                        preferences[key] = PreferencePathSetCodec.encodeSet(updated)
+                    }
                 }
+            }
+            val previousBuckets = preferences[PreferencesKeys.PREVIOUS_BUCKETS]
+            if (!previousBuckets.isNullOrEmpty()) {
+                val decoded = PreferencePathSetCodec.decodeList(previousBuckets)
+                if (oldPath in decoded) {
+                    val updated = decoded.map { if (it == oldPath) newPath else it }
+                    preferences[PreferencesKeys.PREVIOUS_BUCKETS] = PreferencePathSetCodec.encodeList(updated)
+                }
+            }
+            val defaultAlbumPath = preferences[KEY_DEFAULT_ALBUM_PATH]
+            if (defaultAlbumPath == oldPath) {
+                preferences[KEY_DEFAULT_ALBUM_PATH] = newPath
             }
         }
     }
 
     suspend fun addPermanentlySortedFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            val set = current.split(",").filter { it.isNotBlank() }.toMutableSet()
-            set.add(folderPath)
-            preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] = set.joinToString(",")
+            val set = PreferencePathSetCodec.decodeSet(preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS]) + folderPath
+            preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] = PreferencePathSetCodec.encodeSet(set)
         }
     }
 
     suspend fun removePermanentlySortedFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            if (current.isNotEmpty()) {
-                val set = current.split(",").filter { it.isNotBlank() && it != folderPath }.toSet()
-                preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] = set.joinToString(",")
+            val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS]
+            if (!current.isNullOrEmpty()) {
+                val set = PreferencePathSetCodec.decodeSet(current) - folderPath
+                preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] = PreferencePathSetCodec.encodeSet(set)
             }
         }
     }

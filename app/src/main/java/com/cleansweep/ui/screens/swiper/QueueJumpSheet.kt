@@ -131,9 +131,10 @@ fun QueueJumpSheet(
         buckets = withContext(Dispatchers.Default) { QueueSearchHelper.extractDateBuckets(queue) }
     }
 
+    val querySnapshot = uiState.queueJumpQuery
     LaunchedEffect(
         queue,
-        uiState.queueJumpQuery,
+        querySnapshot,
         uiState.queueJumpDateRange,
         uiState.queueJumpSelectedDate,
         uiState.queueJumpStatusFilters,
@@ -141,12 +142,14 @@ fun QueueJumpSheet(
         newExternalPaths,
         uiState.itemStatusByPath
     ) {
-        isComputing = true
+        if (querySnapshot.isNotBlank()) {
+            kotlinx.coroutines.delay(120L)
+        }
         val statusByPath = uiState.itemStatusByPath
-        filterResult = withContext(Dispatchers.Default) {
+        val result = withContext(Dispatchers.Default) {
             QueueSearchHelper.filterQueueWithCounts(
                 queue = queue,
-                query = uiState.queueJumpQuery,
+                query = querySnapshot,
                 selectedDate = uiState.queueJumpSelectedDate,
                 onlyExternalNew = uiState.queueJumpOnlyExternalNew,
                 newExternalPaths = newExternalPaths,
@@ -155,6 +158,7 @@ fun QueueJumpSheet(
                 statusByPath = statusByPath
             )
         }
+        filterResult = result
         isComputing = false
     }
 
@@ -520,7 +524,7 @@ fun QueueJumpSheet(
             Surface(
                 onClick = { controlsExpanded = !controlsExpanded },
                 shape = RoundedCornerShape(18.dp),
-                color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+                color = if (isAmoled) MaterialTheme.semanticColors.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = cardHairlineBorder(
                     emphasized = controlsExpanded,
                     accentColor = MaterialTheme.colorScheme.primary
@@ -572,7 +576,7 @@ fun QueueJumpSheet(
             ) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = if (isAmoled) MaterialTheme.semanticColors.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -953,7 +957,7 @@ private fun QueueJumpResultRow(
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
     val background = when {
         isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isAmoled) 0.28f else 0.55f)
-        isAmoled -> Color(0xFF0A0D12)
+        isAmoled -> MaterialTheme.semanticColors.amoledCardSurface
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 

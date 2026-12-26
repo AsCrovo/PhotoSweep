@@ -186,7 +186,7 @@ fun TaskListScreen(
                     actions = {
                         Surface(
                             shape = CircleShape,
-                            color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                            color = if (isAmoled) MaterialTheme.semanticColors.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
                             border = cardHairlineBorder(),
                             modifier = Modifier.padding(end = 6.dp)
                         ) {
@@ -216,7 +216,7 @@ fun TaskListScreen(
                         }
                         Surface(
                             shape = CircleShape,
-                            color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                            color = if (isAmoled) MaterialTheme.semanticColors.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
                             border = cardHairlineBorder(),
                             modifier = Modifier.padding(end = 10.dp)
                         ) {
@@ -420,7 +420,7 @@ private fun TaskOverviewHeroCard(
     val heroShape = RoundedCornerShape(24.dp)
     val heroBrush = if (isAmoled) {
         Brush.linearGradient(
-            colors = listOf(Color(0xFF0A121E), Color.Black)
+            colors = listOf(semantics.amoledHeroStart, Color.Black)
         )
     } else {
         Brush.linearGradient(
@@ -435,7 +435,7 @@ private fun TaskOverviewHeroCard(
     val ringStart = MaterialTheme.colorScheme.primary
     val ringEnd = semantics.accentCyan
     val trackColor = if (isAmoled) {
-        Color(0xFF1A222E)
+        semantics.amoledTrack
     } else {
         MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
     }
@@ -559,7 +559,7 @@ private fun SegmentedPillTabs(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = if (isAmoled) Color(0xFF0C0F14) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+        color = if (isAmoled) MaterialTheme.semanticColors.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
         border = cardHairlineBorder()
     ) {
         Row(
@@ -788,7 +788,7 @@ private fun TaskCard(
             accentColor = semantics.warning
         ),
         colors = CardDefaults.cardColors(
-            containerColor = if (isAmoled) Color(0xFF07090D) else MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = if (isAmoled) semantics.amoledCardMuted else MaterialTheme.colorScheme.surfaceContainerLow
         ),
         modifier = Modifier.fillMaxWidth()
     ) {

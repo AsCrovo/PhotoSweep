@@ -39,12 +39,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.forEachGesture
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -265,11 +265,37 @@ fun SwiperScreen(
             repeatMode = Player.REPEAT_MODE_ALL
         }
     }
+    var videoPlaybackFailed by remember { mutableStateOf(false) }
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.w("SwiperScreen", "Video playback error", error)
+                videoPlaybackFailed = true
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+    val hasBlockingOverlay = uiState.showSummarySheet ||
+        uiState.showQueueJumpSheet ||
+        uiState.showAddTargetFolderDialog ||
+        uiState.showForgetMediaSearchDialog ||
+        uiState.showConfirmExitDialog ||
+        uiState.showRenameDialogForPath != null
     LaunchedEffect(uiState.videoPlaybackSpeed) {
         exoPlayer.setPlaybackSpeed(uiState.videoPlaybackSpeed)
     }
     LaunchedEffect(uiState.isVideoMuted) {
         exoPlayer.volume = if (uiState.isVideoMuted) 0f else 1f
+    }
+    LaunchedEffect(hasBlockingOverlay, uiState.currentItem?.id) {
+        if (uiState.currentItem?.isVideo == true) {
+            if (hasBlockingOverlay) {
+                exoPlayer.pause()
+            } else if (!videoPlaybackFailed) {
+                exoPlayer.playWhenReady = true
+            }
+        }
     }
     uiState.showRenameDialogForPath?.let { path ->
         val folderName = uiState.targetFolders.find { it.first == path }?.second
@@ -293,7 +319,7 @@ fun SwiperScreen(
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (uiState.currentItem?.isVideo == true) {
+                    if (uiState.currentItem?.isVideo == true && !hasBlockingOverlay && !videoPlaybackFailed) {
                         exoPlayer.play()
                     }
                     // Coming back from the camera, a chat app or the system gallery is exactly when
@@ -311,6 +337,7 @@ fun SwiperScreen(
     }
     LaunchedEffect(uiState.currentItem) {
         val currentItem = uiState.currentItem
+        videoPlaybackFailed = false
         exoPlayer.playWhenReady = false
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
@@ -322,7 +349,7 @@ fun SwiperScreen(
             if (uiState.videoPlaybackPosition > 0L) {
                 exoPlayer.seekTo(uiState.videoPlaybackPosition)
             }
-            exoPlayer.playWhenReady = true
+            exoPlayer.playWhenReady = !hasBlockingOverlay
         }
     }
     LaunchedEffect(taskId) {
@@ -401,7 +428,7 @@ fun SwiperScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isAmoled) Color(0xFF10141B) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                                    color = if (isAmoled) MaterialTheme.semanticColors.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
                                     border = cardHairlineBorder(),
                                     modifier = Modifier.padding(start = 8.dp)
                                 ) {
@@ -581,6 +608,12 @@ fun SwiperScreen(
                             exoPlayer = exoPlayer,
                             imageLoader = viewModel.imageLoader,
                             gifImageLoader = viewModel.gifImageLoader,
+                            videoPlaybackFailed = videoPlaybackFailed,
+                            onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
+                            onToggleMute = {
+                                val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+                                viewModel.toggleMute(hasAudio)
+                            },
                             onPrevious = { viewModel.stepCompletedReview(-1) },
                             onNext = { viewModel.stepCompletedReview(1) },
                             onOpenJumpSheet = viewModel::showQueueJump,
@@ -624,7 +657,8 @@ fun SwiperScreen(
                                     screenshotDeletesVideo = screenshotDeletesVideo,
                                     folderNameLayout = folderNameLayout,
                                     fullScreenSwipe = uiState.fullScreenSwipe,
-                                    isNewExternal = uiState.currentItemIsNewExternal
+                                    isNewExternal = uiState.currentItemIsNewExternal,
+                                    videoPlaybackFailed = videoPlaybackFailed
                                 )
                                 Box(modifier = Modifier
                                     .fillMaxHeight()
@@ -701,7 +735,8 @@ fun SwiperScreen(
                                     screenshotDeletesVideo = screenshotDeletesVideo,
                                     folderNameLayout = folderNameLayout,
                                     fullScreenSwipe = uiState.fullScreenSwipe,
-                                    isNewExternal = uiState.currentItemIsNewExternal
+                                    isNewExternal = uiState.currentItemIsNewExternal,
+                                    videoPlaybackFailed = videoPlaybackFailed
                                 )
                                 BottomFolderBar(
                                     targetFolders = uiState.targetFolders,
@@ -883,7 +918,13 @@ fun SwiperScreen(
             )
         }
         if (uiState.showSummarySheet) {
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartialExpansion)
+            val isApplyingNow by rememberUpdatedState(uiState.isApplyingChanges)
+            val sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = skipPartialExpansion,
+                confirmValueChange = { targetValue ->
+                    !(targetValue == SheetValue.Hidden && isApplyingNow)
+                }
+            )
             val summaryListState = rememberLazyListState()
             val isAmoled = uiState.currentTheme == AppTheme.AMOLED
             val containerColor = if (isAmoled) {
@@ -900,7 +941,7 @@ fun SwiperScreen(
             }
 
             ModalBottomSheet(
-                onDismissRequest = viewModel::dismissSummarySheet,
+                onDismissRequest = { if (!isApplyingNow) viewModel.dismissSummarySheet() },
                 sheetState = sheetState,
                 containerColor = containerColor,
                 tonalElevation = tonalElevation,
@@ -1176,7 +1217,7 @@ private fun FilteredViewEmptyState(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (isAmoled) MaterialTheme.semanticColors.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
             border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1287,7 +1328,7 @@ private fun QueueTopProgressBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+            color = if (isAmoled) MaterialTheme.semanticColors.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
             border = cardHairlineBorder(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1380,7 +1421,8 @@ private fun MainContent(
     screenshotDeletesVideo: Boolean,
     folderNameLayout: FolderNameLayout,
     fullScreenSwipe: Boolean,
-    isNewExternal: Boolean = false
+    isNewExternal: Boolean = false,
+    videoPlaybackFailed: Boolean = false
 ) {
     Column(modifier) {
         if (folderNameLayout == FolderNameLayout.ABOVE) {
@@ -1413,7 +1455,8 @@ private fun MainContent(
                 isPendingConversion = isPendingConversion,
                 screenshotDeletesVideo = screenshotDeletesVideo,
                 fullScreenSwipe = fullScreenSwipe,
-                isNewExternal = isNewExternal
+                isNewExternal = isNewExternal,
+                videoPlaybackFailed = videoPlaybackFailed
             )
         }
     }
@@ -1707,7 +1750,7 @@ private fun ControlBar(
         val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
         Surface(
             shape = CircleShape,
-            color = if (isAmoled) Color(0xFF0E1218) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
+            color = if (isAmoled) MaterialTheme.semanticColors.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f),
             border = cardHairlineBorder(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1925,9 +1968,9 @@ private fun ActionBarItemButton(
     // rest stay quiet tonal/icon buttons so a tool dragged into the decision row does not shout.
     val containerColor = when (action) {
         SwiperBarAction.DELETE -> semantics.deleteContainer
-        SwiperBarAction.KEEP -> Color(0xFF17925F)
+        SwiperBarAction.KEEP -> semantics.keepStrong
         else -> if (!compact) {
-            if (isAmoled) Color(0xFF12161E) else MaterialTheme.colorScheme.surfaceContainerHigh
+            if (isAmoled) semantics.amoledElevatedPill else MaterialTheme.colorScheme.surfaceContainerHigh
         } else null
     }
     val contentColor = when (action) {
@@ -1937,7 +1980,7 @@ private fun ActionBarItemButton(
     }
     val borderStroke = when {
         action == SwiperBarAction.DELETE -> BorderStroke(1.dp, semantics.delete.copy(alpha = 0.36f))
-        action == SwiperBarAction.KEEP -> BorderStroke(1.dp, Color(0xFF4ADEA0).copy(alpha = 0.38f))
+        action == SwiperBarAction.KEEP -> BorderStroke(1.dp, semantics.keepBorder.copy(alpha = 0.38f))
         !compact -> cardHairlineBorder()
         else -> null
     }
@@ -2087,7 +2130,7 @@ private fun BottomFolderBar(
         }
 
         val isAmoled = currentTheme == AppTheme.AMOLED
-        val barColor = if (isAmoled) Color(0xFF040609) else MaterialTheme.colorScheme.surfaceContainerLow
+        val barColor = if (isAmoled) MaterialTheme.semanticColors.amoledBarSurface else MaterialTheme.colorScheme.surfaceContainerLow
         val barElevation = if (isAmoled) 0.dp else 4.dp
         val barShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
 
@@ -2638,7 +2681,8 @@ private fun MediaItemCard(
     isPendingConversion: Boolean,
     screenshotDeletesVideo: Boolean,
     fullScreenSwipe: Boolean,
-    isNewExternal: Boolean = false
+    isNewExternal: Boolean = false,
+    videoPlaybackFailed: Boolean = false
 ) {
     var swipeOffsetX by remember { mutableFloatStateOf(0f) }
     var swipeOffsetY by remember { mutableFloatStateOf(0f) }
@@ -2653,6 +2697,15 @@ private fun MediaItemCard(
     }
     // Make swipe down slightly easier to trigger than horizontal swipes
     val swipeDownThreshold = swipeThreshold * 0.8f
+    val currentSwipeThreshold by rememberUpdatedState(swipeThreshold)
+    val currentSwipeDownThreshold by rememberUpdatedState(swipeDownThreshold)
+    val currentOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
+    val currentOnSwipeRight by rememberUpdatedState(onSwipeRight)
+    val currentOnSwipeDown by rememberUpdatedState(onSwipeDown)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentSwipeDownAction by rememberUpdatedState(swipeDownAction)
+    val currentItemRef by rememberUpdatedState(item)
 
     val rotation = (swipeOffsetX / 30).coerceIn(-6f, 6f)
     val animatedOffsetX by animateFloatAsState(targetValue = swipeOffsetX, label = "offsetX", animationSpec = tween(durationMillis = 150))
@@ -2667,8 +2720,8 @@ private fun MediaItemCard(
     } else 0f
     val semantics = MaterialTheme.semanticColors
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
-    val keepTone = Color(0xFF17925F)
-    val deleteTone = Color(0xFFD63B3B)
+    val keepTone = semantics.keepStrong
+    val deleteTone = semantics.deleteStrong
     val leftIsKeep = invertSwipe
     val leftColor = if (leftIsKeep) keepTone else deleteTone
     val rightColor = if (leftIsKeep) deleteTone else keepTone
@@ -2697,97 +2750,107 @@ private fun MediaItemCard(
         val heightByWidth = maxCardWidth / cardAspectRatio
         val (cardWidth, cardHeight) = if (widthByHeight <= maxCardWidth) widthByHeight to maxCardHeight else maxCardWidth to heightByWidth
 
-        val gestureModifier = Modifier.pointerInput(item.id, swipeDownAction) {
-            forEachGesture {
-                coroutineScope {
-                    awaitPointerEventScope {
-                        var wasDragging = false
-                        var wasTransforming = false
-                        var longPressFired = false
+        val gestureModifier = Modifier.pointerInput(item.id, swipeDownAction, sensitivity) {
+            coroutineScope {
+                val gestureScope = this
+                awaitEachGesture {
+                    var wasDragging = false
+                    var wasTransforming = false
+                    var longPressFired = false
 
-                        val down = awaitFirstDown(requireUnconsumed = true)
-                        val longPressJob = launch {
-                            delay(viewConfiguration.longPressTimeoutMillis)
-                            longPressFired = true
-                            if (scale > 1f) {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val longPressJob = gestureScope.launch {
+                        delay(viewConfiguration.longPressTimeoutMillis)
+                        longPressFired = true
+                        if (scale > 1f) {
+                            scale = 1f
+                            panOffset = Offset.Zero
+                        } else {
+                            val dpOffset = with(density) {
+                                DpOffset(globalPosition.x.toDp() + down.position.x.toDp(), globalPosition.y.toDp() + down.position.y.toDp())
+                            }
+                            currentOnLongPress(dpOffset)
+                        }
+                    }
+
+                    do {
+                        val event = awaitPointerEvent()
+                        val anyPressed = event.changes.any { it.pressed }
+
+                        if (event.changes.size > 1) {
+                            longPressJob.cancel()
+                            wasTransforming = true
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val newScale = scale * zoom
+
+                            if (newScale < 1f) {
                                 scale = 1f
                                 panOffset = Offset.Zero
                             } else {
-                                val dpOffset = with(density) {
-                                    DpOffset(globalPosition.x.toDp() + down.position.x.toDp(), globalPosition.y.toDp() + down.position.y.toDp())
+                                scale = newScale.coerceIn(1f, 5f)
+                                if (scale > 1f) {
+                                    val xMax = (cardWidth.toPx() * (scale - 1)) / 2
+                                    val yMax = (cardHeight.toPx() * (scale - 1)) / 2
+                                    // `calculatePan()` is already in screen coordinates; do not multiply by `scale`.
+                                    panOffset = Offset(
+                                        x = (panOffset.x + pan.x).coerceIn(-xMax, xMax),
+                                        y = (panOffset.y + pan.y).coerceIn(-yMax, yMax)
+                                    )
                                 }
-                                onLongPress(dpOffset)
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (!wasTransforming) {
+                            val change = event.changes.first()
+                            val dragAmount = change.positionChange()
+
+                            if (scale > 1f && dragAmount != Offset.Zero) {
+                                longPressJob.cancel()
+                                wasDragging = true
+                                val xMax = (cardWidth.toPx() * (scale - 1)) / 2
+                                val yMax = (cardHeight.toPx() * (scale - 1)) / 2
+                                panOffset = Offset(
+                                    x = (panOffset.x + dragAmount.x).coerceIn(-xMax, xMax),
+                                    y = (panOffset.y + dragAmount.y).coerceIn(-yMax, yMax)
+                                )
+                                change.consume()
+                            } else if (dragAmount.getDistance() > viewConfiguration.touchSlop) {
+                                longPressJob.cancel()
+                                wasDragging = true
+                                if (abs(dragAmount.x) > abs(dragAmount.y)) {
+                                    swipeOffsetX += dragAmount.x
+                                } else if (abs(dragAmount.y) > abs(dragAmount.x)) {
+                                    if (currentSwipeDownAction != SwipeDownAction.NONE) {
+                                        // Prevent dragging card upwards
+                                        swipeOffsetY = (swipeOffsetY + dragAmount.y).coerceAtLeast(0f)
+                                    }
+                                }
+                                change.consume()
                             }
                         }
+                    } while (anyPressed)
 
-                        do {
-                            val event = awaitPointerEvent()
-                            val anyPressed = event.changes.any { it.pressed }
+                    longPressJob.cancel()
 
-                            if (event.changes.size > 1) {
-                                longPressJob.cancel()
-                                wasTransforming = true
-                                val zoom = event.calculateZoom()
-                                val pan = event.calculatePan()
-                                val newScale = scale * zoom
-
-                                if (newScale < 1f) {
-                                    scale = 1f
-                                    panOffset = Offset.Zero
-                                } else {
-                                    scale = newScale.coerceIn(1f, 5f)
-                                    if (scale > 1f) {
-                                        val xMax = (cardWidth.toPx() * (scale - 1)) / 2
-                                        val yMax = (cardHeight.toPx() * (scale - 1)) / 2
-                                        panOffset = Offset(
-                                            x = (panOffset.x + pan.x * scale).coerceIn(-xMax, xMax),
-                                            y = (panOffset.y + pan.y * scale).coerceIn(-yMax, yMax)
-                                        )
-                                    }
-                                }
-                                event.changes.forEach { it.consume() }
-                            } else if (!wasTransforming) {
-                                val change = event.changes.first()
-                                val dragAmount = change.positionChange()
-
-                                if (dragAmount.getDistance() > viewConfiguration.touchSlop) {
-                                    longPressJob.cancel()
-                                    wasDragging = true
-                                    if (abs(dragAmount.x) > abs(dragAmount.y) && scale <= 1f) {
-                                        swipeOffsetX += dragAmount.x
-                                    } else if (abs(dragAmount.y) > abs(dragAmount.x) && scale <= 1f) {
-                                        if (swipeDownAction != SwipeDownAction.NONE) {
-                                            // Prevent dragging card upwards
-                                            swipeOffsetY = (swipeOffsetY + dragAmount.y).coerceAtLeast(0f)
-                                        }
-                                    }
-                                    change.consume()
-                                }
+                    if (wasDragging && scale <= 1f) {
+                        when {
+                            swipeOffsetX < -currentSwipeThreshold -> currentOnSwipeLeft()
+                            swipeOffsetX > currentSwipeThreshold -> currentOnSwipeRight()
+                            swipeOffsetY > currentSwipeDownThreshold -> {
+                                currentOnSwipeDown()
+                                swipeOffsetY = 0f
                             }
-                        } while (anyPressed)
-
-                        longPressJob.cancel()
-
-                        if (wasDragging) {
-                            when {
-                                swipeOffsetX < -swipeThreshold -> onSwipeLeft()
-                                swipeOffsetX > swipeThreshold -> onSwipeRight()
-                                swipeOffsetY > swipeDownThreshold -> {
-                                    onSwipeDown()
-                                    swipeOffsetY = 0f
-                                }
-                                else -> {
-                                    swipeOffsetX = 0f
-                                    swipeOffsetY = 0f
-                                }
+                            else -> {
+                                swipeOffsetX = 0f
+                                swipeOffsetY = 0f
                             }
-                        } else if (!wasTransforming && !longPressFired) {
-                            if (scale > 1f) {
-                                scale = 1f
-                                panOffset = Offset.Zero
-                            } else {
-                                onTap(item)
-                            }
+                        }
+                    } else if (!wasTransforming && !wasDragging && !longPressFired) {
+                        if (scale > 1f) {
+                            scale = 1f
+                            panOffset = Offset.Zero
+                        } else {
+                            currentOnTap(currentItemRef)
                         }
                     }
                 }
@@ -2809,7 +2872,7 @@ private fun MediaItemCard(
             if (animatedScale <= 1.01f && hasThirdCard) {
                 Surface(
                     shape = frameShape,
-                    color = if (isAmoled) Color(0xFF07090D) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (isAmoled) semantics.amoledCardMuted else MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = cardHairlineBorder(),
                     shadowElevation = if (isAmoled) 0.dp else 1.dp,
                     modifier = Modifier
@@ -2843,7 +2906,7 @@ private fun MediaItemCard(
 
                 Surface(
                     shape = frameShape,
-                    color = if (isAmoled) Color(0xFF0B0E14) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = if (isAmoled) semantics.amoledDeckMid else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = cardHairlineBorder(),
                     shadowElevation = if (isAmoled) 0.dp else 2.dp,
                     modifier = Modifier
@@ -2927,7 +2990,7 @@ private fun MediaItemCard(
                     elevation = CardDefaults.cardElevation(defaultElevation = if (isAmoled) 0.dp else 4.dp),
                     border = BorderStroke(borderWidth, borderColor),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isAmoled) Color(0xFF040609) else MaterialTheme.colorScheme.surfaceContainerLowest
+                        containerColor = if (isAmoled) semantics.amoledBarSurface else MaterialTheme.colorScheme.surfaceContainerLowest
                     )
                 ) {
                     Box(
@@ -2936,10 +2999,45 @@ private fun MediaItemCard(
                             .clip(frameShape)
                     ) {
                         if (item.isVideo) {
-                            VideoPlayer(
-                                exoPlayer = exoPlayer,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (videoPlaybackFailed) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(LocalContext.current).data(item.uri).crossfade(true).build(),
+                                        imageLoader = imageLoader,
+                                        contentDescription = item.displayName,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.Center
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.68f),
+                                        contentColor = Color.White,
+                                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f))
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ErrorOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.video_playback_error),
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                VideoPlayer(
+                                    exoPlayer = exoPlayer,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         } else {
                             val loader = if (item.mimeType == "image/gif") gifImageLoader else imageLoader
                             AsyncImage(
@@ -3241,6 +3339,9 @@ private fun CompletedReviewViewer(
     exoPlayer: ExoPlayer,
     imageLoader: ImageLoader,
     gifImageLoader: ImageLoader,
+    videoPlaybackFailed: Boolean,
+    onSetVideoPlaybackSpeed: (Float) -> Unit,
+    onToggleMute: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onOpenJumpSheet: () -> Unit,
@@ -3253,6 +3354,15 @@ private fun CompletedReviewViewer(
     val displayedIndex = filteredSnap?.positionOneBased ?: (uiState.currentIndex + 1)
     val displayedTotal = filteredSnap?.total ?: uiState.allMediaItems.size
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
+    val density = LocalDensity.current
+    val swipeStepPx = with(density) { 72.dp.toPx() }
+    var scale by remember(item.id) { mutableFloatStateOf(1f) }
+    var panOffset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    val currentHasPrev by rememberUpdatedState(hasPrevious)
+    val currentHasNext by rememberUpdatedState(hasNext)
+    val currentOnPrev by rememberUpdatedState(onPrevious)
+    val currentOnNext by rememberUpdatedState(onNext)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3261,7 +3371,7 @@ private fun CompletedReviewViewer(
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = if (isAmoled) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (isAmoled) MaterialTheme.semanticColors.amoledCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
             border = cardHairlineBorder(emphasized = true, accentColor = MaterialTheme.colorScheme.primary),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -3292,25 +3402,163 @@ private fun CompletedReviewViewer(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(20.dp))
-                .background(if (isAmoled) Color(0xFF040609) else MaterialTheme.colorScheme.surfaceContainerLowest),
+                .background(if (isAmoled) MaterialTheme.semanticColors.amoledBarSurface else MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center
         ) {
-            if (item.isVideo) {
-                VideoPlayer(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
-            } else {
-                val loader = if (item.mimeType == "image/gif") gifImageLoader else imageLoader
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(item.uri).crossfade(true).build(),
-                    imageLoader = loader,
-                    contentDescription = item.displayName,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
+            val boxWidthPx = with(density) { maxWidth.toPx() }
+            val boxHeightPx = with(density) { maxHeight.toPx() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(item.id) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = true)
+                            var totalDragX = 0f
+                            var wasTransforming = false
+                            var wasDragging = false
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.size > 1) {
+                                    wasTransforming = true
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                    scale = newScale
+                                    if (newScale <= 1f) {
+                                        panOffset = Offset.Zero
+                                    } else {
+                                        val xMax = (boxWidthPx * (newScale - 1f)) / 2f
+                                        val yMax = (boxHeightPx * (newScale - 1f)) / 2f
+                                        panOffset = Offset(
+                                            x = (panOffset.x + pan.x).coerceIn(-xMax, xMax),
+                                            y = (panOffset.y + pan.y).coerceIn(-yMax, yMax)
+                                        )
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (!wasTransforming) {
+                                    val change = event.changes.first()
+                                    val delta = change.positionChange()
+                                    if (scale > 1f) {
+                                        wasDragging = true
+                                        val xMax = (boxWidthPx * (scale - 1f)) / 2f
+                                        val yMax = (boxHeightPx * (scale - 1f)) / 2f
+                                        panOffset = Offset(
+                                            x = (panOffset.x + delta.x).coerceIn(-xMax, xMax),
+                                            y = (panOffset.y + delta.y).coerceIn(-yMax, yMax)
+                                        )
+                                        change.consume()
+                                    } else if (abs(delta.x) > abs(delta.y)) {
+                                        totalDragX += delta.x
+                                        if (abs(totalDragX) > viewConfiguration.touchSlop) {
+                                            wasDragging = true
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+
+                            if (scale <= 1f && wasDragging && !wasTransforming) {
+                                if (totalDragX <= -swipeStepPx && currentHasNext) {
+                                    currentOnNext()
+                                } else if (totalDragX >= swipeStepPx && currentHasPrev) {
+                                    currentOnPrev()
+                                }
+                            } else if (!wasDragging && !wasTransforming && scale > 1f) {
+                                scale = 1f
+                                panOffset = Offset.Zero
+                            }
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = panOffset.x
+                        translationY = panOffset.y
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (item.isVideo) {
+                    if (videoPlaybackFailed) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(item.uri).crossfade(true).build(),
+                                imageLoader = imageLoader,
+                                contentDescription = item.displayName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.68f),
+                                contentColor = Color.White
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.video_playback_error),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        VideoPlayer(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
+                    }
+                } else {
+                    val loader = if (item.mimeType == "image/gif") gifImageLoader else imageLoader
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current).data(item.uri).crossfade(true).build(),
+                        imageLoader = loader,
+                        contentDescription = item.displayName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            if (item.isVideo && !videoPlaybackFailed) {
+                val muteDesc = if (uiState.isVideoMuted) stringResource(R.string.unmute_video) else stringResource(R.string.mute_video)
+                IconButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(36.dp)
+                        .background(Color.Black.copy(alpha = 0.44f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isVideoMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = muteDesc,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Surface(
+                    onClick = {
+                        val nextSpeed = when (uiState.videoPlaybackSpeed) {
+                            1.0f -> 1.5f
+                            1.5f -> 2.0f
+                            else -> 1.0f
+                        }
+                        onSetVideoPlaybackSpeed(nextSpeed)
+                    },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.46f),
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        "${uiState.videoPlaybackSpeed}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
 
@@ -3329,7 +3577,7 @@ private fun CompletedReviewViewer(
                 IconButton(onClick = onPrevious, enabled = hasPrevious) {
                     Icon(
                         imageVector = Icons.Default.ChevronLeft,
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.review_previous_item),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -3365,7 +3613,7 @@ private fun CompletedReviewViewer(
                 IconButton(onClick = onNext, enabled = hasNext) {
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.review_next_item),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -3464,7 +3712,7 @@ private fun TaskCompletedPanel(
                 CompletedTaskReviewPolicy.ReviewMode.SKIPPED -> return@forEach
             }
             if (option.mode == CompletedTaskReviewPolicy.ReviewMode.ALL) {
-                Button(
+                FilledTonalButton(
                     onClick = { onBrowse(option.mode) },
                     enabled = option.enabled,
                     shape = CircleShape,
@@ -3503,7 +3751,7 @@ private fun TaskCompletedPanel(
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
         )
         if (skippedCount > 0) {
-            Button(
+            FilledTonalButton(
                 onClick = onReviewSkipped,
                 shape = CircleShape,
                 modifier = Modifier

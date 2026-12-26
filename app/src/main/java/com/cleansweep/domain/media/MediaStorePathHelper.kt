@@ -137,6 +137,51 @@ object MediaStorePathHelper {
     fun isSameVolume(sourcePath: String?, targetPath: String?, storageRoots: List<String>): Boolean =
         rootFor(sourcePath, storageRoots) != null && rootFor(targetPath, storageRoots) != null
 
+    /**
+     * Rewrites [path] so any primary-volume alias (such as `/sdcard`) is normalized to [canonicalRoot]
+     * (such as `/storage/emulated/0`). Paths outside [storageRoots] are trimmed and returned as-is.
+     */
+    fun canonicalizePath(
+        path: String?,
+        storageRoots: List<String>,
+        canonicalRoot: String? = storageRoots.firstOrNull()
+    ): String {
+        val trimmed = path?.trim().orEmpty().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        val targetRoot = canonicalRoot?.trim()?.trimEnd('/').orEmpty()
+        if (targetRoot.isEmpty()) return trimmed
+        val matchedRoot = rootFor(trimmed, storageRoots) ?: return trimmed
+        if (matchedRoot == targetRoot) return trimmed
+        return if (trimmed == matchedRoot) {
+            targetRoot
+        } else {
+            targetRoot + trimmed.removePrefix(matchedRoot)
+        }
+    }
+
+    /**
+     * True when [folderA] and [folderB] refer to the same directory even if spelled with different
+     * primary-volume aliases (`/sdcard/DCIM/Camera` vs `/storage/emulated/0/DCIM/Camera`).
+     */
+    fun areSameFolder(
+        folderA: String?,
+        folderB: String?,
+        storageRoots: List<String>
+    ): Boolean {
+        val a = folderA?.trim().orEmpty().trimEnd('/')
+        val b = folderB?.trim().orEmpty().trimEnd('/')
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a == b) return true
+        val rootA = rootFor(a, storageRoots)
+        val rootB = rootFor(b, storageRoots)
+        if (rootA != null && rootB != null) {
+            val relA = a.removePrefix(rootA).trimEnd('/')
+            val relB = b.removePrefix(rootB).trimEnd('/')
+            return relA == relB
+        }
+        return false
+    }
+
     /** The storage root [path] lives under, or `null` when it is on an unsupported volume. */
     fun rootFor(path: String?, storageRoots: List<String>): String? {
         val value = path?.trim().orEmpty()

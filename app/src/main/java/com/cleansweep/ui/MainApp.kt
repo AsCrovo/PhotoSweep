@@ -48,19 +48,13 @@ fun MainApp(
 ) {
     val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsStateWithLifecycle()
     var hasAllFilesAccess by remember { mutableStateOf(PermissionManager.hasAllFilesAccess()) }
-    var justGrantedAccess by remember { mutableStateOf(false) }
 
     // This observer will re-check the permission when the app is resumed.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                val oldState = hasAllFilesAccess
-                val newState = PermissionManager.hasAllFilesAccess()
-                hasAllFilesAccess = newState
-                if (!oldState && newState) {
-                    justGrantedAccess = true // Set a one-time flag that we just got permission
-                }
+                hasAllFilesAccess = PermissionManager.hasAllFilesAccess()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -86,13 +80,6 @@ fun MainApp(
                     windowSizeClass = windowSizeClass,
                     startDestination = startDestination
                 )
-
-                // After the composition that uses the flag, reset it.
-                LaunchedEffect(justGrantedAccess) {
-                    if (justGrantedAccess) {
-                        justGrantedAccess = false
-                    }
-                }
             } else {
                 PermissionRequiredScreen()
             }
@@ -199,7 +186,7 @@ fun PermissionRequiredScreen() {
                 }
             },
             dismissButton = {
-                Button(
+                TextButton(
                     onClick = {
                         showCloseDialog = false
                     }

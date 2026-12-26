@@ -38,6 +38,7 @@ import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.media.FileSortKey
 import com.cleansweep.domain.media.MediaBucketCache
 import com.cleansweep.domain.media.MediaScanFilter
+import com.cleansweep.domain.media.MediaStorePathHelper
 import com.cleansweep.domain.media.ScanWaitPolicy
 import com.cleansweep.domain.media.MediaTimestampNormalizer
 import com.cleansweep.domain.model.FolderDetails
@@ -90,6 +91,9 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     @Volatile
     private var lastKnownFolderState: Set<String>? = null
+
+    @Volatile
+    private var lastResumeCheckTimestampMs: Long = 0L
 
     private val _isPerformingBackgroundRefresh = MutableStateFlow(false)
     override val isPerformingBackgroundRefresh: StateFlow<Boolean> = _isPerformingBackgroundRefresh.asStateFlow()
@@ -193,7 +197,13 @@ class DirectMediaRepositoryImpl @Inject constructor(
     )
 
     override suspend fun checkForChangesAndInvalidate(): Boolean = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastResumeCheckTimestampMs < RESUME_REFRESH_COOLDOWN_MS) {
+            Log.d("CacheDebug", "Skipping background refresh: within cooldown window.")
+            return@withContext false
+        }
         if (isBackgroundRefreshRunning.compareAndSet(false, true)) {
+            lastResumeCheckTimestampMs = now
             Log.d("CacheDebug", "Starting background folder refresh check.")
             var changesFound = false
             try {
@@ -322,7 +332,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
         // trusting that stale row resurrected the just-deleted photo into the queue - which the
         // external-change sync then reported as "removed by another app".
         val sortedPaths = withContext(Dispatchers.Default) {
-            val staleMediaStorePaths = mediaStoreDataMap.keys.filterNot { it in fileSystemPaths }
+            val fileSystemPathSet = fileSystemPaths.toHashSet()
+            val staleMediaStorePaths = mediaStoreDataMap.keys.filterNot { it in fileSystemPathSet }
             val resurrected = if (staleMediaStorePaths.isEmpty()) {
                 emptyList<String>()
             } else {
@@ -486,8 +497,23 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
         if (bucketPaths != null) {
             // CORRECT WAY: Use BUCKET_ID for non-recursive folder selection.
-            // BUCKET_ID is a hash of the lowercase folder path.
-            val calculatedBucketIds = bucketPaths.map { it.lowercase(Locale.ROOT).hashCode().toString() }
+            // BUCKET_ID is a hash of the lowercase folder path. Include both the canonical
+            // external root and `/sdcard` alias so mismatched spellings still hit MediaStore.
+            val primaryRoot = runCatching { Environment.getExternalStorageDirectory()?.absolutePath }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: "/storage/emulated/0"
+            val roots = listOf(primaryRoot, "/sdcard").distinct()
+            val calculatedBucketIds = bucketPaths
+                .flatMap { rawPath ->
+                    val trimmed = rawPath.trim().trimEnd('/')
+                    if (trimmed.isEmpty()) return@flatMap emptyList()
+                    val canonical = MediaStorePathHelper.canonicalizePath(trimmed, roots, primaryRoot)
+                    val legacy = MediaStorePathHelper.canonicalizePath(trimmed, roots, "/sdcard")
+                    listOf(trimmed, canonical, legacy).distinct()
+                }
+                .map { it.lowercase(Locale.ROOT).hashCode().toString() }
+                .distinct()
             if (calculatedBucketIds.isEmpty()) {
                 return@withContext emptyMap()
             }
@@ -1067,7 +1093,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
             val directory = queue.poll() ?: continue
 
             // Basic safety and exclusion checks
-            if (!directory.exists() || !directory.canRead() || directory.name.startsWith(".") || !isSafeDestination(directory.absolutePath)) {
+            if (directory.name == localizedToEditFolderName || !directory.exists() || !directory.canRead() || directory.name.startsWith(".") || !isSafeDestination(directory.absolutePath)) {
                 continue
             }
 
@@ -1381,7 +1407,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
             currentCoroutineContext().ensureActive()
             val directory = queue.poll() ?: continue
 
-            if (!directory.exists() || !directory.canRead() || directory.name.startsWith(".") || !isSafeDestination(directory.absolutePath)) {
+            if (directory.name == localizedToEditFolderName || !directory.exists() || !directory.canRead() || directory.name.startsWith(".") || !isSafeDestination(directory.absolutePath)) {
                 continue
             }
 
@@ -1450,55 +1476,62 @@ class DirectMediaRepositoryImpl @Inject constructor(
      * confirmed), which the caller already handles as a safe abort.
      */
     override suspend fun scanPathsAndWait(paths: List<String>): Boolean = withContext(Dispatchers.IO) {
-        if (paths.isEmpty()) return@withContext true
-        Log.d(logTag, "Requesting synchronous MediaScanner for paths: $paths")
+        val uniquePaths = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniquePaths.isEmpty()) return@withContext true
+        Log.d(logTag, "Requesting synchronous MediaScanner for ${uniquePaths.size} path(s).")
 
-        val confirmed = ScanWaitPolicy.awaitCompletion(ScanWaitPolicy.DEFAULT_TIMEOUT_MS) {
-            suspendCancellableCoroutine { continuation ->
-                val pathsToScan = paths.toTypedArray()
-                val scanCount = AtomicInteger(paths.size)
+        var allConfirmed = true
+        for (chunk in uniquePaths.chunked(SCAN_BATCH_SIZE)) {
+            val confirmed = ScanWaitPolicy.awaitCompletion(ScanWaitPolicy.DEFAULT_TIMEOUT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    val pathsToScan = chunk.toTypedArray()
+                    val scanCount = AtomicInteger(chunk.size)
 
-                val listener = MediaScannerConnection.OnScanCompletedListener { path, uri ->
-                    Log.d(logTag, "MediaScanner finished for $path. New URI: $uri")
-                    if (scanCount.decrementAndGet() == 0) {
-                        if (continuation.isActive) {
+                    val listener = MediaScannerConnection.OnScanCompletedListener { path, uri ->
+                        Log.d(logTag, "MediaScanner finished for $path. New URI: $uri")
+                        if (scanCount.decrementAndGet() == 0 && continuation.isActive) {
                             continuation.resume(true)
                         }
                     }
-                }
 
-                continuation.invokeOnCancellation {
-                    // The coroutine was cancelled. We don't need to do anything special here as
-                    // the MediaScannerConnection is fire-and-forget from the API perspective.
-                }
+                    continuation.invokeOnCancellation { }
 
-                try {
-                    MediaScannerConnection.scanFile(context, pathsToScan, null, listener)
-                } catch (e: Exception) {
-                    Log.e(logTag, "MediaScannerConnection.scanFile threw an exception", e)
-                    if (continuation.isActive) {
-                        continuation.resume(false)
+                    try {
+                        MediaScannerConnection.scanFile(context, pathsToScan, null, listener)
+                    } catch (e: Exception) {
+                        Log.e(logTag, "MediaScannerConnection.scanFile threw an exception", e)
+                        if (continuation.isActive) {
+                            continuation.resume(false)
+                        }
                     }
                 }
             }
+            if (!confirmed) {
+                allConfirmed = false
+                Log.w(
+                    logTag,
+                    "scanPathsAndWait: MediaScanner did not confirm chunk of ${chunk.size} path(s) within " +
+                        "${ScanWaitPolicy.DEFAULT_TIMEOUT_MS} ms; continuing without confirmation."
+                )
+            }
         }
-        if (!confirmed) {
-            Log.w(
-                logTag,
-                "scanPathsAndWait: MediaScanner did not confirm ${paths.size} path(s) within " +
-                    "${ScanWaitPolicy.DEFAULT_TIMEOUT_MS} ms; continuing without confirmation."
-            )
-        }
-        return@withContext confirmed
+        return@withContext allConfirmed
     }
 
     override suspend fun getMediaItemsFromPaths(paths: List<String>): List<MediaItem> = withContext(Dispatchers.IO) {
         val mediaItems = mutableListOf<MediaItem>()
-        if (paths.isEmpty()) return@withContext emptyList()
+        val uniquePaths = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniquePaths.isEmpty()) return@withContext emptyList()
 
-        val mediaStoreData = getMediaStoreDataForBuckets(null)
+        // Query only the requested paths' parent buckets instead of scanning the entire device library.
+        val parentBuckets = uniquePaths.mapNotNull { File(it).parent }.distinct()
+        val mediaStoreData = if (parentBuckets.isNotEmpty()) {
+            getMediaStoreDataForBuckets(parentBuckets)
+        } else {
+            emptyMap()
+        }
 
-        paths.forEach { path ->
+        uniquePaths.forEach { path ->
             val file = File(path)
             if (file.exists()) {
                 val cache = mediaStoreData[path]
@@ -1511,8 +1544,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
             }
         }
 
-        if (mediaItems.size != paths.size) {
-            Log.w(logTag, "Path-to-MediaItem conversion mismatch. In: ${paths.size}, Out: ${mediaItems.size}. Some files may not be in MediaStore or failed to convert.")
+        if (mediaItems.size != uniquePaths.size) {
+            Log.w(logTag, "Path-to-MediaItem conversion mismatch. In: ${uniquePaths.size}, Out: ${mediaItems.size}. Some files may not be in MediaStore or failed to convert.")
         }
         return@withContext mediaItems
     }
@@ -1561,5 +1594,11 @@ class DirectMediaRepositoryImpl @Inject constructor(
          * 13'000 photo album. 750 keeps the queue responsive while cutting that to ~18.
          */
         private const val SUBSEQUENT_BATCH_SIZE = 750
+
+        /** Minimum interval between on-resume full-filesystem folder refresh scans. */
+        private const val RESUME_REFRESH_COOLDOWN_MS = 15_000L
+
+        /** Conservative MediaScannerConnection batch size to avoid dropped callbacks / Binder limits. */
+        private const val SCAN_BATCH_SIZE = 100
     }
 }

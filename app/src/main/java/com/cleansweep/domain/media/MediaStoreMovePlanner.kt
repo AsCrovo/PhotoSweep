@@ -151,9 +151,9 @@ object MediaStoreMovePlanner {
                 degraded += DegradedMove(request, DegradeReason.INVALID_PATH)
                 return@forEach
             }
-            if (target == request.sourceFolderPath) {
-                // Moving a photo into the album it already lives in changes nothing; treating it as a
-                // no-op keeps the row (and the batch accounting) consistent.
+            if (MediaStorePathHelper.areSameFolder(target, request.sourceFolderPath, storageRoots)) {
+                // Moving a photo into the album it already lives in changes nothing (including when
+                // one spelling uses /sdcard and the other uses /storage/emulated/0).
                 noOps += request
                 return@forEach
             }

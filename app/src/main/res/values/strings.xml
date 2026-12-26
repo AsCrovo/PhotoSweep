@@ -875,4 +875,16 @@
     <string name="onboarding_badge_favorites">Pin Favorites</string>
     <string name="onboarding_badge_no_prompts">Smooth Batching</string>
     <string name="onboarding_badge_local_index">Full Local Index</string>
+
+    <!-- v1.4.0 audit polish -->
+    <string name="video_playback_error">Cannot play this video</string>
+    <string name="review_previous_item">Previous item</string>
+    <string name="review_next_item">Next item</string>
+    <string name="badge_irreversible">Irreversible</string>
+    <string name="trace_status_title">ACG Image Tracer</string>
+    <string name="trace_status_installed">Installed · Single photo offline hand-off ready</string>
+    <string name="trace_status_not_installed">Not installed · Optional companion app (com.ascrovo.acgtracer)</string>
+    <string name="trace_status_badge_ready">Ready</string>
+    <string name="trace_status_badge_missing">Not installed</string>
+    <string name="trash_video_play_desc">Play video preview</string>
 </resources>

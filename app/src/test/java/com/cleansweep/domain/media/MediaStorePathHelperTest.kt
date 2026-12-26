@@ -218,4 +218,47 @@ class MediaStorePathHelperTest {
         assertNull(MediaStorePathHelper.sanitizeDisplayName("Anime\\IMG_001.jpg"))
         assertNull(MediaStorePathHelper.sanitizeDisplayName("IMG_001\n.jpg"))
     }
+
+    // --------------------------------------------------- alias canonicalization
+
+    @Test
+    fun `canonicalizePath rewrites legacy sdcard alias to primary root`() {
+        assertEquals(
+            "/storage/emulated/0/DCIM/Camera",
+            MediaStorePathHelper.canonicalizePath("/sdcard/DCIM/Camera/", roots)
+        )
+        assertEquals(
+            "/storage/emulated/0",
+            MediaStorePathHelper.canonicalizePath("/sdcard", roots)
+        )
+        assertEquals(
+            "/storage/ABCD-1234/DCIM",
+            MediaStorePathHelper.canonicalizePath("/storage/ABCD-1234/DCIM", roots)
+        )
+    }
+
+    @Test
+    fun `areSameFolder treats sdcard and emulated primary root as identical`() {
+        assertTrue(
+            MediaStorePathHelper.areSameFolder(
+                "/sdcard/DCIM/Camera",
+                "/storage/emulated/0/DCIM/Camera/",
+                roots
+            )
+        )
+        assertFalse(
+            MediaStorePathHelper.areSameFolder(
+                "/sdcard/DCIM/Camera",
+                "/storage/emulated/0/Pictures/Anime",
+                roots
+            )
+        )
+        assertFalse(
+            MediaStorePathHelper.areSameFolder(
+                "/storage/ABCD-1234/DCIM/Camera",
+                "/storage/emulated/0/DCIM/Camera",
+                roots
+            )
+        )
+    }
 }

@@ -837,4 +837,16 @@
     <string name="onboarding_badge_favorites">常用相册置顶</string>
     <string name="onboarding_badge_no_prompts">流畅批量处理</string>
     <string name="onboarding_badge_local_index">完整本地索引</string>
+
+    <!-- v1.4.0 体检优化新增文案 -->
+    <string name="video_playback_error">无法播放此视频</string>
+    <string name="review_previous_item">上一项</string>
+    <string name="review_next_item">下一项</string>
+    <string name="badge_irreversible">不可恢复</string>
+    <string name="trace_status_title">ACG Image Tracer 溯源联动</string>
+    <string name="trace_status_installed">已安装 · 支持单张本地离线移交溯源</string>
+    <string name="trace_status_not_installed">未安装 · 可选伴侣应用（com.ascrovo.acgtracer）</string>
+    <string name="trace_status_badge_ready">已就绪</string>
+    <string name="trace_status_badge_missing">未安装</string>
+    <string name="trash_video_play_desc">播放视频预览</string>
 </resources>

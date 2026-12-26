@@ -155,14 +155,7 @@ fun AppNavigation(
                 windowSizeClass = windowSizeClass,
                 taskId = taskId,
                 onNavigateUp = returnToTaskList,
-                onNavigateUpAndReset = {
-                    runCatching {
-                        navController.getBackStackEntry(Screen.TaskList.route)
-                            .savedStateHandle
-                            .set(RESET_SEARCH_RESULT_KEY, true)
-                    }
-                    returnToTaskList()
-                },
+                onNavigateUpAndReset = returnToTaskList,
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
             )
         }

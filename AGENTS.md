@@ -1,7 +1,7 @@
 # AGENTS.md · PhotoSweep 架构速查卡
 
 > 面向 AI / 开发者的开局速查。详细用户向说明见 `README.md`（37 KB，按版本记录特性）；
-> 本文件只列「改代码前必须知道的事实」。当前版本：`versionCode 12 / versionName 1.3.2`。
+> 本文件只列「改代码前必须知道的事实」。当前版本：`versionCode 13 / versionName 1.4.0`。
 
 ## 1. 项目定位与技术栈
 
@@ -94,7 +94,7 @@
 
 ## 3. 已知硬约束与避坑清单
 
-1. **每次修 bug / 功能改动必须递增 `versionCode` 与 `versionName`**（项目硬约束）：在 `app/build.gradle.kts` 的 `defaultConfig` 中同步提升（当前 `versionCode 12` / `versionName "1.3.2"`；发布节点：`6→1.2.2`、`7→1.3.0`、`8/9→仍 1.3.0`、`10→1.3.0`、`11→1.3.1`、`12→1.3.2`），并在同一提交里同步 README 版本说明。仓库现状提示：29 个提交中仅 12 个改过 `build.gradle.kts`（部分历史 `fix:`/`feat:` 漏 bump，纯文档提交如 `bc71f5d` 则不改版本），不要照抄漏 bump 的历史，代码改动务必自行递增；纯文档提交不强制。
+1. **每次修 bug / 功能改动必须递增 `versionCode` 与 `versionName`**（项目硬约束）：在 `app/build.gradle.kts` 的 `defaultConfig` 中同步提升（当前 `versionCode 13` / `versionName "1.4.0"`；发布节点：`6→1.2.2`、`7→1.3.0`、`8/9→仍 1.3.0`、`10→1.3.0`、`11→1.3.1`、`12→1.3.2`、`13→1.4.0`），并在同一提交里同步 README 版本说明。仓库现状提示：29 个提交中仅 12 个改过 `build.gradle.kts`（部分历史 `fix:`/`feat:` 漏 bump，纯文档提交如 `bc71f5d` 则不改版本），不要照抄漏 bump 的历史，代码改动务必自行递增；纯文档提交不强制。
 2. **离线红线**：不新增 `INTERNET` 权限、网络库、遥测/上传；合并清单允许出现 media3/work 带入的 `ACCESS_NETWORK_STATE`/`RECEIVE_BOOT_COMPLETED`，但 `INTERNET` 必须为 0，发版前 `aapt2 dump permissions` 复核。
 3. **MediaStore 原子语义**：移动优先 `ContentResolver.update(RELATIVE_PATH, DISPLAY_NAME)` 保留 `_ID`；删除/回收站请求必须用 `MediaStoreRowResolver` 给出的具体 `images|video/media/<id>` URI；每批一次授权弹窗；**任何系统弹窗被取消绝不降级为 `File.delete`/`renameTo`**；删除授权后只做存在性核验，不二次 delete。
 4. **先移动后删除**：混合批次顺序由 `ApplyPipelinePolicy` 固定；移动授权只在 `atomicMoveCount > 0` 时请求；`ScreenshotAndDelete` 只有截帧成功才允许删除原视频，失败必须留在队列。
@@ -123,18 +123,18 @@
 .\gradlew.bat assembleDebug     # 产物：app\build\outputs\apk\debug\app-debug.apk
 
 # Release 包（R8 混淆+压缩；文件名 photosweep-v<versionName>-release.apk）
-.\gradlew.bat assembleRelease   # 产物：app\build\outputs\apk\release\photosweep-v1.3.2-release.apk
+.\gradlew.bat assembleRelease   # 产物：app\build\outputs\apk\release\photosweep-v1.4.0-release.apk
 
 # 发版核验（build-tools 路径按本机 SDK 取，本次为 D:\apps\android-sdk\build-tools\36.0.0）
 $bt = "D:\apps\android-sdk\build-tools\36.0.0"
 # 1) 签名证书 SHA-256 与历史一致（14ba73dc...babf9）且 v1/v2 校验通过
-& "$bt\apksigner.bat" verify --print-certs app\build\outputs\apk\release\photosweep-v1.3.2-release.apk
+& "$bt\apksigner.bat" verify --print-certs app\build\outputs\apk\release\photosweep-v1.4.0-release.apk
 # 2) versionCode/versionName 与 minSdk/targetSdk
-& "$bt\aapt2.exe" dump badging app\build\outputs\apk\release\photosweep-v1.3.2-release.apk | Select-Object -First 4
+& "$bt\aapt2.exe" dump badging app\build\outputs\apk\release\photosweep-v1.4.0-release.apk | Select-Object -First 4
 # 3) 离线红线：INTERNET 必须无输出
-& "$bt\aapt2.exe" dump permissions app\build\outputs\apk\release\photosweep-v1.3.2-release.apk | Select-String INTERNET
+& "$bt\aapt2.exe" dump permissions app\build\outputs\apk\release\photosweep-v1.4.0-release.apk | Select-String INTERNET
 # 4) 产物完整性
-Get-FileHash app\build\outputs\apk\release\photosweep-v1.3.2-release.apk -Algorithm SHA256
+Get-FileHash app\build\outputs\apk\release\photosweep-v1.4.0-release.apk -Algorithm SHA256
 ```
 
 - 发版前自检：`git ls-files | findstr /i "jks keystore"` 应为空；`git status` 干净；`versionCode`/`versionName` 已递增；README 版本说明已更新（如有）；APK 签名指纹与上述一致。

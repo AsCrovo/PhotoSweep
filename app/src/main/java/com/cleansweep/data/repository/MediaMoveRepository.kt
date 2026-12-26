@@ -157,12 +157,14 @@ class MediaMoveRepository @Inject constructor(
             val roots = storageRoots()
             val itemsByPath = moves.associate { it.item.id to it.item }
 
+            val rowsByPath = if (atomic) {
+                runCatching { rowResolver.findRowsByPaths(moves.map { it.item.id }) }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+
             val requests = moves.map { move ->
-                val row = if (atomic) {
-                    runCatching { rowResolver.findRow(move.item.id) }.getOrNull()
-                } else {
-                    null
-                }
+                val row = if (atomic) rowsByPath[move.item.id.trim()] else null
                 MediaStoreMovePlanner.MoveRequest(
                     sourcePath = move.item.id,
                     targetFolderPath = move.targetFolderPath,

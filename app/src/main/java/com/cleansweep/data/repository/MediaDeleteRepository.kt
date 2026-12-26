@@ -30,6 +30,7 @@ import com.cleansweep.domain.media.MediaScanFilter
 import com.cleansweep.domain.mover.DeleteRequestPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -140,16 +141,15 @@ class MediaDeleteRepository @Inject constructor(
             )
         }
 
-        val resolved = paths.map { path -> path to runCatching { rowResolver.findRow(path) }.getOrNull() }
+        val rowsByPath = runCatching { rowResolver.findRowsByPaths(paths) }.getOrDefault(emptyMap())
         val policyPlan = DeleteRequestPolicy.plan(
-            candidates = resolved.map { (path, row) ->
-                DeleteRequestPolicy.Candidate(path = path, isIndexed = row != null)
+            candidates = paths.map { path ->
+                DeleteRequestPolicy.Candidate(path = path, isIndexed = rowsByPath.containsKey(path))
             },
             deleteMode = deleteMode,
             sdkInt = sdkInt
         )
 
-        val rowsByPath = resolved.mapNotNull { (path, row) -> row?.let { path to it } }.toMap()
         val requestUris = policyPlan.requestPaths.mapNotNull { path ->
             rowsByPath[path]?.let { row -> rowResolver.uriFor(row.id, row.isVideo) }
         }
@@ -261,6 +261,9 @@ class MediaDeleteRepository @Inject constructor(
         requestUris: List<Uri>
     ): List<DeleteOutcome> = withContext(Dispatchers.IO) {
         if (requestPaths.isEmpty()) return@withContext emptyList()
+        require(requestPaths.size == requestUris.size) {
+            "requestPaths (${requestPaths.size}) and requestUris (${requestUris.size}) must be 1:1 aligned"
+        }
 
         val urisByPath = requestPaths.zip(requestUris).toMap()
         val outcomes = mutableListOf<DeleteOutcome>()
@@ -325,9 +328,26 @@ class MediaDeleteRepository @Inject constructor(
     suspend fun verifyGone(paths: List<String>): List<DeleteOutcome> =
         withContext(Dispatchers.IO) {
             if (paths.isEmpty()) return@withContext emptyList()
+            val pending = paths.toMutableList()
+            val goneSet = mutableSetOf<String>()
+            val delaysMs = longArrayOf(0L, 120L, 240L, 400L)
+
+            for (waitMs in delaysMs) {
+                if (waitMs > 0L) delay(waitMs)
+                val iterator = pending.iterator()
+                while (iterator.hasNext()) {
+                    val path = iterator.next()
+                    val gone = runCatching { !File(path).exists() }.getOrDefault(false)
+                    if (gone) {
+                        goneSet += path
+                        iterator.remove()
+                    }
+                }
+                if (pending.isEmpty()) break
+            }
+
             paths.map { path ->
-                val gone = runCatching { !File(path).exists() }.getOrDefault(false)
-                if (gone) {
+                if (path in goneSet) {
                     DeleteOutcome(path, successful = true)
                 } else {
                     Log.w(logTag, "Item still present after the platform request: $path")

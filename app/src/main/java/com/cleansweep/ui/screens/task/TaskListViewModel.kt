@@ -203,6 +203,9 @@ class TaskListViewModel @Inject constructor(
     /** Guards against overlapping recounts when MediaStore fires a burst of changes. */
     private var recountInFlight = false
 
+    @Volatile
+    private var lastRecountTimestampMs: Long = 0L
+
     init {
         observeTasks()
         observeMediaStoreChanges()
@@ -222,8 +225,11 @@ class TaskListViewModel @Inject constructor(
     }
 
     private suspend fun recountTaskTotals() {
+        val now = System.currentTimeMillis()
+        if (now - lastRecountTimestampMs < RECOUNT_COOLDOWN_MS) return
         if (recountInFlight) return
         recountInFlight = true
+        lastRecountTimestampMs = now
         try {
             val cards = _uiState.value.activeTasks + _uiState.value.finishedTasks
             cards.filter { !it.isArchived }.forEach { card ->
@@ -335,8 +341,13 @@ class TaskListViewModel @Inject constructor(
                 // to come from a final decision only (plan A-1).
                 val cards = tasks.map { task ->
                     val states = taskRepository.getStates(task.id)
+                    val targetCount = if (task.targetAlbumsInitialized) {
+                        taskRepository.getTargetAlbums(task.id).size
+                    } else {
+                        0
+                    }
                     task.toCard(
-                        targetAlbumCount = taskRepository.getTargetAlbums(task.id).size,
+                        targetAlbumCount = targetCount,
                         pendingCount = TaskCompletionPolicy.countPending(states.map { it.decision }),
                         decidedCount = TaskCompletionPolicy.countProcessed(states.map { it.decision })
                     )
@@ -462,5 +473,6 @@ class TaskListViewModel @Inject constructor(
 
     private companion object {
         private const val logTag = "TaskListViewModel_DEBUG"
+        private const val RECOUNT_COOLDOWN_MS = 10_000L
     }
 }

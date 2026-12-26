@@ -119,6 +119,8 @@ import com.cleansweep.data.repository.FolderSelectionMode
 import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
+import com.cleansweep.domain.trace.AcgTraceIntentContract
+import com.cleansweep.domain.trace.AcgTraceTargetResolver
 import com.cleansweep.ui.components.AmbientBackdrop
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.BrandAppIcon
@@ -617,7 +619,7 @@ fun SettingsScreen(
                             },
                             SettingContent(
                                 titleRes = R.string.delete_mode_title,
-                                keywords = listOf("delete", "trash", "recycle bin", "remove", "permanent", "system trash"),
+                                keywords = listOf("delete", "trash", "recycle bin", "remove", "permanent", "system trash", "删除", "回收站", "彻底删除", "永久删除", "系统回收站", "云同步", "小米"),
                                 icon = Icons.Default.Delete,
                                 iconTint = { MaterialTheme.semanticColors.delete }
                             ) {
@@ -625,15 +627,61 @@ fun SettingsScreen(
                             },
                             SettingContent(
                                 titleRes = R.string.move_mode_title,
-                                keywords = listOf("move", "move method", "xiaomi", "mi cloud", "cloud sync", "duplicate", "copy", "silent", "atomic"),
+                                keywords = listOf("move", "move method", "xiaomi", "mi cloud", "cloud sync", "duplicate", "copy", "silent", "atomic", "移动", "小米", "云同步", "重复", "副本", "原子移动", "静默"),
                                 icon = Icons.AutoMirrored.Filled.DriveFileMove,
                                 iconTint = { MaterialTheme.semanticColors.keep }
                             ) {
                                 MoveModeSetting(viewModel, moveMode)
                             },
                             SettingContent(
+                                titleRes = R.string.trace_status_title,
+                                keywords = listOf("trace", "acg", "image tracer", "acgtracer", "source", "溯源", "识图", "图片溯源", "伴侣应用"),
+                                icon = Icons.Default.Search,
+                                iconTint = { MaterialTheme.semanticColors.accentCyan }
+                            ) {
+                                val tracerInstalled = remember(context) {
+                                    val spec = (AcgTraceIntentContract.planTrace(
+                                        displayName = "probe.jpg",
+                                        streamUri = "content://probe/0",
+                                        mimeType = "image/jpeg",
+                                        isVideo = false
+                                    ) as? AcgTraceIntentContract.Plan.Ready)?.spec
+                                    spec != null && AcgTraceTargetResolver.isTracerAvailable(context, spec)
+                                }
+                                val semantics = MaterialTheme.semanticColors
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.trace_status_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        SemanticTagPill(
+                                            text = stringResource(
+                                                if (tracerInstalled) R.string.trace_status_badge_ready
+                                                else R.string.trace_status_badge_missing
+                                            ),
+                                            containerColor = if (tracerInstalled) semantics.keepContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            contentColor = if (tracerInstalled) semantics.onKeepContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (tracerInstalled) R.string.trace_status_installed
+                                            else R.string.trace_status_not_installed
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            SettingContent(
                                 titleRes = R.string.trash_title,
-                                keywords = listOf("trash", "recycle bin", "restore", "recover", "deleted"),
+                                keywords = listOf("trash", "recycle bin", "restore", "recover", "deleted", "回收站", "还原", "恢复", "垃圾桶"),
                                 icon = Icons.Default.DeleteSweep,
                                 iconTint = { MaterialTheme.semanticColors.warning }
                             ) {
@@ -910,7 +958,7 @@ fun SettingsScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(22.dp),
-                            color = if (isAmoled) Color(0xFF07090D) else MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = if (isAmoled) MaterialTheme.semanticColors.amoledCardMuted else MaterialTheme.colorScheme.surfaceContainerLow,
                             border = cardHairlineBorder(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1300,7 +1348,7 @@ private fun AboutBrandShowcaseCard(
     val isAmoled = LocalAppTheme.current == AppTheme.AMOLED
     val semantics = MaterialTheme.semanticColors
     val cardBrush = if (isAmoled) {
-        Brush.linearGradient(colors = listOf(Color(0xFF0A121E), Color.Black))
+        Brush.linearGradient(colors = listOf(MaterialTheme.semanticColors.amoledHeroStart, Color.Black))
     } else {
         Brush.linearGradient(
             colors = listOf(
@@ -2029,7 +2077,23 @@ private fun DeleteModeSetting(
 ) {
     val systemBinAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
     val semantics = MaterialTheme.semanticColors
+    val isPermanent = selectedMode == DeleteMode.PERMANENT
     val isCloudSafe = selectedMode != DeleteMode.APP_TRASH
+    val cardAccent = when (selectedMode) {
+        DeleteMode.PERMANENT -> semantics.delete
+        DeleteMode.SYSTEM_TRASH -> semantics.keep
+        DeleteMode.APP_TRASH -> semantics.warning
+    }
+    val cardContainer = when (selectedMode) {
+        DeleteMode.PERMANENT -> semantics.deleteContainer
+        DeleteMode.SYSTEM_TRASH -> semantics.keepContainer
+        DeleteMode.APP_TRASH -> semantics.warningContainer
+    }
+    val cardOnContainer = when (selectedMode) {
+        DeleteMode.PERMANENT -> semantics.onDeleteContainer
+        DeleteMode.SYSTEM_TRASH -> semantics.onKeepContainer
+        DeleteMode.APP_TRASH -> semantics.onWarningContainer
+    }
     Column {
         ExposedDropdownMenu(
             titleRes = R.string.delete_mode_title,
@@ -2039,29 +2103,35 @@ private fun DeleteModeSetting(
             onOptionSelected = { viewModel.setDeleteMode(it) },
             getDisplayName = { getDeleteModeDisplayName(it) },
             getOptionDescription = { stringResource(getDeleteModeDescriptionRes(it)) },
-            recommendedOption = DeleteMode.SYSTEM_TRASH
+            recommendedOption = if (systemBinAvailable) DeleteMode.SYSTEM_TRASH else DeleteMode.APP_TRASH
         )
         Spacer(modifier = Modifier.height(8.dp))
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = if (isCloudSafe) semantics.keepContainer.copy(alpha = 0.65f) else semantics.warningContainer.copy(alpha = 0.65f),
-            border = BorderStroke(
-                0.85.dp,
-                (if (isCloudSafe) semantics.keep else semantics.warning).copy(alpha = 0.35f)
-            ),
+            color = cardContainer.copy(alpha = 0.65f),
+            border = BorderStroke(0.85.dp, cardAccent.copy(alpha = 0.35f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                SemanticTagPill(
-                    text = stringResource(if (isCloudSafe) R.string.badge_cloud_safe else R.string.badge_cloud_risk),
-                    containerColor = if (isCloudSafe) semantics.keepContainer else semantics.warningContainer,
-                    contentColor = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SemanticTagPill(
+                        text = stringResource(if (isCloudSafe) R.string.badge_cloud_safe else R.string.badge_cloud_risk),
+                        containerColor = if (isCloudSafe) semantics.keepContainer else semantics.warningContainer,
+                        contentColor = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
+                    )
+                    if (isPermanent) {
+                        SemanticTagPill(
+                            text = stringResource(R.string.badge_irreversible),
+                            containerColor = semantics.deleteContainer,
+                            contentColor = semantics.onDeleteContainer
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(getDeleteModeDescriptionRes(selectedMode)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isCloudSafe) semantics.onKeepContainer else semantics.onWarningContainer
+                    color = cardOnContainer
                 )
             }
         }

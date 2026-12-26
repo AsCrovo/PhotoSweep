@@ -8,7 +8,9 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 
 > 本项目基于 [loopotto/CleanSweep](https://github.com/loopotto/CleanSweep)（GPL-3.0）二次开发，详见文末[开源协议与上游归属](#开源协议与上游归属)。
 
-**当前版本：`v1.3.2`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+**当前版本：`v1.4.0`** · [下载最新安装包](https://github.com/AsCrovo/PhotoSweep/releases/latest)
+
+> `v1.4.0` 为全量只读体检后的**稳定性、性能与视觉精修大版本**，一次性落地全部 12 项 P0 必修隐患与 12 项 P1 高价值体验/视觉升级：彻底消除大批量 `SavedStateHandle` 崩溃风险、含逗号路径损坏与 API 29 混合删除错位；收敛三重 `ImageLoader` 显著降低内存占用并修复万图 O(N²) 与 N+1 查询瓶颈；加固视频截帧、应用结算串行化、回收站孤儿文件清理、云相册删除核验与 `/sdcard` 路径别名归一化；完善 ExoPlayer 错误回退与弹窗暂停、已完成回看缩放/静音/倍速/翻页手势、回收站视频播放、设置页永久删除风险警示与 ACG Image Tracer 状态检测，并统一自定义强调色与 AMOLED 暗色语义 Token。**数据库仍为 `version = 4`，零 schema 迁移**，可直接覆盖安装 `v1.3.2` 及更早版本并保留全部数据。详见 [v1.4.0 特性](#v140-全量体检修复性能优化与视觉体验升级)。
 
 > `v1.3.2` 在队列筛选（状态多选 + 日期区间 + 关键词/新增）基础上新增**「仅查看筛选结果」模式**：进入后主整理视图与已完成只读回看仅遍历符合条件的照片子集（例如仅查看「未处理」或某个日期区间），顶部常驻非模态筛选横幅支持随时调整或一键退出，且真实任务进度与完成判定始终基于完整队列绝不失真。**数据库仍为 `version = 4`，零 schema 迁移**，可直接覆盖安装 `v1.3.1` 及更早版本并保留全部数据。详见 [v1.3.2 特性](#v132-仅查看筛选结果模式)。
 
@@ -69,6 +71,33 @@ PhotoSweep 是一款完全离线的 Android 相册整理工具。它把「整理
 ---
 
 ## 版本特性
+
+### v1.4.0：全量体检修复、性能优化与视觉体验升级
+
+本版本基于全项目深度只读体检，一次性完成全部 **P0（12 项）+ P1（12 项）**共 24 项优化与修复。**数据库保持 `version = 4`，零 schema 迁移，完全离线（0 处 `INTERNET` 权限），可直接覆盖安装 `v1.3.2` 及更早版本并保留全部数据。**
+
+#### 数据安全与稳定性加固（P0）
+
+- **彻底消除大批量 `TransactionTooLargeException` 崩溃（PS-P0-1）**：移除 `savedStateHandle["pendingChanges"]` 冗余双写，统一以 Room 作为进程重建恢复源。
+- **含逗号路径无损保存（PS-P0-2）**：新增 `PreferencePathSetCodec`，将 DataStore 中全部路径列表/集合改为 JSON 数组序列化，并向后兼容旧版逗号分隔读取与自动升级。
+- **API 29 混合删除安全修复（PS-P0-4）**：严格拆分已索引项与未索引项调用，并增加 `requestPaths.size == requestUris.size` 断言，杜绝 `zip` 错位误删。
+- **部分删除失败缓存一致性（PS-P0-5）**：按成功集合逐项记入 `appRemovedPaths` 并失效相册缓存，避免误报「被其他应用删除」与幽灵缩略图。
+- **应用结算原子化与批量写库（PS-P0-6）**：`settleBatch` 改为 `suspend` 同步等待落盘完成再复位 `isApplyingChanges`，持久化切换为批量 `saveStates` 事务。
+- **视频截帧防覆盖与资源释放（PS-P0-7 / PS-P0-8）**：`convertVideoToImage` 启用重名自动编号、`.use {}` 释放 `MediaMetadataRetriever` 与 `Bitmap.recycle()`；取消删除弹窗重试时复用已生成截帧避免重复副本，且取消回调补传 `noOpMovePaths`。
+- **进度并发锁与防假完成（PS-P0-10 / PS-P0-11）**：串行化 `persistTaskProgress` 防止旧进度回滚，仅查看筛选模式不再覆盖主队列断点；`syncWithExternalChanges` 要求待确认列表为空才置 `COMPLETED` 并同步刷新衍生状态。
+- **手势与缩放修复（PS-P0-12）**：`MediaItemCard` 引入 `rememberUpdatedState` 与 `sensitivity` key，修正缩放后平移乘以 `scale` 导致的 5 倍过快拖动问题，并迁移至 `awaitEachGesture`。
+
+#### 性能起飞与云同步边界稳健性（P0 + P1）
+
+- **单一共享 `ImageLoader`（PS-P0-3）**：将 3 套独立实例收敛为唯一单例（25% 内存 + 512 MB 磁盘，统一支持静态图 / 视频帧 / GIF 动图），消除跨页缓存未命中。
+- **万图相册与批量应用提速（PS-P0-9 / PS-P1-3 / PS-P1-8 / PS-P1-9）**：修复 `fileSystemPaths` O(N²) 查找；`MediaStoreRowResolver` 增加分片批量查询 `findRowsByPaths` 并补查 `RELATIVE_PATH`；`getMediaItemsFromPaths` 改为仅查父目录桶；预热请求按屏幕尺寸约束并取消过期任务；`loadTaskMedia` 合并去重单次预热；`onResume` 扫描与任务重算增加冷却节流；`QueueJumpSheet` 搜索增加 120ms 防抖。
+- **云相册与回收站加固（PS-P1-1 / PS-P1-2 / PS-P1-4 / PS-P1-6）**：`verifyGone` 增加短退避重试避免 FUSE/云相册慢刷误报；统一 `/sdcard` 与 `/storage/emulated/0` 路径别名归一化（覆盖 no-op 判定与 `BUCKET_ID` 查询）；回收站改为批量扫描并自动清理滞留的无记录孤儿文件，异常时回滚；`resetPendingChanges` 同步清理 Room `SKIP` 行，`revertChange` 刷新截帧标志。
+
+#### 交互打磨与 Material 3 视觉统一（P1）
+
+- **视频与面板体验（PS-P1-5 / PS-P1-11）**：`ExoPlayer` 增加 `onPlayerError` 缩略图兜底提示并在弹窗/面板打开时自动暂停；应用期间锁定 `SummarySheet` 下拉关闭；`CompletedReviewViewer` 新增双指缩放、左右滑动翻页、视频静音/倍速与 TalkBack 读屏标签；`TrashScreen` 预览弹窗支持视频点击播放。
+- **设置页与导航修复（PS-P1-7 / PS-P1-10）**：修正 `PERMANENT` 删除模式误用绿色安全卡片问题，新增红色「不可恢复」警示胶囊；API 29 下不再误标 `SYSTEM_TRASH` 为推荐；新增 ACG Image Tracer 安装状态检测行与中文搜索关键词；`MainViewModel.currentTheme` 改为 `Eagerly` 消除 AMOLED 冷启动闪烁，清理死导航通道与权限退出弹窗主次按钮样式。
+- **主题配色与 AMOLED Token 统一（PS-P1-12）**：自定义强调色自动推导配套 `primaryContainer` / `secondaryContainer` 解决撞色问题；补齐 `AmoledColorScheme.onSecondaryContainer`；收拢散落在各页面的硬编码暗色与语义色值至 `MaterialTheme.semanticColors`；`TaskCompletedPanel` 收敛为单一主色按钮层级。
 
 ### v1.3.2：「仅查看筛选结果」模式
 

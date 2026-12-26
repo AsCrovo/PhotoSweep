@@ -173,39 +173,63 @@ class FileOperationsHelper @Inject constructor(
             return@withContext Result.failure(Exception("Source video file not found at ${videoItem.id}"))
         }
 
+        var newImageFile: File? = null
         try {
-            // 1. Extract frame from video
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(context, videoItem.uri)
+            // 1. Extract frame from video with guaranteed native retriever release
+            val bitmap = MediaMetadataRetriever().use { retriever ->
+                retriever.setDataSource(context, videoItem.uri)
+                if (timestampMicros >= 0) {
+                    retriever.getFrameAtTime(timestampMicros, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } else {
+                    retriever.getFrameAtIndex(0)
+                }
+            } ?: return@withContext Result.failure(Exception("Could not extract a frame from video: ${videoItem.id}"))
 
-            // Use getFrameAtTime for a specific timestamp, or getFrameAtIndex(0) for the first frame as a fallback.
-            val bitmap = if (timestampMicros >= 0) {
-                retriever.getFrameAtTime(timestampMicros, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } else {
-                retriever.getFrameAtIndex(0)
+            // 2. Save the frame using a collision-free name and always recycle the bitmap
+            val parentDir = sourceFile.parentFile
+            if (parentDir == null) {
+                bitmap.recycle()
+                return@withContext Result.failure(Exception("Missing parent directory for ${videoItem.id}"))
             }
-            retriever.release()
-
-            if (bitmap == null) {
-                return@withContext Result.failure(Exception("Could not extract a frame from video: ${videoItem.id}"))
+            val takenNames = parentDir.list()?.toSet() ?: emptySet()
+            val desiredName = sourceFile.nameWithoutExtension + ".jpg"
+            val uniqueName = com.cleansweep.domain.media.UniqueFileNamePolicy.resolveUniqueName(
+                displayName = desiredName,
+                takenNames = takenNames,
+                blankFallback = desiredName,
+                exhaustedFallback = com.cleansweep.domain.media.MediaStoreMovePlanner.withTimestampSuffix(
+                    desiredName,
+                    System.currentTimeMillis()
+                )
+            )
+            val outputFile = File(parentDir, uniqueName)
+            newImageFile = outputFile
+            try {
+                FileOutputStream(outputFile).use { out ->
+                    val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(0, 100), out)
+                    out.flush()
+                    if (!ok) {
+                        throw IOException("Bitmap.compress returned false for ${outputFile.absolutePath}")
+                    }
+                }
+            } finally {
+                bitmap.recycle()
             }
-
-            // 2. Save the frame as a new JPEG image
-            val newFileName = sourceFile.nameWithoutExtension + ".jpg"
-            val newImageFile = File(sourceFile.parent, newFileName)
-            FileOutputStream(newImageFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(0, 100), out)
-            }
-            Log.d(logTag, "Successfully saved new image to: ${newImageFile.absolutePath} with quality $quality")
+            Log.d(logTag, "Successfully saved new image to: ${outputFile.absolutePath} with quality $quality")
 
             // 3. Scan the new image so MediaStore finds it immediately
-            scanPaths(listOf(newImageFile.absolutePath))
+            scanPaths(listOf(outputFile.absolutePath))
 
             // 4. Create a new MediaItem for the image
-            val newMediaItem = createMediaItemFromFile(newImageFile)
+            val newMediaItem = createMediaItemFromFile(outputFile)
             Result.success(newMediaItem)
 
         } catch (e: Exception) {
+            newImageFile?.let { file ->
+                if (file.exists()) {
+                    runCatching { file.delete() }
+                }
+            }
             Log.e(logTag, "Failed to convert video to image for ${videoItem.id}", e)
             Result.failure(e)
         }
